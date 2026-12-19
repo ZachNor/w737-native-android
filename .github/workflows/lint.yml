@@ -2,7 +2,7 @@ name: Lint & Gate Checks
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, phase2a-alpha]
   pull_request:
   workflow_dispatch:
 
@@ -36,7 +36,7 @@ jobs:
 
       - name: ShellCheck shell scripts
         run: |
-          shellcheck -x -P SCRIPTDIR -s bash tools/ci/*.sh tools/phase05/*.sh tools/kernel/*.sh tools/*.sh
+          shellcheck -x -P SCRIPTDIR -s bash tools/ci/*.sh tools/phase05/*.sh tools/kernel/*.sh tools/rescue/*.sh tools/*.sh
           shellcheck -s sh initramfs/init initramfs/w737-smoke
 
       - name: Verify kernel patch series manifest

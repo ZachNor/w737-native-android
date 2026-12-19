@@ -1,0 +1,87 @@
+name: Rescue USB ARM64 (T0.7)
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'tools/rescue/**'
+      - '.github/workflows/rescue-usb.yml'
+  workflow_dispatch:
+    inputs:
+      kernel_run_id:
+        description: 'Optional kernel-6.12.yml run ID (defaults to latest green run on main)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build-rescue-usb:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository (full history)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Runner preflight (require >= 10 GiB free disk)
+        run: bash tools/ci/preflight.sh 10
+
+      - name: Public-repo blob, secret, and CRLF gate
+        run: bash tools/ci/check-no-blobs.sh
+
+      - name: Install native ARM64 rescue image toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            debootstrap \
+            parted \
+            dosfstools \
+            e2fsprogs \
+            grub-efi-arm64-bin \
+            grub-common \
+            mtools \
+            zstd \
+            python3 \
+            shellcheck
+
+      - name: ShellCheck rescue USB builder script
+        run: shellcheck -x -P SCRIPTDIR -s bash tools/rescue/*.sh
+
+      - name: Resolve & download latest GREEN Phase 1 Kernel 6.12.107 artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_RUN_ID: ${{ github.event.inputs.kernel_run_id }}
+        run: |
+          RUN_ID="${INPUT_RUN_ID}"
+          if [ -z "$RUN_ID" ]; then
+            RUN_ID="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow kernel-6.12.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
+          fi
+          test -n "$RUN_ID" && test "$RUN_ID" != "null"
+          echo "Downloading kernel-6.12.yml artifact from Run #${RUN_ID}..."
+          mkdir -p "$RUNNER_TEMP/kdist"
+          gh run download "$RUN_ID" --repo "${GITHUB_REPOSITORY}" --dir "$RUNNER_TEMP/kdist"
+          # Unwrap single artifact subdirectory if present
+          SUB="$(find "$RUNNER_TEMP/kdist" -mindepth 1 -maxdepth 1 -type d | head -n 1 || true)"
+          if [ -n "$SUB" ] && [ -f "$SUB/Image.efi" ]; then
+            echo "KDIST_DIR=$SUB" >> "$GITHUB_ENV"
+          else
+            echo "KDIST_DIR=$RUNNER_TEMP/kdist" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build blob-free Debian ARM64 Rescue USB image with Linux 6.12.107
+        run: sudo bash tools/rescue/build-rescue-usb.sh "$KDIST_DIR" out/rescue-usb
+
+      - name: Fix output ownership
+        run: sudo chown -R "$(id -u):$(id -g)" out/rescue-usb
+
+      - name: Upload blob-free Rescue USB artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: w737-rescue-usb-6.12.107-${{ github.sha }}
+          path: out/rescue-usb/
+          if-no-files-found: error
+          retention-days: 14
