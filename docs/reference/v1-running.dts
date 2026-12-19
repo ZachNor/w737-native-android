@@ -2731,7 +2731,7 @@
 
 				bluetooth {
 					compatible = "qcom,wcn3990-bt";
-					local-bd-address = [d8 0e 62 83 d0 e0];
+					local-bd-address = [00 00 00 00 00 00];
 					max-speed = <0x30d400>;
 					status = "okay";
 					vddch0-supply = <0x56>;

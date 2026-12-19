@@ -84,4 +84,13 @@ do
 	grep -Fq "$pat" "$TMP_DIR/v2.dts" || die "missing expected Layer C DT snippet in v2.dtb: $pat"
 done
 
+for forbidden in \
+	'local-mac-address' \
+	'local-bd-address'
+do
+	if grep -Fq "$forbidden" "$TMP_DIR/v2.dts"; then
+		die "forbidden hardcoded MAC property still present in v2.dtb: $forbidden"
+	fi
+done
+
 printf 'dt-compare: OK (all 4 W737 DTBs verified)\n'

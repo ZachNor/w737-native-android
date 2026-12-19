@@ -18,12 +18,14 @@ CONFIG_ZRAM_WRITEBACK=y
 CONFIG_CRYPTO_LZ4=y
 
 # --- DMA-BUF Heaps & Sync (SurfaceFlinger / minigbm / Codec2) ---
+# Keep DMABUF_HEAPS_CMA disabled so /dev/dma_heap/reserved is never created
+# (that CMA heap node breaks libcamera DmaBufAllocator on SM-W737PZ).
 CONFIG_CMA=y
 CONFIG_DMA_CMA=y
 CONFIG_SYNC_FILE=y
 CONFIG_DMABUF_HEAPS=y
 CONFIG_DMABUF_HEAPS_SYSTEM=y
-CONFIG_DMABUF_HEAPS_CMA=y
+# CONFIG_DMABUF_HEAPS_CMA is not set
 CONFIG_UDMABUF=y
 
 # --- Android 16 Filesystems (4Kn EROFS / F2FS / FBE / dm-verity / Overlay / FUSE) ---
