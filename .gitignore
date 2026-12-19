@@ -1,0 +1,58 @@
+# --- Proprietary / non-redistributable blobs: NEVER commit (public repo) ---
+# Windows DriverStore firmware (11 blobs) and any Qualcomm firmware format
+*.mbn
+*.mdt
+*.b[0-9][0-9]
+*.elf
+*.tlv
+*.jsn
+*.fw
+*.bin
+*.zap
+msadp
+a630_*
+# Sensor / DSP userspace from gb2-hw and similar vendors
+*.so
+*.so.*
+hexagonrpcd
+sns_reg_config
+*.acdb
+# Widevine / DRM
+*widevine*
+*Widevine*
+# Kernel/package/image binaries
+*.ko
+*.ko.*
+*.deb
+*.zip
+*.img
+*.img.*
+*.efi
+*.dtb
+*.dtbo
+*.cpio
+*.cpio.*
+Image
+Image.gz
+vmlinu[xz]*
+
+# --- Build / fetch outputs (CI only, never local) ---
+/build/
+/out/
+/dist/
+/sources/
+
+# --- Device logs: contain MAC addresses / serials ---
+w737-probe-*/
+w737-probe-*.tar*
+w737-winprobe-*/
+w737-winprobe-*.zip
+w737-backup-*/
+pstore-*/
+
+# --- Editor / OS noise ---
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store
