@@ -1,0 +1,77 @@
+#!/bin/sh
+# w737-smoke - Phase 1 bare-metal hardware & Android 16 kernel contract self-test.
+# Usage: /bin/w737-smoke [EFI_MOUNT_DIR]
+
+set -u
+EFI_MNT="${1:-}"
+
+TS="$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null || echo unknown)"
+LOG_TMP="/tmp/phase1-smoke-${TS}.txt"
+mkdir -p /tmp
+
+PASS=0
+FAIL=0
+
+check() {
+	name="$1"
+	shift
+	if "$@" >/dev/null 2>&1; then
+		printf '[PASS] %s\n' "$name"
+		PASS=$((PASS + 1))
+	else
+		printf '[FAIL] %s\n' "$name"
+		FAIL=$((FAIL + 1))
+	fi
+}
+
+run_report() {
+	echo "=== W737 Phase 1 Smoke Test (${TS}) ==="
+	echo "uname: $(uname -a)"
+	echo "cmdline: $(cat /proc/cmdline 2>/dev/null || true)"
+	echo "model: $(tr -d '\0' </proc/device-tree/model 2>/dev/null || echo unknown)"
+	echo ""
+
+	echo "--- Hardware & Layer C Checks ---"
+	UFS="/sys/bus/platform/devices/1d84000.ufshc"
+	check "UFS controller 1d84000.ufshc present" test -d "$UFS"
+	check "UFS sda logical_block_size == 4096" sh -c '[ "$(cat /sys/block/sda/queue/logical_block_size 2>/dev/null)" = "4096" ]'
+	check "UFS power/control == on" sh -c '[ "$(cat /sys/bus/platform/devices/1d84000.ufshc/power/control 2>/dev/null)" = "on" ]'
+	check "UFS clkgate_enable absent or 0" sh -c 'v="$(cat /sys/bus/platform/devices/1d84000.ufshc/clkgate_enable 2>/dev/null || echo 0)"; [ "$v" = "0" ]'
+	check "pstore mounted at /sys/fs/pstore" test -d /sys/fs/pstore
+	check "ramoops@bfe00000 in /proc/iomem" grep -q "bfe00000-bfefffff" /proc/iomem
+	check "rtc0 pm8xxx registered" test -d /sys/class/rtc/rtc0
+	check "Volume Up gpio-keys input present" grep -qi "gpio-keys\|Volume Up" /proc/bus/input/devices
+	check "Power/Resin input present" grep -qi "pm8941_pwrkey" /proc/bus/input/devices
+	check "Touchscreen 06CB:5810 input present" grep -qi "06CB:5810" /proc/bus/input/devices
+
+	echo ""
+	echo "--- Android 16 Kernel Contract Checks ---"
+	check "binderfs mounted (/run/binderfs/binder-control)" test -c /run/binderfs/binder-control
+	check "DMA-BUF system heap (/dev/dma_heap/system)" test -c /dev/dma_heap/system
+	check "PSI (/proc/pressure/memory)" test -r /proc/pressure/memory
+	check "zram0 present" test -d /sys/block/zram0
+	check "zram comp_algorithm has lz4" grep -q "lz4" /sys/block/zram0/comp_algorithm
+	check "ConfigFS USB gadget dir present" test -d /sys/kernel/config/usb_gadget
+	check "EROFS supported in /proc/filesystems" grep -qw "erofs" /proc/filesystems
+	check "F2FS supported in /proc/filesystems" grep -qw "f2fs" /proc/filesystems
+
+	echo ""
+	echo "--- Diagnostics ---"
+	echo "rtc0 name: $(cat /sys/class/rtc/rtc0/name 2>/dev/null || echo none)"
+	echo "rtc0 date/time: $(cat /sys/class/rtc/rtc0/date 2>/dev/null || echo -) $(cat /sys/class/rtc/rtc0/time 2>/dev/null || echo -)"
+	echo "pstore files: $(ls -1 /sys/fs/pstore 2>/dev/null | tr '\n' ' ')"
+	echo "input devices:"
+	grep '^N:' /proc/bus/input/devices 2>/dev/null || true
+	echo ""
+	printf 'SUMMARY: PASS=%d FAIL=%d\n' "$PASS" "$FAIL"
+}
+
+run_report | tee "$LOG_TMP"
+
+if [ -n "$EFI_MNT" ] && [ -d "$EFI_MNT" ]; then
+	mkdir -p "$EFI_MNT/w737-logs"
+	cp -f "$LOG_TMP" "$EFI_MNT/w737-logs/phase1-smoke-latest.txt"
+	dmesg >"$EFI_MNT/w737-logs/phase1-dmesg-latest.txt" 2>/dev/null || true
+	sync
+	echo "w737-smoke: wrote logs to ${EFI_MNT}/w737-logs/"
+fi

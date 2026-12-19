@@ -1,0 +1,63 @@
+From e97bfb485c2b9458c33439b5431e6e05dce17789 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ufs: qcom: disable clock gating and runtime PM on Samsung
+ Galaxy Book2
+
+Internalize gb2-hw's 00-gb2-ufs-clkgate initramfs scripts and
+99-gb2-ufs-clkgate.rules directly into ufs-qcom for samsung,w737 so
+1d84000.ufshc runs with clock gating disabled and power/control=on
+from probe with zero race window before root mount.
+
+Origin: w737-v2-layer-c (docs/GB2_USERSPACE_CONTRACT.md; replaces 00-gb2-ufs-clkgate + 99-gb2-ufs-clkgate.rules)
+---
+ drivers/ufs/host/ufs-qcom.c | 18 ++++++++++++++++--
+ 1 file changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
+index a715f37..b5c8c34 100644
+--- a/drivers/ufs/host/ufs-qcom.c
++++ b/drivers/ufs/host/ufs-qcom.c
+@@ -13,6 +13,7 @@
+ #include <linux/of.h>
+ #include <linux/phy/phy.h>
+ #include <linux/platform_device.h>
++#include <linux/pm_runtime.h>
+ #include <linux/reset-controller.h>
+ #include <linux/time.h>
+ 
+@@ -919,12 +920,20 @@ static void ufs_qcom_set_host_params(struct ufs_hba *hba)
+ 
+ static void ufs_qcom_set_caps(struct ufs_hba *hba)
+ {
+-	hba->caps |= UFSHCD_CAP_CLK_GATING | UFSHCD_CAP_HIBERN8_WITH_CLK_GATING;
++	/*
++	 * Samsung Galaxy Book2 (SM-W737) UFS KLUDG4U1EA-B0C1 corrupts I/O
++	 * if clock gating or runtime autosuspend engages on 1d84000.ufshc.
++	 * Disable both in-kernel rather than relying on initramfs/udev.
++	 */
++	if (!of_machine_is_compatible("samsung,w737")) {
++		hba->caps |= UFSHCD_CAP_CLK_GATING |
++			     UFSHCD_CAP_HIBERN8_WITH_CLK_GATING;
++		hba->caps |= UFSHCD_CAP_RPM_AUTOSUSPEND;
++	}
+ 	hba->caps |= UFSHCD_CAP_CLK_SCALING | UFSHCD_CAP_WB_WITH_CLK_SCALING;
+ 	hba->caps |= UFSHCD_CAP_AUTO_BKOPS_SUSPEND;
+ 	hba->caps |= UFSHCD_CAP_WB_EN;
+ 	hba->caps |= UFSHCD_CAP_AGGR_POWER_COLLAPSE;
+-	hba->caps |= UFSHCD_CAP_RPM_AUTOSUSPEND;
+ }
+ 
+ /**
+@@ -1825,6 +1834,11 @@ static int ufs_qcom_probe(struct platform_device *pdev)
+ 	if (err)
+ 		return dev_err_probe(dev, err, "ufshcd_pltfrm_init() failed\n");
+ 
++	if (of_machine_is_compatible("samsung,w737")) {
++		pm_runtime_forbid(dev);
++		dev_info(dev, "samsung,w737: UFS clock gating and runtime PM disabled\n");
++	}
++
+ 	return 0;
+ }
+ 

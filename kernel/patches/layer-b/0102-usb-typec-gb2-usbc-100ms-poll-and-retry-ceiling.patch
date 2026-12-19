@@ -1,0 +1,36 @@
+From 73179ced79fe3fb397a2f41c3a73cda798b735b6 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] usb: typec: gb2_usbc: use 100 ms PD poll interval and 5-retry
+ ceiling
+
+Apply v1 USBCPAST: reduce GB2_POLL_MS to 100 ms and raise pd_retry ceiling
+to 5 (500 ms) for responsive dual-port USB-C hotplug detection.
+
+Origin: w737-v1-delta (USBCPAST; cutefish-w737-builder@714f40b w737-system-boost.sh:291)
+---
+ drivers/usb/typec/gb2_usbc.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/usb/typec/gb2_usbc.c b/drivers/usb/typec/gb2_usbc.c
+index b13b5c5..867520a 100644
+--- a/drivers/usb/typec/gb2_usbc.c
++++ b/drivers/usb/typec/gb2_usbc.c
+@@ -253,7 +253,7 @@ static void gb2_ptn_remove(struct i2c_client *client)
+ #define S2MM005_FS_IS_DFP	BIT(26)
+ 
+ /* How often to poll FUNC_STATE */
+-#define GB2_POLL_MS		500
++#define GB2_POLL_MS		100
+ 
+ struct gb2_s2m {
+ 	struct i2c_client *client;
+@@ -906,7 +906,7 @@ static void gb2_s2m_refresh(struct gb2_s2m *s)
+ 				dev_info(dev, "PDO %u selected (%u mV)\n",
+ 					 pdo, mv);
+ 				gb2_path_update(s);
+-			} else if (++s->pd_retry >= 10) {
++			} else if (++s->pd_retry >= 5) {
+ 				s->pd_selected = true;
+ 				dev_info(dev,
+ 					 "no source caps (%d), keeping default contract\n",

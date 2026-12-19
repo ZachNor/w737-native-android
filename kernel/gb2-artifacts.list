@@ -1,0 +1,44 @@
+# DKMS-only artifacts excluded when proving Layer A source equivalence against gb2-hw_1.1.9+valadis6.
+# Every non-excluded C/H file in the ported DKMS packages must match the Layer A kernel tree with zero diff.
+
+# gb2-display-1.0 DKMS artifacts (stray binary, out-of-tree header copies, TRACE_INCLUDE_PATH sed, Kbuild)
+gb2-display-1.0/Kbuild
+gb2-display-1.0/dkms.conf
+gb2-display-1.0/gb2-prepare-msm.sh
+gb2-display-1.0/drm_crtc_internal.h
+gb2-display-1.0/drm/msm/msm.ko.xz
+gb2-display-1.0/drm/msm/msm_atomic_trace.h
+gb2-display-1.0/drm/msm/msm_gpu_trace.h
+gb2-display-1.0/panel/Makefile
+gb2-display-1.0/sn65/Makefile
+gb2-display-1.0/patches/*
+
+# gb2-venus-1.0 DKMS artifacts
+gb2-venus-1.0/Kbuild
+gb2-venus-1.0/dkms.conf
+gb2-venus-1.0/patches/*
+
+# gb2-wifi-1.0 DKMS artifacts (ath/Makefile trims unrelated ath5k/ath9k drivers and adds -I$(src) for DKMS)
+gb2-wifi-1.0/Kbuild
+gb2-wifi-1.0/dkms.conf
+gb2-wifi-1.0/ath/Makefile
+gb2-wifi-1.0/patches/*
+
+# gb2-audio-1.0 DKMS artifacts (copied codec headers, DKMS Makefiles, sdm845-audio.c -> sound/soc/qcom/sdm845.c)
+gb2-audio-1.0/Kbuild
+gb2-audio-1.0/dkms.conf
+gb2-audio-1.0/codecs/rl6231.h
+gb2-audio-1.0/codecs/rt5663.h
+gb2-audio-1.0/qcom/Makefile
+gb2-audio-1.0/qcom/qdsp6/Makefile
+gb2-audio-1.0/patches/*
+
+# gb2-camera-1.0 DKMS artifacts
+gb2-camera-1.0/Kbuild
+gb2-camera-1.0/Makefile
+gb2-camera-1.0/dkms.conf
+
+# Excluded or superseded DKMS packages
+gb2-ipa-1.0/*
+gb2-fingerprint-1.0/*
+gb2-power-1.0/*

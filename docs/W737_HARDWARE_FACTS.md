@@ -72,7 +72,7 @@ Staged in `W737A_EFI:/W737_FIRMWARE/` and installed to `/lib/firmware/qcom/sdm85
 - Bluetooth: WCN3990 via `hci_uart`/`btqca` on UART `898000.serial` (`power/control=on`), `hci0`, dual-mode BR/EDR + BLE [C]
 - Audio: `WCD934x` (`major 0x108, minor 0x1, Version 0x411`) over SLIMbus + `qcom-soundwire` `v1.3.0` (`wcd934x-soundwire.5.auto`, `power/control=on`) + q6 ADSP APR (`MultiMedia1..3`, `SLIM Playback`, `SLIM Capture`); card 0 `Book2` longname `SAMSUNGELECTRONICSCO.LTD.-GalaxyBook2-2.1-SM_W737PZSBSPR` symlinked in ALSA UCM2 to `...SM_W737YZSBTEL.conf` -> `Book2/HiFi.conf` [C]
 - Touch & S Pen (both HID-over-I2C via `i2c_hid_of`, no `sec_ts` driver):
-  - **Touchscreen:** Synaptics `hid-over-i2c 06CB:5810` on **`11-0020` (`a8c000.i2c`, `INPUT_PROP_DIRECT`)**, rail powered by **PM8998 GPIO 18** (`c440000.spmi:pmic@0:gpio@c000`, `out high`) [C]
+  - **Touchscreen:** Synaptics `hid-over-i2c 06CB:5810` on **`11-0020` (`a8c000.i2c`, `INPUT_PROP_DIRECT`)**, rail powered by **PM8998 GPIO 19** (`c440000.spmi:pmic@0:gpio@c000`, 1-based DT `<&pm8998_gpios 19 0>` / 0-based sysfs offset 18, `out high`; already in base `w737.dtb` as `regulator-touch-vdd`, whereas 1-based PM8998 GPIO 18 `<&pm8998_gpios 18 0>` is `native-bridge-1p2` `w737-edp-1p2`) [C]
   - **S Pen:** Wacom `w9013 2D1F:005D` on **`15-0009` (`a9c000.i2c`)** (exposes `"w9013 2D1F:005D Stylus"` + `"w9013 2D1F:005D"`) [C]
 - Keys & Switches:
   - `pm8941_pwrkey` (`c440000.spmi:pmic@0:pon@800:pwrkey`) [C]

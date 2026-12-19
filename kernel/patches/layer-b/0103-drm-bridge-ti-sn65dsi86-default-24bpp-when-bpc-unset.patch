@@ -1,0 +1,28 @@
+From 9781497d3d7e9e8b04ebd05e11a72ba2f304d2b6 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/bridge: ti-sn65dsi86: default to 24 bpp when connector
+ bpc is unset
+
+Apply v1 PATCH24BPP: panel-simple reports bpc=0 for native-edp-panel,
+causing stock ti_sn_bridge_get_bpp() to fall back to 18 bpp (color
+banding). Guard on non-zero bpc so bpc==0 defaults to 24 bpp (8 bpc).
+
+Origin: w737-v1-delta (PATCH24BPP; cutefish-w737-builder@714f40b w737-display-24bpp.sh:81)
+---
+ drivers/gpu/drm/bridge/ti-sn65dsi86.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/bridge/ti-sn65dsi86.c b/drivers/gpu/drm/bridge/ti-sn65dsi86.c
+index e67aaa7..567ec6e 100644
+--- a/drivers/gpu/drm/bridge/ti-sn65dsi86.c
++++ b/drivers/gpu/drm/bridge/ti-sn65dsi86.c
+@@ -951,7 +951,7 @@ static void ti_sn_bridge_set_dsi_rate(struct ti_sn65dsi86 *pdata)
+ 
+ static unsigned int ti_sn_bridge_get_bpp(struct drm_connector *connector)
+ {
+-	if (connector->display_info.bpc <= 6)
++	if (connector->display_info.bpc && connector->display_info.bpc <= 6)
+ 		return 18;
+ 	else
+ 		return 24;

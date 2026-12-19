@@ -1,0 +1,381 @@
+From aa47693d7ca707f634848be0a2b0b59895a4dff3 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ASoC: qcom: w737: fix QDSP6 SLIMbus config and SDM845
+ fallback channel map
+
+Port gb2-audio-1.0 changes cleanly in-tree:
+- Apply qdsp6.patch to q6afe.c, q6apm.c, q6asm.c, and q6asm-dai.c
+  (SLIMbus slave cfg, 48 kHz S16_LE stereo FE constraints, EOS/close rsp).
+- Port sdm845.c fallback linear RX/TX SLIMbus channel map for WCD934x.
+Strips out-of-tree DKMS header copies (codecs/rt5663.h, rl6231.h).
+
+Origin: gb2-hw_1.1.9+valadis6 (gb2-audio-1.0 zip-sha256:63eaec29192d5880446e2741a838dd3885d7bf959e1b6c89126e9d69fc425b66 deb-sha256:0cf738080eae38644bb8202d7a5fe59fdf19e0f38255fc48a72766ed5b560185)
+---
+ sound/soc/qcom/qdsp6/q6afe.c     | 65 +++++++++++++++++++++++++++++---
+ sound/soc/qcom/qdsp6/q6apm.c     | 22 +++++++----
+ sound/soc/qcom/qdsp6/q6asm-dai.c | 24 ++++--------
+ sound/soc/qcom/qdsp6/q6asm.c     |  5 +++
+ sound/soc/qcom/sdm845.c          | 60 ++++++++++++++++++++++++++---
+ 5 files changed, 141 insertions(+), 35 deletions(-)
+
+diff --git a/sound/soc/qcom/qdsp6/q6afe.c b/sound/soc/qcom/qdsp6/q6afe.c
+index ef7557b..ea80644 100644
+--- a/sound/soc/qcom/qdsp6/q6afe.c
++++ b/sound/soc/qcom/qdsp6/q6afe.c
+@@ -24,6 +24,10 @@
+ #include "q6core.h"
+ #include "q6afe.h"
+ 
++static int slim_dev_id = 0;
++module_param(slim_dev_id, int, 0644);
++MODULE_PARM_DESC(slim_dev_id, "AFE SLIMbus device id");
++
+ /* AFE CMDs */
+ #define AFE_PORT_CMD_DEVICE_START	0x000100E5
+ #define AFE_PORT_CMD_DEVICE_STOP	0x000100E6
+@@ -1241,15 +1245,32 @@ void q6afe_slim_port_prepare(struct q6afe_port *port,
+ {
+ 	union afe_port_config *pcfg = &port->port_cfg;
+ 
++	int i, nch = cfg->num_channels;
++	bool is_tx = port->id & 1;
++	u16 base = is_tx ? 128 : 144;
++
++	/* Local patch: machine driver may leave the channel map empty */
++	if (!nch)
++		nch = 2;
++
+ 	pcfg->slim_cfg.sb_cfg_minor_version = AFE_API_VERSION_SLIMBUS_CONFIG;
++	pcfg->slim_cfg.slimbus_dev_id = slim_dev_id;
+ 	pcfg->slim_cfg.sample_rate = cfg->sample_rate;
+ 	pcfg->slim_cfg.bit_width = cfg->bit_width;
+-	pcfg->slim_cfg.num_channels = cfg->num_channels;
++	pcfg->slim_cfg.num_channels = nch;
+ 	pcfg->slim_cfg.data_format = cfg->data_format;
+-	pcfg->slim_cfg.shared_ch_mapping[0] = cfg->ch_mapping[0];
+-	pcfg->slim_cfg.shared_ch_mapping[1] = cfg->ch_mapping[1];
+-	pcfg->slim_cfg.shared_ch_mapping[2] = cfg->ch_mapping[2];
+-	pcfg->slim_cfg.shared_ch_mapping[3] = cfg->ch_mapping[3];
++	for (i = 0; i < 4; i++)
++		pcfg->slim_cfg.shared_ch_mapping[i] = cfg->ch_mapping[i];
++	if (!cfg->num_channels)
++		for (i = 0; i < 4; i++)
++			pcfg->slim_cfg.shared_ch_mapping[i] =
++				i < nch ? base + i : 0;
++
++	dev_info(port->afe->dev,
++		 "slim cfg v2: dev_id %d rate %d bw %d ch %d fmt %d map %d %d %d %d\n",
++		 pcfg->slim_cfg.slimbus_dev_id, cfg->sample_rate, cfg->bit_width,
++		 cfg->num_channels, cfg->data_format, cfg->ch_mapping[0],
++		 cfg->ch_mapping[1], cfg->ch_mapping[2], cfg->ch_mapping[3]);
+ 
+ }
+ EXPORT_SYMBOL_GPL(q6afe_slim_port_prepare);
+@@ -1483,6 +1504,37 @@ EXPORT_SYMBOL_GPL(q6afe_cdc_dma_port_prepare);
+  *
+  * Return: Will be an negative on packet size on success.
+  */
++struct afe_param_id_cdc_slimbus_slave_cfg {
++	u32 cfg_minor_version;
++	u16 slimbus_dev_id;
++	u8  slave_dev_pgd_la;
++	u8  slave_dev_intfdev_la;
++	u16 bit_width;
++	u16 data_format;
++	u16 num_channels;
++} __packed;
++
++static int q6afe_slim_slave_cfg(struct q6afe_port *port)
++{
++	struct afe_param_id_cdc_slimbus_slave_cfg cfg = {
++		.cfg_minor_version = 1,
++		.slimbus_dev_id = 0,
++		.slave_dev_pgd_la = 0,
++		.slave_dev_intfdev_la = 0,
++		.bit_width = 16,
++		.data_format = 0,
++		.num_channels = 1,
++	};
++	int ret;
++
++	ret = q6afe_port_set_param_v2(port, &cfg,
++				      AFE_PARAM_ID_CDC_SLIMBUS_SLAVE_CFG,
++				      AFE_MODULE_AUDIO_DEV_INTERFACE,
++				      sizeof(cfg));
++	dev_info(port->afe->dev, "slim slave cfg -> %d\n", ret);
++	return ret;
++}
++
+ int q6afe_port_start(struct q6afe_port *port)
+ {
+ 	struct afe_port_cmd_device_start *start;
+@@ -1493,6 +1545,9 @@ int q6afe_port_start(struct q6afe_port *port)
+ 	int pkt_size;
+ 	void *p;
+ 
++	if (param_id == AFE_PARAM_ID_SLIMBUS_CONFIG)
++		q6afe_slim_slave_cfg(port);
++
+ 	ret  = q6afe_port_set_param_v2(port, &port->port_cfg, param_id,
+ 				       AFE_MODULE_AUDIO_DEV_INTERFACE,
+ 				       sizeof(port->port_cfg));
+diff --git a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
+index e2ad6dc..50a496e 100644
+--- a/sound/soc/qcom/qdsp6/q6apm.c
++++ b/sound/soc/qcom/qdsp6/q6apm.c
+@@ -203,10 +203,7 @@ int q6apm_graph_media_format_shmem(struct q6apm_graph *graph,
+ 	if (!module)
+ 		return -ENODEV;
+ 
+-	audioreach_set_media_format(graph, module, cfg);
+-
+-	return 0;
+-
++	return audioreach_set_media_format(graph, module, cfg);
+ }
+ EXPORT_SYMBOL_GPL(q6apm_graph_media_format_shmem);
+ 
+@@ -371,6 +368,7 @@ int q6apm_graph_media_format_pcm(struct q6apm_graph *graph, struct audioreach_mo
+ 	struct audioreach_sub_graph *sgs;
+ 	struct audioreach_container *container;
+ 	struct audioreach_module *module;
++	int ret;
+ 
+ 	list_for_each_entry(sgs, &info->sg_list, node) {
+ 		list_for_each_entry(container, &sgs->container_list, node) {
+@@ -379,7 +377,9 @@ int q6apm_graph_media_format_pcm(struct q6apm_graph *graph, struct audioreach_mo
+ 					(module->module_id == MODULE_ID_RD_SHARED_MEM_EP))
+ 					continue;
+ 
+-				audioreach_set_media_format(graph, module, cfg);
++				ret = audioreach_set_media_format(graph, module, cfg);
++				if (ret)
++					return ret;
+ 			}
+ 		}
+ 	}
+@@ -697,14 +697,17 @@ EXPORT_SYMBOL_GPL(q6apm_graph_prepare);
+ int q6apm_graph_start(struct q6apm_graph *graph)
+ {
+ 	struct audioreach_graph *ar_graph = graph->ar_graph;
+-	int ret = 0;
++	int ret;
+ 
+-	if (ar_graph->start_count == 0)
++	if (ar_graph->start_count == 0) {
+ 		ret = audioreach_graph_mgmt_cmd(ar_graph, APM_CMD_GRAPH_START);
++		if (ret)
++			return ret;
++	}
+ 
+ 	ar_graph->start_count++;
+ 
+-	return ret;
++	return 0;
+ }
+ EXPORT_SYMBOL_GPL(q6apm_graph_start);
+ 
+@@ -712,6 +715,9 @@ int q6apm_graph_stop(struct q6apm_graph *graph)
+ {
+ 	struct audioreach_graph *ar_graph = graph->ar_graph;
+ 
++	if (ar_graph->start_count == 0)
++		return 0;
++
+ 	if (--ar_graph->start_count > 0)
+ 		return 0;
+ 
+diff --git a/sound/soc/qcom/qdsp6/q6asm-dai.c b/sound/soc/qcom/qdsp6/q6asm-dai.c
+index eaf4e77..c91e5ae 100644
+--- a/sound/soc/qcom/qdsp6/q6asm-dai.c
++++ b/sound/soc/qcom/qdsp6/q6asm-dai.c
+@@ -109,13 +109,12 @@ static const struct snd_pcm_hardware q6asm_dai_hardware_playback = {
+ 				SNDRV_PCM_INFO_MMAP_VALID |
+ 				SNDRV_PCM_INFO_INTERLEAVED |
+ 				SNDRV_PCM_INFO_PAUSE | SNDRV_PCM_INFO_RESUME),
+-	.formats =              (SNDRV_PCM_FMTBIT_S16_LE |
+-				SNDRV_PCM_FMTBIT_S24_LE),
+-	.rates =                SNDRV_PCM_RATE_8000_192000,
+-	.rate_min =             8000,
+-	.rate_max =             192000,
++	.formats =              SNDRV_PCM_FMTBIT_S16_LE,
++	.rates =                SNDRV_PCM_RATE_48000,
++	.rate_min =             48000,
++	.rate_max =             48000,
+ 	.channels_min =         1,
+-	.channels_max =         8,
++	.channels_max =         2,
+ 	.buffer_bytes_max =     (PLAYBACK_MAX_NUM_PERIODS *
+ 				PLAYBACK_MAX_PERIOD_SIZE),
+ 	.period_bytes_min =	PLAYBACK_MIN_PERIOD_SIZE,
+@@ -128,17 +127,10 @@ static const struct snd_pcm_hardware q6asm_dai_hardware_playback = {
+ #define Q6ASM_FEDAI_DRIVER(num) { \
+ 		.playback = {						\
+ 			.stream_name = "MultiMedia"#num" Playback",	\
+-			.rates = (SNDRV_PCM_RATE_8000_48000 |		\
+-				  SNDRV_PCM_RATE_12000 |		\
+-				  SNDRV_PCM_RATE_24000 |		\
+-				  SNDRV_PCM_RATE_88200 |		\
+-				  SNDRV_PCM_RATE_96000 |		\
+-				  SNDRV_PCM_RATE_176400 |		\
+-				  SNDRV_PCM_RATE_192000),		\
+-			.formats = (SNDRV_PCM_FMTBIT_S16_LE |		\
+-					SNDRV_PCM_FMTBIT_S24_LE),	\
++			.rates = SNDRV_PCM_RATE_48000,			\
++			.formats = SNDRV_PCM_FMTBIT_S16_LE,		\
+ 			.channels_min = 1,				\
+-			.channels_max = 8,				\
++			.channels_max = 2,				\
+ 			.rate_min =     8000,				\
+ 			.rate_max =	192000,				\
+ 		},							\
+diff --git a/sound/soc/qcom/qdsp6/q6asm.c b/sound/soc/qcom/qdsp6/q6asm.c
+index 67e9ca1..60c81ed 100644
+--- a/sound/soc/qcom/qdsp6/q6asm.c
++++ b/sound/soc/qcom/qdsp6/q6asm.c
+@@ -654,6 +654,11 @@ static int32_t q6asm_stream_callback(struct apr_device *adev,
+ 				goto done;
+ 			}
+ 			break;
++		case ASM_DATA_CMD_EOS:
++		case ASM_DATA_CMD_READ_V2:
++		case ASM_DATA_CMD_WRITE_V2:
++			/* response as result of close stream */
++			goto done;
+ 		default:
+ 			dev_err(ac->dev, "command[0x%x] not expecting rsp\n",
+ 				result->opcode);
+diff --git a/sound/soc/qcom/sdm845.c b/sound/soc/qcom/sdm845.c
+index 314ff68..4dcaaa6 100644
+--- a/sound/soc/qcom/sdm845.c
++++ b/sound/soc/qcom/sdm845.c
+@@ -64,6 +64,7 @@ static int sdm845_slim_snd_hw_params(struct snd_pcm_substream *substream,
+ 	struct snd_soc_dai *codec_dai;
+ 	struct sdm845_snd_data *pdata = snd_soc_card_get_drvdata(rtd->card);
+ 	u32 rx_ch[SLIM_MAX_RX_PORTS], tx_ch[SLIM_MAX_TX_PORTS];
++	pr_info("DBG slim hw_params entered");
+ 	struct sdw_stream_runtime *sruntime;
+ 	u32 rx_ch_cnt = 0, tx_ch_cnt = 0;
+ 	int ret = 0, i;
+@@ -97,6 +98,45 @@ static int sdm845_slim_snd_hw_params(struct snd_pcm_substream *substream,
+ 		}
+ 	}
+ 
++	/*
++	 * Local patch: neither wcd934x nor wsa881x implement .get_channel_map,
++	 * so the loop above never programs the AFE SLIM port and the ADSP
++	 * rejects the port config (EBADPARAM). Fall back to a plain linear
++	 * channel mapping with the channel count from hw_params.
++	 */
++	/* AFE map must match the PCM channel count, not the codec port count */
++	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
++		int ch = params_channels(params);
++
++		if (ch > SLIM_MAX_RX_PORTS)
++			ch = SLIM_MAX_RX_PORTS;
++
++		for (i = 0; i < ch; i++)
++			rx_ch[i] = 144 + i;
++
++		ret = snd_soc_dai_set_channel_map(cpu_dai, 0, NULL, ch, rx_ch);
++		dev_info(rtd->dev, "fallback rx map: ch %d ret %d\n",
++			 ch, ret);
++		if (ret)
++			dev_err(rtd->dev, "failed to set fallback rx map: %d\n",
++				ret);
++	}
++
++	if (!tx_ch_cnt && substream->stream == SNDRV_PCM_STREAM_CAPTURE) {
++		int ch = params_channels(params);
++
++		if (ch > SLIM_MAX_TX_PORTS)
++			ch = SLIM_MAX_TX_PORTS;
++
++		for (i = 0; i < ch; i++)
++			tx_ch[i] = 128 + i;
++
++		ret = snd_soc_dai_set_channel_map(cpu_dai, ch, tx_ch, 0, NULL);
++		if (ret)
++			dev_err(rtd->dev, "failed to set fallback tx map: %d\n",
++				ret);
++	}
++
+ 	return 0;
+ }
+ 
+@@ -193,6 +233,9 @@ static int sdm845_snd_hw_params(struct snd_pcm_substream *substream,
+ 	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
+ 	int ret = 0;
+ 
++	dev_info(rtd->dev, "DBG hw_params dai %d stream %d ch %d",
++		 cpu_dai->id, substream->stream, params_channels(params));
++
+ 	switch (cpu_dai->id) {
+ 	case PRIMARY_MI2S_RX:
+ 	case PRIMARY_MI2S_TX:
+@@ -256,6 +299,8 @@ static int sdm845_dai_init(struct snd_soc_pcm_runtime *rtd)
+ 					    140, 141, 142, 143};
+ 	int rval, i;
+ 
++	dev_info(card->dev, "DBG init link '%s' codecs %d", link->name, link->num_codecs);
++
+ 
+ 	if (!pdata->jack_setup) {
+ 		rval = snd_soc_card_jack_new_pins(card, "Headset Jack",
+@@ -302,10 +347,8 @@ static int sdm845_dai_init(struct snd_soc_pcm_runtime *rtd)
+ 
+ 		for_each_rtd_codec_dais(rtd, i, codec_dai) {
+ 			rval = snd_soc_dai_set_channel_map(codec_dai,
+-							  ARRAY_SIZE(tx_ch),
+-							  tx_ch,
+-							  ARRAY_SIZE(rx_ch),
+-							  rx_ch);
++							  2, tx_ch,
++							  2, rx_ch);
+ 			if (rval != 0 && rval != -ENOTSUPP)
+ 				return rval;
+ 
+@@ -476,12 +519,15 @@ static void  sdm845_snd_shutdown(struct snd_pcm_substream *substream)
+ 
+ static int sdm845_snd_prepare(struct snd_pcm_substream *substream)
+ {
++	pr_info("DBG prepare entered, stream %d", substream->stream);
+ 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+ 	struct sdm845_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
+ 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+ 	struct sdw_stream_runtime *sruntime = data->sruntime[cpu_dai->id];
+ 	int ret;
+ 
++	pr_info("DBG prepare: dai %d sruntime %p", cpu_dai->id, sruntime);
++
+ 	if (!sruntime)
+ 		return 0;
+ 
+@@ -515,6 +561,7 @@ static int sdm845_snd_prepare(struct snd_pcm_substream *substream)
+ 
+ static int sdm845_snd_hw_free(struct snd_pcm_substream *substream)
+ {
++	pr_info("DBG hw_free entered");
+ 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+ 	struct sdm845_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
+ 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+@@ -547,8 +594,7 @@ static int sdm845_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
+ 	struct snd_mask *fmt = hw_param_mask(params, SNDRV_PCM_HW_PARAM_FORMAT);
+ 
+ 	rate->min = rate->max = DEFAULT_SAMPLE_RATE_48K;
+-	channels->min = channels->max = 2;
+-	snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
++	/* channels/format left to the FE */
+ 
+ 	return 0;
+ }
+@@ -572,6 +618,8 @@ static void sdm845_add_ops(struct snd_soc_card *card)
+ 	int i;
+ 
+ 	for_each_card_prelinks(card, i, link) {
++		dev_info(card->dev, "DBG link %d '%s' no_pcm %d cpu %ps\n", i,
++			 link->name, link->no_pcm, link->cpus ? link->cpus->of_node : NULL);
+ 		if (link->no_pcm == 1) {
+ 			link->ops = &sdm845_be_ops;
+ 			link->be_hw_params_fixup = sdm845_be_hw_params_fixup;

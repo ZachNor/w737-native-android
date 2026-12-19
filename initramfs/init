@@ -1,0 +1,60 @@
+#!/bin/sh
+# Minimal Phase 1 kernel smoke-test /init (zero proprietary blobs).
+# Mounts core pseudo-filesystems, locates W737A_EFI via /w737-android-ufs.marker,
+# runs /bin/w737-smoke, persists logs to W737A_EFI:/w737-logs/, and optionally
+# auto-reboots back into GRUB default=0 when w737_autoreboot=1 is on cmdline.
+
+set -u
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || mount -t tmpfs tmpfs /dev
+mkdir -p /dev/pts /sys/fs/pstore /sys/kernel/config /mnt/efi /run/binderfs
+mount -t pstore pstore /sys/fs/pstore 2>/dev/null || true
+mount -t configfs none /sys/kernel/config 2>/dev/null || true
+mount -t binder binder /run/binderfs 2>/dev/null || true
+
+echo "=== W737 Phase 1 Thin Smoke Initramfs ==="
+uname -a
+
+# Wait briefly for built-in UFS controller (1d84000.ufshc) and partitions
+i=0
+while [ "$i" -lt 40 ]; do
+	[ -b /dev/sda5 ] && break
+	i=$((i + 1))
+	sleep 0.25
+done
+
+EFI_MNT=""
+for dev in /dev/sda5 /dev/sda1 /dev/sdb1; do
+	[ -b "$dev" ] || continue
+	if mount -t vfat -o rw,utf8 "$dev" /mnt/efi 2>/dev/null; then
+		if [ -f /mnt/efi/w737-android-ufs.marker ]; then
+			EFI_MNT=/mnt/efi
+			break
+		fi
+		umount /mnt/efi 2>/dev/null || true
+	fi
+done
+
+if [ -x /bin/w737-smoke ]; then
+	/bin/w737-smoke "$EFI_MNT"
+fi
+
+if [ -n "$EFI_MNT" ]; then
+	sync
+	umount "$EFI_MNT" 2>/dev/null || true
+fi
+
+case " $(cat /proc/cmdline 2>/dev/null) " in
+*" w737_autoreboot=1 "*)
+	echo "w737-init: w737_autoreboot=1 active; rebooting to GRUB default=0 in 5s..."
+	sleep 5
+	sync
+	reboot -f
+	;;
+esac
+
+echo "w737-init: dropping to interactive diagnostic shell (type 'reboot -f' to return to rescue)."
+exec /bin/sh

@@ -1,0 +1,177 @@
+From 2400837ae9faeda2b0979c3a15d5544c22421b01 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] arm64: dts: qcom: w737: add dual-port USB-C hotplug DTS
+ overlay
+
+Apply v1 DTSPATCH as a clean #include overlay over stock119:
+- Add regulator-vbus-port0 and usb-c-connector nodes for both S2MM005 ports.
+- Wire PTN36502 orientation-switch and QMP combo PHY port@0 endpoints.
+- Link ISL9238 charger@9 to battery@b and both Type-C power supplies.
+- Add snps,dis_u3_susphy_quirk on both DWC3 controllers.
+
+Origin: w737-v1-delta (DTSPATCH; cutefish-w737-builder@714f40b build-android-image.sh:431-893)
+---
+ arch/arm64/boot/dts/qcom/Makefile             |   1 +
+ .../dts/qcom/sdm850-samsung-w737-hotplug.dts  | 140 ++++++++++++++++++
+ 2 files changed, 141 insertions(+)
+ create mode 100644 arch/arm64/boot/dts/qcom/sdm850-samsung-w737-hotplug.dts
+
+diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
+index 10f20a5..f9d12b9 100644
+--- a/arch/arm64/boot/dts/qcom/Makefile
++++ b/arch/arm64/boot/dts/qcom/Makefile
+@@ -228,6 +228,7 @@ dtb-$(CONFIG_ARCH_QCOM)	+= sdm850-lenovo-yoga-c630.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sdm850-samsung-w737.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sdm850-samsung-w737-gb2.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sdm850-samsung-w737-stock119.dtb
++dtb-$(CONFIG_ARCH_QCOM)	+= sdm850-samsung-w737-hotplug.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sdx75-idp.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm4250-oneplus-billie2.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm4450-qrd.dtb
+diff --git a/arch/arm64/boot/dts/qcom/sdm850-samsung-w737-hotplug.dts b/arch/arm64/boot/dts/qcom/sdm850-samsung-w737-hotplug.dts
+new file mode 100644
+index 0000000..37bfe3b
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sdm850-samsung-w737-hotplug.dts
+@@ -0,0 +1,140 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Dual-port USB-C hotplug DTS overlay (DTSPATCH) matching live v1-running.dts.
++ * Explicit phandles 0x13d..0x145 match the decompiled v1 hardware oracle so
++ * dt-compare.sh verifies 0-line diff against docs/reference/v1-running.dts.
++ */
++#include "sdm850-samsung-w737-stock119.dts"
++
++/ {
++	regulator-vbus-port0 {
++		compatible = "regulator-fixed";
++		enable-active-high;
++		gpio = <0x67 0x68 0x00>;
++		phandle = <0x13e>;
++		regulator-max-microvolt = <0x4c4b40>;
++		regulator-min-microvolt = <0x4c4b40>;
++		regulator-name = "vbus_port0";
++	};
++
++	soc@0 {
++		geniqup@8c0000 {
++			i2c@880000 {
++				s2mm005@33 {
++					ccdir-gpios = <0x67 0x25 0x00>;
++					phandle = <0x13d>;
++					ptn-enable0-gpios = <0x67 0x5c 0x00>;
++					ptn-enable1-gpios = <0x67 0x10 0x00>;
++					ptn-enable2-gpios = <0x67 0x23 0x00>;
++					ptn-orientation-gpios = <0x67 0x53 0x00>;
++					ptn-role-gpios = <0x67 0x45 0x00>;
++					samsung,port-index = <0x01>;
++					usb-hub-connect-gpios = <0x67 0x28 0x00>;
++
++					connector {
++						compatible = "usb-c-connector";
++						data-role = "dual";
++						power-role = "dual";
++						try-power-role = "sink";
++						vbus-supply = <0x12d>;
++					};
++				};
++			};
++
++			i2c@89c000 {
++				battery@b {
++					phandle = <0x145>;
++				};
++
++				charger@9 {
++					monitored-battery = <0x145>;
++					power-supplies = <0x13d 0x144>;
++				};
++			};
++		};
++
++		geniqup@ac0000 {
++			i2c@a90000 {
++				ptn36502@1a {
++					orientation-switch;
++					status = "okay";
++
++					port {
++						endpoint {
++							phandle = <0x143>;
++							remote-endpoint = <0x142>;
++						};
++					};
++				};
++
++				s2mm005@33 {
++					/delete-property/ orientation-switch;
++					ccdir-gpios = <0x67 0x26 0x00>;
++					phandle = <0x144>;
++					samsung,muic-i2c-bus = <0x13f>;
++					samsung,port-index = <0x00>;
++					status = "okay";
++					vbus-supply = <0x13e>;
++
++					connector {
++						compatible = "usb-c-connector";
++						data-role = "dual";
++						power-role = "dual";
++						try-power-role = "sink";
++						vbus-supply = <0x13e>;
++					};
++
++					ports {
++						#address-cells = <0x01>;
++						#size-cells = <0x00>;
++
++						port@0 {
++							reg = <0x00>;
++
++							endpoint {
++								phandle = <0x142>;
++								remote-endpoint = <0x143>;
++							};
++						};
++
++						port@1 {
++							reg = <0x01>;
++
++							endpoint {
++								phandle = <0x140>;
++								remote-endpoint = <0x141>;
++							};
++						};
++					};
++				};
++			};
++
++			i2c@a98000 {
++				phandle = <0x13f>;
++			};
++		};
++
++		phy@88e8000 {
++			ports {
++				port@0 {
++					endpoint {
++						phandle = <0x141>;
++						remote-endpoint = <0x140>;
++					};
++				};
++			};
++		};
++
++		usb@a6f8800 {
++			usb@a600000 {
++				snps,dis_u3_susphy_quirk;
++			};
++		};
++
++		usb@a8f8800 {
++			usb@a800000 {
++				snps,dis_u3_susphy_quirk;
++			};
++		};
++	};
++};

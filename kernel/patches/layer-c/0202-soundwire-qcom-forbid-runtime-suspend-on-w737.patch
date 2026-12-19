@@ -1,0 +1,33 @@
+From ddf1c66552b49c9345e9cbeb90951af614f6dd09 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] soundwire: qcom: forbid runtime suspend on Samsung Galaxy
+ Book2
+
+Internalize gb2-hw's 90-qcom-soundwire-no-autosuspend.rules directly into
+qcom_swrm_probe() via pm_runtime_forbid(dev) for samsung,w737 so WCD934x
+SoundWire slaves never drop to UNATTACHED after idle autosuspend.
+
+Origin: w737-v2-layer-c (docs/GB2_USERSPACE_CONTRACT.md; replaces 90-qcom-soundwire-no-autosuspend.rules)
+---
+ drivers/soundwire/qcom.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/drivers/soundwire/qcom.c b/drivers/soundwire/qcom.c
+index aed5700..e8b62f0 100644
+--- a/drivers/soundwire/qcom.c
++++ b/drivers/soundwire/qcom.c
+@@ -1631,6 +1631,13 @@ static int qcom_swrm_probe(struct platform_device *pdev)
+ 	pm_runtime_mark_last_busy(dev);
+ 	pm_runtime_set_active(dev);
+ 	pm_runtime_enable(dev);
++	/*
++	 * On Samsung Galaxy Book2 (SM-W737), swrm_runtime_suspend() fails
++	 * broadcast SCP_STAT reads with -EIO, leaving WCD934x slaves
++	 * UNATTACHED until reboot. Keep the controller runtime-active.
++	 */
++	if (of_machine_is_compatible("samsung,w737"))
++		pm_runtime_forbid(dev);
+ 
+ #ifdef CONFIG_DEBUG_FS
+ 	ctrl->debugfs = debugfs_create_dir("qualcomm-sdw", ctrl->bus.debugfs);

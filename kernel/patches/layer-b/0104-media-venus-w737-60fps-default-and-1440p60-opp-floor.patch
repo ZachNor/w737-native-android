@@ -1,0 +1,58 @@
+From f5c6c5d8f436d5fdcac1dac418c73fabed058faa Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] media: venus: w737: default 60 fps and enforce 1440p60
+ OPP/bandwidth floor
+
+Apply v1 PATCHVENUSLIVE (PATCHVENUS60 is identical and omitted):
+- Set vdec default framerate to 60 fps.
+- Enforce Venus VPP clock floor (533 MHz > 489600 MB/s, 380 MHz > 244800
+  MB/s) and double high-rate decoder interconnect bandwidth vote for
+  split-OPB 1440p60 playback.
+
+Origin: w737-v1-delta (PATCHVENUSLIVE; cutefish-w737-builder@714f40b w737-native-hal.sh:3241)
+---
+ drivers/media/platform/qcom/venus/pm_helpers.c | 6 ++++++
+ drivers/media/platform/qcom/venus/vdec.c       | 4 ++--
+ 2 files changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/venus/pm_helpers.c b/drivers/media/platform/qcom/venus/pm_helpers.c
+index ea8a2bd..85fb39f 100644
+--- a/drivers/media/platform/qcom/venus/pm_helpers.c
++++ b/drivers/media/platform/qcom/venus/pm_helpers.c
+@@ -219,6 +219,8 @@ static int load_scale_bw(struct venus_core *core)
+ 
+ 	list_for_each_entry(inst, &core->instances, list) {
+ 		mbs_per_sec = load_per_instance(inst);
++		if (inst->session_type == VIDC_SESSION_TYPE_DEC && mbs_per_sec > 244800)
++			mbs_per_sec *= 2;
+ 		mbs_to_bw(inst, mbs_per_sec, &avg, &peak);
+ 		total_avg += avg;
+ 		total_peak += peak;
+@@ -1080,6 +1082,10 @@ static unsigned long calculate_inst_freq(struct venus_inst *inst,
+ 		vpp_freq = mbs_per_sec * vpp_freq_per_mb;
+ 	} else {
+ 		vpp_freq = mbs_per_sec * inst->clk_data.vpp_freq;
++		if (mbs_per_sec > 489600 && vpp_freq < 533000000UL)
++			vpp_freq = 533000000UL;
++		else if (mbs_per_sec > 244800 && vpp_freq < 380000000UL)
++			vpp_freq = 380000000UL;
+ 	}
+ 
+ 	/* 21 / 20 is overhead factor */
+diff --git a/drivers/media/platform/qcom/venus/vdec.c b/drivers/media/platform/qcom/venus/vdec.c
+index 5b1543b..0cf0e51 100644
+--- a/drivers/media/platform/qcom/venus/vdec.c
++++ b/drivers/media/platform/qcom/venus/vdec.c
+@@ -1624,9 +1624,9 @@ static void vdec_inst_init(struct venus_inst *inst)
+ 	inst->fw_min_cnt = 8;
+ 	inst->out_width = frame_width_min(inst);
+ 	inst->out_height = frame_height_min(inst);
+-	inst->fps = 30;
++	inst->fps = 60;
+ 	inst->timeperframe.numerator = 1;
+-	inst->timeperframe.denominator = 30;
++	inst->timeperframe.denominator = 60;
+ 	inst->opb_buftype = HFI_BUFFER_OUTPUT;
+ }
+ 

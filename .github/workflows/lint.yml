@@ -35,7 +35,17 @@ jobs:
         run: bash tools/ci/check-no-blobs.sh
 
       - name: ShellCheck shell scripts
-        run: shellcheck -s bash tools/ci/*.sh tools/phase05/*.sh tools/*.sh
+        run: |
+          shellcheck -s bash tools/ci/*.sh tools/phase05/*.sh tools/kernel/*.sh tools/*.sh
+          shellcheck -s sh initramfs/init initramfs/w737-smoke
+
+      - name: Verify kernel patch series manifest
+        run: |
+          while IFS= read -r line || [ -n "$line" ]; do
+            case "$line" in ''|\#*) continue ;; esac
+            test -f "kernel/patches/$line"
+            grep -q '^Origin: ' "kernel/patches/$line"
+          done < kernel/patches/series
 
       - name: Validate sources.lock manifest
         run: bash tools/fetch-sources.sh --check-lock

@@ -1,0 +1,141 @@
+From 0b5930ab753e4c777e5bb0169a57b38e85ae3334 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] media: venus: w737: fix HFI capability parsing and EOS buffer
+ IOVA
+
+Port gb2-venus-1.0 changes in-tree:
+- Fix HFI capability parser packet sizing for Samsung qcvss850.mbn.
+- Track last queued input buffer IOVA and use it for EOS empty-buffer
+  commands instead of 0xdeadb000 (which qcvss850.mbn rejects as CP).
+
+Origin: gb2-hw_1.1.9+valadis6 (gb2-venus-1.0/venus zip-sha256:63eaec29192d5880446e2741a838dd3885d7bf959e1b6c89126e9d69fc425b66 deb-sha256:0cf738080eae38644bb8202d7a5fe59fdf19e0f38255fc48a72766ed5b560185)
+---
+ drivers/media/platform/qcom/venus/core.h       |  4 ++++
+ drivers/media/platform/qcom/venus/helpers.c    |  3 +++
+ drivers/media/platform/qcom/venus/hfi_parser.c |  9 ++++-----
+ drivers/media/platform/qcom/venus/vdec.c       | 15 +++++++++++----
+ drivers/media/platform/qcom/venus/venc.c       |  7 ++++++-
+ 5 files changed, 28 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/venus/core.h b/drivers/media/platform/qcom/venus/core.h
+index 4a6ff57..123a951 100644
+--- a/drivers/media/platform/qcom/venus/core.h
++++ b/drivers/media/platform/qcom/venus/core.h
+@@ -483,6 +483,10 @@ struct venus_inst {
+ 	const struct venus_format *fmt_cap;
+ 	unsigned int num_input_bufs;
+ 	unsigned int num_output_bufs;
++	/* W737: address of the last queued input buffer, used as the EOS
++	 * empty-buffer address (firmware validates it against the CP range).
++	 */
++	dma_addr_t last_input_addr;
+ 	unsigned int input_buf_size;
+ 	unsigned int output_buf_size;
+ 	unsigned int output2_buf_size;
+diff --git a/drivers/media/platform/qcom/venus/helpers.c b/drivers/media/platform/qcom/venus/helpers.c
+index d698412..1f3121c 100644
+--- a/drivers/media/platform/qcom/venus/helpers.c
++++ b/drivers/media/platform/qcom/venus/helpers.c
+@@ -511,6 +511,9 @@ session_process_buf(struct venus_inst *inst, struct vb2_v4l2_buffer *vbuf)
+ 	fdata.flags = 0;
+ 	fdata.clnt_data = vbuf->vb2_buf.index;
+ 
++	if (type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE)
++		inst->last_input_addr = fdata.device_addr;
++
+ 	if (type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
+ 		fdata.buffer_type = HFI_BUFFER_INPUT;
+ 		fdata.filled_len = vb2_get_plane_payload(vb, 0);
+diff --git a/drivers/media/platform/qcom/venus/hfi_parser.c b/drivers/media/platform/qcom/venus/hfi_parser.c
+index 1b3db2c..522bac7 100644
+--- a/drivers/media/platform/qcom/venus/hfi_parser.c
++++ b/drivers/media/platform/qcom/venus/hfi_parser.c
+@@ -85,7 +85,7 @@ parse_alloc_mode(struct venus_core *core, u32 codecs, u32 domain, void *data)
+ 		type++;
+ 	}
+ 
+-	return sizeof(*mode);
++	return mode->num_entries * sizeof(u32) + sizeof(*mode);
+ }
+ 
+ static void fill_profile_level(struct hfi_plat_caps *cap, const void *data,
+@@ -146,7 +146,7 @@ parse_caps(struct venus_core *core, u32 codecs, u32 domain, void *data)
+ 	for_each_codec(core->caps, ARRAY_SIZE(core->caps), codecs, domain,
+ 		       fill_caps, caps_arr, num_caps);
+ 
+-	return sizeof(*caps);
++	return num_caps * sizeof(*cap) + sizeof(u32);
+ }
+ 
+ static void fill_raw_fmts(struct hfi_plat_caps *cap, const void *fmts,
+@@ -171,7 +171,7 @@ parse_raw_formats(struct venus_core *core, u32 codecs, u32 domain, void *data)
+ 	u32 entries = fmt->format_entries;
+ 	unsigned int i = 0;
+ 	u32 num_planes = 0;
+-	u32 size;
++	u32 size = 2 * sizeof(u32);
+ 
+ 	while (entries) {
+ 		num_planes = pinfo->num_planes;
+@@ -186,6 +186,7 @@ parse_raw_formats(struct venus_core *core, u32 codecs, u32 domain, void *data)
+ 		if (pinfo->num_planes > MAX_PLANES)
+ 			break;
+ 
++		size += sizeof(*constr) * num_planes + 2 * sizeof(u32);
+ 		pinfo = (void *)pinfo + sizeof(*constr) * num_planes +
+ 			2 * sizeof(u32);
+ 		entries--;
+@@ -193,8 +194,6 @@ parse_raw_formats(struct venus_core *core, u32 codecs, u32 domain, void *data)
+ 
+ 	for_each_codec(core->caps, ARRAY_SIZE(core->caps), codecs, domain,
+ 		       fill_raw_fmts, rawfmts, i);
+-	size = fmt->format_entries * (sizeof(*constr) * num_planes + 2 * sizeof(u32))
+-		+ 2 * sizeof(u32);
+ 
+ 	return size;
+ }
+diff --git a/drivers/media/platform/qcom/venus/vdec.c b/drivers/media/platform/qcom/venus/vdec.c
+index bc7325a..5b1543b 100644
+--- a/drivers/media/platform/qcom/venus/vdec.c
++++ b/drivers/media/platform/qcom/venus/vdec.c
+@@ -574,10 +574,17 @@ vdec_decoder_cmd(struct file *file, void *fh, struct v4l2_decoder_cmd *cmd)
+ 		 * avoids misapplying this quirk and breaking VP9 decode on SC7280.
+ 		 */
+ 
+-		if (IS_IRIS2(inst->core) && is_fw_rev_or_older(inst->core, 1, 0, 87))
+-			fdata.device_addr = 0;
+-		else
+-			fdata.device_addr = 0xdeadb000;
++		/*
++		 * W737/GB2: Samsung's qcvss850.mbn validates the EOS buffer
++		 * address (IsBufferProtected/vDec_EmptyBuffer):
++		 *  - 0xdeadb000 -> "CP_UNKNOWN, buffer straddles CP & non-CP
++		 *    regions" -> HFI_ERR_SESSION_FATAL;
++		 *  - NULL        -> "buffer lies in Firmware region" -> invalid;
++		 * so send the address of the last real input buffer (a valid,
++		 * mapped, non-CP IOVA) with zero length.
++		 */
++		fdata.device_addr = inst->last_input_addr;
++		fdata.alloc_len = 0x800000;
+ 
+ 		ret = hfi_session_process_buf(inst, &fdata);
+ 
+diff --git a/drivers/media/platform/qcom/venus/venc.c b/drivers/media/platform/qcom/venus/venc.c
+index cf5af5e..890aa67 100644
+--- a/drivers/media/platform/qcom/venus/venc.c
++++ b/drivers/media/platform/qcom/venus/venc.c
+@@ -548,7 +548,12 @@ venc_encoder_cmd(struct file *file, void *fh, struct v4l2_encoder_cmd *cmd)
+ 
+ 		fdata.buffer_type = HFI_BUFFER_INPUT;
+ 		fdata.flags |= HFI_BUFFERFLAG_EOS;
+-		fdata.device_addr = 0xdeadb000;
++		/* W737: firmware validates the EOS address against the CP range;
++		 * 0xdeadb000 is rejected, use a real mapped input buffer address
++		 * and a non-zero alloc_len (see vdec.c).
++		 */
++		fdata.device_addr = inst->last_input_addr;
++		fdata.alloc_len = 0x800000;
+ 
+ 		ret = hfi_session_process_buf(inst, &fdata);
+ 

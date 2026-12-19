@@ -1,0 +1,109 @@
+name: Kernel 6.12.107 ARM64
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'kernel/**'
+      - 'initramfs/**'
+      - 'tools/kernel/**'
+      - 'tools/pe/**'
+      - 'tools/fetch-sources.sh'
+      - 'sources.lock'
+      - '.github/workflows/kernel-6.12.yml'
+  pull_request:
+    paths:
+      - 'kernel/**'
+      - 'initramfs/**'
+      - 'tools/kernel/**'
+      - 'tools/pe/**'
+      - 'tools/fetch-sources.sh'
+      - 'sources.lock'
+      - '.github/workflows/kernel-6.12.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-kernel-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository (full history)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Runner preflight (require >= 12 GiB free disk)
+        run: bash tools/ci/preflight.sh 12
+
+      - name: Public-repo blob, secret, and CRLF gate
+        run: bash tools/ci/check-no-blobs.sh
+
+      - name: Install native ARM64 kernel build & verification toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang \
+            lld \
+            llvm \
+            ccache \
+            bc \
+            bison \
+            flex \
+            libssl-dev \
+            libelf-dev \
+            dwarves \
+            kmod \
+            cpio \
+            zstd \
+            xz-utils \
+            unzip \
+            curl \
+            rsync \
+            device-tree-compiler \
+            busybox-static \
+            python3 \
+            python3-pytest \
+            shellcheck
+
+      - name: ShellCheck kernel build scripts & smoke initramfs
+        run: |
+          shellcheck -s bash tools/kernel/*.sh tools/ci/*.sh tools/fetch-sources.sh
+          shellcheck -s sh initramfs/init initramfs/w737-smoke
+
+      - name: Run PE header patcher unit tests
+        run: pytest -v tests/test_pe_patch.py
+
+      - name: Cache pinned upstream sources
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: build/sources
+          key: w737-sources-${{ hashFiles('sources.lock') }}
+
+      - name: Cache ccache objects
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/.cache/ccache
+          key: w737-ccache-6.12.107-${{ hashFiles('kernel/configs/*.fragment', 'kernel/patches/series', 'kernel/patches/*/*.patch') }}
+          restore-keys: |
+            w737-ccache-6.12.107-
+
+      - name: Fetch & SHA-256 verify pinned external sources
+        run: bash tools/fetch-sources.sh all
+
+      - name: Build Linux 6.12.107 ARM64 kernel, verify Layer A & DTBs, patch PE64 header
+        run: bash tools/kernel/build-kernel.sh
+
+      - name: Print ccache statistics
+        if: always()
+        run: ccache -s || true
+
+      - name: Upload blob-free Phase 1 kernel artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: w737-kernel-6.12.107-${{ github.sha }}
+          path: out/kernel-dist/
+          if-no-files-found: error
+          retention-days: 14

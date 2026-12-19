@@ -1,0 +1,100 @@
+From 1dd3eb8830ae4bcbec892a24d5e988fb06bcc122 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] arm64: dts: qcom: w737: add native Android v2 DTS (Vol+
+ gpio-keys, RTC, pmsg)
+
+Add sdm850-samsung-w737-v2.dts extending sdm850-samsung-w737-hotplug.dts:
+- Add gpio-keys Volume Up on PM8998 GPIO 6 (1-based <0xeb 0x06 0x01>,
+  0-based gpiochip1 line 5, active-low, 30uA pull-up, KEY_VOLUMEUP 0x73).
+- Add allow-set-time on pmic@0 rtc@6000 (rtc-pm8xxx).
+- Enable 256 KiB pmsg-size inside existing 1 MiB ramoops@bfe00000.
+- Preserves base regulator-touch-vdd (PM8998 GPIO 19) and
+  native-bridge-1p2 (PM8998 GPIO 18).
+
+Origin: w737-v2-layer-c (docs/GB2_USERSPACE_CONTRACT.md; replaces gb2-volup + enables RTC & pmsg)
+---
+ arch/arm64/boot/dts/qcom/Makefile             |  1 +
+ .../boot/dts/qcom/sdm850-samsung-w737-v2.dts  | 61 +++++++++++++++++++
+ 2 files changed, 62 insertions(+)
+ create mode 100644 arch/arm64/boot/dts/qcom/sdm850-samsung-w737-v2.dts
+
+diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
+index f9d12b9..bf6e316 100644
+--- a/arch/arm64/boot/dts/qcom/Makefile
++++ b/arch/arm64/boot/dts/qcom/Makefile
+@@ -229,6 +229,7 @@ dtb-$(CONFIG_ARCH_QCOM)	+= sdm850-samsung-w737.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sdm850-samsung-w737-gb2.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sdm850-samsung-w737-stock119.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sdm850-samsung-w737-hotplug.dtb
++dtb-$(CONFIG_ARCH_QCOM)	+= sdm850-samsung-w737-v2.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sdx75-idp.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm4250-oneplus-billie2.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm4450-qrd.dtb
+diff --git a/arch/arm64/boot/dts/qcom/sdm850-samsung-w737-v2.dts b/arch/arm64/boot/dts/qcom/sdm850-samsung-w737-v2.dts
+new file mode 100644
+index 0000000..fada8a5
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sdm850-samsung-w737-v2.dts
+@@ -0,0 +1,61 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Samsung Galaxy Book2 (SM-W737PZ) Native Android v2 Device Tree (Layer C).
++ *
++ * Inherited from sdm850-samsung-w737-gb2-base.dtsi via hotplug.dts:
++ *   - native-bridge-1p2:   PM8998 GPIO 18 (1-based <0xeb 0x12 0x00>), 1.2V SN65DSI86 rail
++ *   - regulator-touch-vdd: PM8998 GPIO 19 (1-based <0xeb 0x13 0x00>, 0-based sysfs offset 18),
++ *                          3.3V Synaptics 06CB:5810 touchscreen rail (regulator-boot-on)
++ *   - ramoops@bfe00000:    0xbfe00000..0xbfefffff (1 MiB nomap)
++ *
++ * Layer C additions:
++ *   - gpio-keys Volume Up on PM8998 GPIO 6 (1-based <0xeb 0x06 0x01>, 0-based line 5),
++ *     replacing userspace daemon gb2-volup.
++ *   - allow-set-time on PM8998 rtc@6000 (rtc-pm8xxx).
++ *   - pmsg-size = 256 KiB inside existing 1 MiB ramoops@bfe00000 for Android /dev/pmsg0
++ *     (256 KiB record + 512 KiB console + 256 KiB pmsg = 1024 KiB).
++ */
++#include "sdm850-samsung-w737-hotplug.dts"
++
++/ {
++	gpio-keys {
++		compatible = "gpio-keys";
++		pinctrl-0 = <&vol_up_n>;
++		pinctrl-names = "default";
++
++		key-volume-up {
++			debounce-interval = <0x0f>;
++			gpios = <0xeb 0x06 0x01>;
++			label = "Volume Up";
++			linux,code = <0x73>;
++			wakeup-source;
++		};
++	};
++
++	reserved-memory {
++		ramoops@bfe00000 {
++			pmsg-size = <0x40000>;
++		};
++	};
++
++	soc@0 {
++		spmi@c440000 {
++			pmic@0 {
++				gpio@c000 {
++					vol_up_n: vol-up-n-state {
++						bias-pull-up;
++						function = "normal";
++						input-enable;
++						pins = "gpio6";
++						power-source = <0x00>;
++						qcom,drive-strength = <0x00>;
++					};
++				};
++
++				rtc@6000 {
++					allow-set-time;
++				};
++			};
++		};
++	};
++};

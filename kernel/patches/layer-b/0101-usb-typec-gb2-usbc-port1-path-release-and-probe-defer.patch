@@ -1,0 +1,75 @@
+From a4bc06e7f59e74d0049074334a4b3cec7ec63320 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] usb: typec: gb2_usbc: fix port1 power-path handoff and defer
+ switch/mux probe
+
+Apply v1 USBCPATCH cleanly:
+- Release port1 consumer switch and gb2_path_owner under gb2_path_lock
+  with a 50 ms settle before asserting provider_switch(true).
+- Propagate -EPROBE_DEFER from fwnode_typec_{switch,mux}_get() cleanly.
+- Log bound sw/mux/vbus/muic handle presence during probe.
+
+Origin: w737-v1-delta (USBCPATCH; cutefish-w737-builder@714f40b build-android-image.sh:296)
+---
+ drivers/usb/typec/gb2_usbc.c | 27 ++++++++++++++++++++++++---
+ 1 file changed, 24 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/usb/typec/gb2_usbc.c b/drivers/usb/typec/gb2_usbc.c
+index bdd6ecf..b13b5c5 100644
+--- a/drivers/usb/typec/gb2_usbc.c
++++ b/drivers/usb/typec/gb2_usbc.c
+@@ -988,7 +988,15 @@ static void gb2_s2m_refresh(struct gb2_s2m *s)
+ 			typec_set_pwr_role(s->port, TYPEC_SOURCE);
+ 			typec_set_mode(s->port, TYPEC_MODE_USB2);
+ 			if (s->slot != 0) {
++				mutex_lock(&gb2_path_lock);
++				gb2_s2m_consumer_switch(s, false);
++				if (gb2_path_owner == s) {
++					gb2_path_owner = NULL;
++					power_supply_changed(s->psy);
++				}
++				msleep(50);
+ 				gb2_s2m_provider_switch(s, true);
++				mutex_unlock(&gb2_path_lock);
+ 				gb2_path_update(s);
+ 			}
+ 		} else if (orient != TYPEC_ORIENTATION_NONE &&
+@@ -1300,13 +1308,25 @@ static int gb2_s2m_probe(struct i2c_client *client)
+ 
+ 	s->sw = fwnode_typec_switch_get(dev_fwnode(dev));
+ 	if (IS_ERR(s->sw)) {
+-		dev_dbg(dev, "no typec switch: %ld\n", PTR_ERR(s->sw));
++		ret = PTR_ERR(s->sw);
+ 		s->sw = NULL;
++		if (ret == -EPROBE_DEFER) {
++			fwnode_handle_put(connector);
++			return dev_err_probe(dev, ret, "waiting for typec switch\n");
++		}
++		dev_dbg(dev, "no typec switch: %d\n", ret);
+ 	}
+ 	s->mux = fwnode_typec_mux_get(dev_fwnode(dev));
+ 	if (IS_ERR(s->mux)) {
+-		dev_dbg(dev, "no typec mux: %ld\n", PTR_ERR(s->mux));
++		ret = PTR_ERR(s->mux);
+ 		s->mux = NULL;
++		if (ret == -EPROBE_DEFER) {
++			typec_switch_put(s->sw);
++			s->sw = NULL;
++			fwnode_handle_put(connector);
++			return dev_err_probe(dev, ret, "waiting for typec mux\n");
++		}
++		dev_dbg(dev, "no typec mux: %d\n", ret);
+ 	}
+ 
+ 	mutex_lock(&gb2_path_lock);
+@@ -1372,7 +1392,8 @@ static int gb2_s2m_probe(struct i2c_client *client)
+ 
+ 	INIT_DELAYED_WORK(&s->poll, gb2_s2m_poll);
+ 	schedule_delayed_work(&s->poll, msecs_to_jiffies(GB2_POLL_MS));
+-	dev_info(dev, "registered typec port\n");
++	dev_info(dev, "registered typec port (sw=%d mux=%d vbus=%d muic=%d)\n",
++		 !!s->sw, !!s->mux, !!s->vbus, !!s->muic);
+ 	return 0;
+ }
+ 

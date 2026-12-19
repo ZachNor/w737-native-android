@@ -1,0 +1,1212 @@
+From 6416515b6cfbf163bff69dc6ab70abb6051358ba Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/bridge: ti-sn65dsi86: integrate W737 AUX backlight and
+ dual-DSI support
+
+Port pristine gb2-display sn65/ti-sn65dsi86.c along with the Samsung W737
+PARAAUX-REG backlight helper (w737-aux-backlight.h, LF-normalized) and
+vendor lookup tables (panel-w737-tables.h).
+
+Origin: gb2-hw_1.1.9+valadis6 (gb2-display-1.0/sn65 zip-sha256:63eaec29192d5880446e2741a838dd3885d7bf959e1b6c89126e9d69fc425b66 deb-sha256:0cf738080eae38644bb8202d7a5fe59fdf19e0f38255fc48a72766ed5b560185)
+---
+ drivers/gpu/drm/bridge/panel-w737-tables.h  | 157 ++++++
+ drivers/gpu/drm/bridge/ti-sn65dsi86.c       | 205 ++++++-
+ drivers/gpu/drm/bridge/w737-aux-backlight.h | 592 ++++++++++++++++++++
+ 3 files changed, 938 insertions(+), 16 deletions(-)
+ create mode 100644 drivers/gpu/drm/bridge/panel-w737-tables.h
+ create mode 100644 drivers/gpu/drm/bridge/w737-aux-backlight.h
+
+diff --git a/drivers/gpu/drm/bridge/panel-w737-tables.h b/drivers/gpu/drm/bridge/panel-w737-tables.h
+new file mode 100644
+index 0000000..201b476
+--- /dev/null
++++ b/drivers/gpu/drm/bridge/panel-w737-tables.h
+@@ -0,0 +1,157 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Brightness tables of Samsung's Windows driver SAMOPanelARM.sys 0.0.2.5
++ * (DriverStore samopanelarm.inf_arm64_94247f266f7aecfa), indexed by
++ * level 0..100. Dumped from the binary by tools/dump_tables.py.
++ */
++
++/* Level -> gamma/duty index 0..64 (0x14000fd00) */
++static const u8 w737_bl_idx[101] = {
++	0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e,
++	0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e,
++	0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e,
++	0x2f, 0x2f, 0x30, 0x30, 0x30, 0x31, 0x31, 0x31, 0x32, 0x32, 0x33, 0x33, 0x33, 0x34, 0x34, 0x34,
++	0x35, 0x35, 0x35, 0x36, 0x36, 0x36, 0x37, 0x37, 0x37, 0x38, 0x38, 0x38, 0x39, 0x39, 0x39, 0x3a,
++	0x3a, 0x3a, 0x3b, 0x3b, 0x3b, 0x3c, 0x3c, 0x3c, 0x3d, 0x3d, 0x3d, 0x3e, 0x3e, 0x3e, 0x3f, 0x3f,
++	0x3f, 0x40, 0x40, 0x40, 0x40,
++};
++
++/* Per level: registers 0x9d, 0x9b (0x14000fb70) */
++static const u8 w737_bl_9d9b[202] = {
++	0x0b, 0x68, 0x0b, 0x68, 0x0b, 0x4a, 0x0b, 0x2a, 0x0b, 0x0b, 0x0a, 0xef, 0x0a, 0xca, 0x0a, 0xb0,
++	0x0a, 0x9b, 0x0a, 0x80, 0x0a, 0x6f, 0x0a, 0x55, 0x0a, 0x3f, 0x0a, 0x20, 0x0a, 0x0f, 0x09, 0xf0,
++	0x09, 0xdb, 0x09, 0xaa, 0x09, 0x8f, 0x09, 0x70, 0x09, 0x5b, 0x09, 0x28, 0x09, 0x0f, 0x08, 0xdb,
++	0x08, 0xa8, 0x08, 0x8b, 0x08, 0x55, 0x08, 0x1f, 0x07, 0xcc, 0x07, 0x9a, 0x07, 0x72, 0x07, 0x0b,
++	0x06, 0xba, 0x06, 0x58, 0x05, 0xff, 0x05, 0xa0, 0x05, 0x30, 0x04, 0xaa, 0x04, 0x30, 0x04, 0x4a,
++	0x04, 0x4a, 0x04, 0x4a, 0x04, 0x4a, 0x04, 0x4a, 0x04, 0x4a, 0x04, 0x4a, 0x04, 0x4a, 0x04, 0x4a,
++	0x04, 0x7e, 0x04, 0x4a, 0x04, 0x94, 0x04, 0x6f, 0x04, 0x4a, 0x04, 0x98, 0x04, 0x71, 0x04, 0x4a,
++	0x04, 0x81, 0x04, 0x4a, 0x04, 0x97, 0x04, 0x70, 0x04, 0x4a, 0x04, 0x92, 0x04, 0x6e, 0x04, 0x4a,
++	0x04, 0x20, 0x03, 0xf5, 0x03, 0xcb, 0x03, 0x9c, 0x03, 0x6c, 0x03, 0x3d, 0x03, 0x09, 0x02, 0xd4,
++	0x02, 0xa0, 0x02, 0x69, 0x02, 0x32, 0x01, 0xfb, 0x01, 0xc1, 0x01, 0x86, 0x01, 0x4c, 0x01, 0x08,
++	0x00, 0xc4, 0x00, 0x80, 0x00, 0xe3, 0x00, 0xa9, 0x00, 0x70, 0x00, 0xe3, 0x00, 0xa9, 0x00, 0x70,
++	0x00, 0xe2, 0x00, 0xa9, 0x00, 0x70, 0x00, 0xd0, 0x00, 0xa0, 0x00, 0x70, 0x00, 0xd1, 0x00, 0xa1,
++	0x00, 0x70, 0x01, 0x11, 0x00, 0xdb, 0x00, 0xa6, 0x00, 0x70,
++};
++
++/* Per index: register 0x30 (0x14000fc40) */
++static const u8 w737_bl_30[66] = {
++	0x8c, 0x8c, 0x8c, 0x8c, 0x8c, 0x8c, 0x8c, 0x8c, 0x8c, 0x8c, 0x8c, 0x8d, 0x8d, 0x8d, 0x8d, 0x8d,
++	0x8e, 0x8e, 0x8e, 0x8f, 0x8f, 0x8f, 0x90, 0x90, 0x90, 0x91, 0x91, 0x92, 0x92, 0x93, 0x94, 0x94,
++	0x95, 0x96, 0x96, 0x97, 0x98, 0x98, 0x98, 0x98, 0x98, 0x98, 0x98, 0x98, 0x97, 0x97, 0x96, 0x96,
++	0x95, 0x94, 0x94, 0x93, 0x93, 0x93, 0x92, 0x92, 0x92, 0x91, 0x91, 0x90, 0x8f, 0x8e, 0x8d, 0x8c,
++	0x8a, 0x8a,
++};
++
++/* Per index: register 0xf9 duty (0x14000fc90) */
++static const u8 w737_bl_f9[66] = {
++	0x04, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0b, 0x0c, 0x0d, 0x0d, 0x0e, 0x0f, 0x10, 0x10, 0x11,
++	0x12, 0x13, 0x14, 0x15, 0x16, 0x16, 0x17, 0x19, 0x1a, 0x1b, 0x1c, 0x1e, 0x1f, 0x20, 0x21, 0x24,
++	0x26, 0x28, 0x2a, 0x2d, 0x2f, 0x32, 0x35, 0x38, 0x3b, 0x40, 0x43, 0x48, 0x4c, 0x50, 0x55, 0x5b,
++	0x60, 0x66, 0x6b, 0x73, 0x7a, 0x81, 0x8a, 0x92, 0x9c, 0xa6, 0xb1, 0xbc, 0xc8, 0xd5, 0xe1, 0xee,
++	0xff, 0xff,
++};
++
++/* Per level: register 0x10 and 0x11..0x18 of page 0x96 (0x14000f7d0) */
++static const u8 w737_bl_e[909] = {
++	0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00,
++	0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00,
++	0x02, 0x02, 0x01, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00,
++	0x02, 0x02, 0x02, 0x01, 0x01, 0x00, 0x00, 0x00, 0x01,
++	0x03, 0x03, 0x02, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00,
++	0x03, 0x03, 0x02, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00,
++	0x03, 0x03, 0x03, 0x01, 0x01, 0x00, 0x01, 0x01, 0x01,
++	0x04, 0x04, 0x03, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00,
++	0x04, 0x04, 0x03, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
++	0x04, 0x04, 0x03, 0x02, 0x01, 0x02, 0x00, 0x01, 0x00,
++	0x05, 0x05, 0x04, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00,
++	0x05, 0x05, 0x04, 0x02, 0x01, 0x01, 0x00, 0x01, 0x01,
++	0x06, 0x05, 0x04, 0x01, 0x02, 0x02, 0x01, 0x01, 0x00,
++	0x06, 0x06, 0x05, 0x02, 0x01, 0x01, 0x00, 0x01, 0x01,
++	0x06, 0x06, 0x05, 0x02, 0x02, 0x01, 0x01, 0x01, 0x01,
++	0x07, 0x07, 0x05, 0x02, 0x01, 0x02, 0x01, 0x02, 0x01,
++	0x07, 0x07, 0x06, 0x02, 0x02, 0x02, 0x01, 0x02, 0x00,
++	0x08, 0x08, 0x06, 0x02, 0x01, 0x02, 0x01, 0x02, 0x01,
++	0x08, 0x08, 0x06, 0x02, 0x02, 0x02, 0x01, 0x02, 0x01,
++	0x09, 0x09, 0x07, 0x02, 0x02, 0x02, 0x01, 0x02, 0x01,
++	0x09, 0x09, 0x07, 0x03, 0x02, 0x02, 0x01, 0x02, 0x02,
++	0x0a, 0x0a, 0x08, 0x03, 0x02, 0x02, 0x01, 0x02, 0x01,
++	0x0b, 0x0a, 0x08, 0x03, 0x03, 0x03, 0x01, 0x02, 0x01,
++	0x0b, 0x0b, 0x09, 0x03, 0x02, 0x02, 0x01, 0x03, 0x02,
++	0x0c, 0x0b, 0x09, 0x03, 0x03, 0x03, 0x01, 0x03, 0x02,
++	0x0d, 0x0c, 0x0a, 0x03, 0x03, 0x03, 0x01, 0x03, 0x01,
++	0x0e, 0x0d, 0x0b, 0x03, 0x04, 0x03, 0x02, 0x03, 0x02,
++	0x0f, 0x0e, 0x0b, 0x03, 0x03, 0x04, 0x02, 0x04, 0x01,
++	0x0f, 0x0f, 0x0c, 0x04, 0x03, 0x03, 0x02, 0x04, 0x02,
++	0x10, 0x10, 0x0d, 0x05, 0x04, 0x04, 0x01, 0x03, 0x02,
++	0x11, 0x11, 0x0e, 0x05, 0x04, 0x04, 0x02, 0x04, 0x02,
++	0x13, 0x12, 0x0e, 0x04, 0x04, 0x05, 0x02, 0x05, 0x02,
++	0x14, 0x13, 0x0f, 0x05, 0x05, 0x05, 0x02, 0x04, 0x02,
++	0x15, 0x14, 0x10, 0x05, 0x05, 0x05, 0x02, 0x05, 0x03,
++	0x16, 0x16, 0x11, 0x06, 0x05, 0x06, 0x02, 0x05, 0x02,
++	0x18, 0x17, 0x12, 0x06, 0x06, 0x06, 0x02, 0x05, 0x03,
++	0x19, 0x18, 0x14, 0x07, 0x06, 0x06, 0x02, 0x06, 0x03,
++	0x1b, 0x1a, 0x15, 0x07, 0x06, 0x06, 0x02, 0x06, 0x03,
++	0x1d, 0x1c, 0x16, 0x07, 0x06, 0x07, 0x03, 0x07, 0x04,
++	0x1f, 0x1d, 0x18, 0x07, 0x08, 0x07, 0x03, 0x07, 0x04,
++	0x20, 0x1f, 0x19, 0x09, 0x08, 0x08, 0x03, 0x07, 0x04,
++	0x23, 0x21, 0x1b, 0x09, 0x09, 0x08, 0x03, 0x07, 0x04,
++	0x24, 0x23, 0x1c, 0x0a, 0x09, 0x09, 0x04, 0x08, 0x04,
++	0x27, 0x26, 0x1e, 0x0a, 0x09, 0x0a, 0x04, 0x09, 0x04,
++	0x29, 0x28, 0x20, 0x0b, 0x0a, 0x0a, 0x04, 0x09, 0x05,
++	0x2c, 0x2b, 0x22, 0x0c, 0x0a, 0x0b, 0x04, 0x0a, 0x05,
++	0x2e, 0x2c, 0x23, 0x0c, 0x0b, 0x0b, 0x04, 0x0a, 0x06,
++	0x2f, 0x2d, 0x24, 0x0c, 0x0b, 0x0c, 0x05, 0x0b, 0x05,
++	0x30, 0x2e, 0x25, 0x0c, 0x0c, 0x0c, 0x05, 0x0a, 0x05,
++	0x31, 0x2f, 0x26, 0x0d, 0x0c, 0x0c, 0x04, 0x0b, 0x05,
++	0x32, 0x30, 0x27, 0x0d, 0x0c, 0x0c, 0x05, 0x0b, 0x06,
++	0x33, 0x31, 0x28, 0x0d, 0x0c, 0x0c, 0x05, 0x0c, 0x06,
++	0x34, 0x32, 0x28, 0x0e, 0x0d, 0x0d, 0x05, 0x0b, 0x06,
++	0x35, 0x33, 0x29, 0x0e, 0x0d, 0x0d, 0x05, 0x0c, 0x06,
++	0x37, 0x35, 0x2b, 0x0e, 0x0d, 0x0d, 0x06, 0x0c, 0x06,
++	0x39, 0x36, 0x2c, 0x0e, 0x0e, 0x0d, 0x06, 0x0d, 0x07,
++	0x3a, 0x38, 0x2d, 0x0f, 0x0d, 0x0e, 0x06, 0x0d, 0x07,
++	0x3b, 0x39, 0x2e, 0x0f, 0x0e, 0x0e, 0x06, 0x0d, 0x07,
++	0x3c, 0x3a, 0x2f, 0x10, 0x0e, 0x0e, 0x06, 0x0e, 0x07,
++	0x3e, 0x3b, 0x30, 0x10, 0x0f, 0x0e, 0x06, 0x0e, 0x08,
++	0x3f, 0x3c, 0x31, 0x10, 0x0f, 0x0f, 0x06, 0x0e, 0x07,
++	0x40, 0x3e, 0x32, 0x11, 0x0f, 0x0f, 0x06, 0x0e, 0x08,
++	0x41, 0x3f, 0x33, 0x11, 0x10, 0x0f, 0x07, 0x0e, 0x08,
++	0x43, 0x40, 0x34, 0x11, 0x10, 0x10, 0x07, 0x0f, 0x08,
++	0x44, 0x42, 0x35, 0x12, 0x10, 0x10, 0x07, 0x0f, 0x08,
++	0x46, 0x43, 0x36, 0x12, 0x11, 0x11, 0x07, 0x0f, 0x08,
++	0x47, 0x44, 0x37, 0x13, 0x11, 0x11, 0x07, 0x10, 0x09,
++	0x49, 0x46, 0x38, 0x13, 0x11, 0x12, 0x07, 0x10, 0x08,
++	0x4a, 0x47, 0x39, 0x13, 0x12, 0x12, 0x08, 0x11, 0x09,
++	0x4c, 0x49, 0x3b, 0x13, 0x12, 0x12, 0x08, 0x11, 0x09,
++	0x4d, 0x4a, 0x3c, 0x14, 0x13, 0x12, 0x08, 0x11, 0x09,
++	0x4f, 0x4c, 0x3d, 0x14, 0x13, 0x13, 0x08, 0x11, 0x09,
++	0x50, 0x4d, 0x3e, 0x15, 0x13, 0x13, 0x08, 0x12, 0x0a,
++	0x52, 0x4f, 0x40, 0x15, 0x13, 0x13, 0x08, 0x13, 0x0a,
++	0x54, 0x51, 0x41, 0x15, 0x13, 0x14, 0x09, 0x13, 0x0a,
++	0x55, 0x52, 0x42, 0x17, 0x15, 0x15, 0x08, 0x13, 0x0a,
++	0x57, 0x54, 0x44, 0x17, 0x15, 0x14, 0x08, 0x13, 0x0b,
++	0x59, 0x56, 0x45, 0x17, 0x15, 0x15, 0x09, 0x14, 0x0b,
++	0x5b, 0x57, 0x46, 0x18, 0x16, 0x16, 0x08, 0x14, 0x0b,
++	0x5d, 0x59, 0x48, 0x18, 0x16, 0x16, 0x09, 0x15, 0x0b,
++	0x5f, 0x5b, 0x49, 0x18, 0x17, 0x17, 0x0a, 0x15, 0x0b,
++	0x61, 0x5d, 0x4b, 0x19, 0x17, 0x17, 0x09, 0x16, 0x0c,
++	0x63, 0x5f, 0x4d, 0x19, 0x18, 0x17, 0x0a, 0x16, 0x0c,
++	0x65, 0x61, 0x4e, 0x1a, 0x18, 0x18, 0x0a, 0x17, 0x0c,
++	0x67, 0x63, 0x50, 0x1b, 0x19, 0x18, 0x0a, 0x17, 0x0d,
++	0x69, 0x65, 0x51, 0x1b, 0x19, 0x1a, 0x0b, 0x18, 0x0c,
++	0x6b, 0x67, 0x53, 0x1c, 0x1a, 0x1a, 0x0b, 0x18, 0x0d,
++	0x6d, 0x69, 0x55, 0x1d, 0x1a, 0x1a, 0x0b, 0x19, 0x0d,
++	0x70, 0x6c, 0x57, 0x1d, 0x1a, 0x1a, 0x0b, 0x19, 0x0e,
++	0x72, 0x6d, 0x58, 0x1d, 0x1c, 0x1b, 0x0b, 0x19, 0x0e,
++	0x74, 0x6f, 0x5a, 0x1e, 0x1c, 0x1b, 0x0b, 0x1a, 0x0e,
++	0x76, 0x71, 0x5b, 0x1e, 0x1c, 0x1c, 0x0c, 0x1b, 0x0e,
++	0x78, 0x73, 0x5d, 0x1f, 0x1d, 0x1d, 0x0c, 0x1b, 0x0e,
++	0x7a, 0x75, 0x5f, 0x20, 0x1d, 0x1d, 0x0b, 0x1c, 0x0e,
++	0x7c, 0x77, 0x60, 0x20, 0x1e, 0x1e, 0x0c, 0x1c, 0x0f,
++	0x7e, 0x7a, 0x62, 0x21, 0x1e, 0x1e, 0x0d, 0x1c, 0x0f,
++	0x81, 0x7c, 0x64, 0x22, 0x1f, 0x1f, 0x0c, 0x1d, 0x0f,
++	0x83, 0x7f, 0x66, 0x23, 0x1f, 0x1f, 0x0d, 0x1d, 0x10,
++	0x86, 0x81, 0x68, 0x23, 0x20, 0x20, 0x0d, 0x1e, 0x10,
++};
+diff --git a/drivers/gpu/drm/bridge/ti-sn65dsi86.c b/drivers/gpu/drm/bridge/ti-sn65dsi86.c
+index a3d392c..e67aaa7 100644
+--- a/drivers/gpu/drm/bridge/ti-sn65dsi86.c
++++ b/drivers/gpu/drm/bridge/ti-sn65dsi86.c
+@@ -15,6 +15,7 @@
+ #include <linux/i2c.h>
+ #include <linux/iopoll.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/of_graph.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/pwm.h>
+@@ -37,6 +38,8 @@
+ #include <drm/drm_probe_helper.h>
+ 
+ #define SN_DEVICE_REV_REG			0x08
++#define SN_SOFT_RESET_REG			0x09
++#define  SOFT_RESET				BIT(0)
+ #define SN_DPPLL_SRC_REG			0x0A
+ #define  DPPLL_CLK_SRC_DSICLK			BIT(0)
+ #define  REFCLK_FREQ_MASK			GENMASK(3, 1)
+@@ -44,10 +47,18 @@
+ #define  DPPLL_SRC_DP_PLL_LOCK			BIT(7)
+ #define SN_PLL_ENABLE_REG			0x0D
+ #define SN_DSI_LANES_REG			0x10
++#define  LEFT_RIGHT_PIXELS			BIT(7)
++#define  DSI_CHANNEL_MODE_MASK			GENMASK(6, 5)
++#define  DSI_CHANNEL_MODE_DUAL			0
++#define  DSI_CHANNEL_MODE_SINGLE			(1 << 5)
+ #define  CHA_DSI_LANES_MASK			GENMASK(4, 3)
+ #define  CHA_DSI_LANES(x)			((x) << 3)
++#define  CHB_DSI_LANES_MASK			GENMASK(2, 1)
++#define  CHB_DSI_LANES(x)			((x) << 1)
+ #define SN_DSIA_CLK_FREQ_REG			0x12
++#define SN_DSIB_CLK_FREQ_REG			0x13
+ #define SN_CHA_ACTIVE_LINE_LENGTH_LOW_REG	0x20
++#define SN_CHB_ACTIVE_LINE_LENGTH_LOW_REG	0x22
+ #define SN_CHA_VERTICAL_DISPLAY_SIZE_LOW_REG	0x24
+ #define SN_CHA_HSYNC_PULSE_WIDTH_LOW_REG	0x2C
+ #define SN_CHA_HSYNC_PULSE_WIDTH_HIGH_REG	0x2D
+@@ -119,6 +130,8 @@
+ #define  AUX_IRQ_STATUS_AUX_SHORT		BIT(5)
+ #define  AUX_IRQ_STATUS_NAT_I2C_FAIL		BIT(6)
+ #define SN_IRQ_STATUS_REG			0xF5
++#define SN_DSIA_IRQ_STATUS_REG			0xF1
++#define SN_DSIB_IRQ_STATUS_REG			0xF3
+ #define  HPD_REMOVAL_STATUS			BIT(2)
+ #define  HPD_INSERTION_STATUS			BIT(1)
+ 
+@@ -141,8 +154,11 @@
+ 
+ #define SN_PWM_GPIO_IDX			3 /* 4th GPIO */
+ 
++#include "w737-aux-backlight.h"
++
+ /**
+  * struct ti_sn65dsi86 - Platform data for ti-sn65dsi86 driver.
++ * @backlight: Optional Samsung W737 backlight using the bridge AUX channel.
+  * @bridge_aux:   AUX-bus sub device for MIPI-to-eDP bridge functionality.
+  * @gpio_aux:     AUX-bus sub device for GPIO controller functionality.
+  * @aux_aux:      AUX-bus sub device for eDP AUX channel functionality.
+@@ -154,12 +170,18 @@
+  * @bridge:       Our bridge.
+  * @connector:    Our connector.
+  * @host_node:    Remote DSI node.
++ * @host_node_b:  Remote DSI node for channel B, NULL unless in dual mode.
+  * @dsi:          Our MIPI DSI source.
++ * @dsi_b:        Our MIPI DSI source for channel B, NULL unless in dual mode.
++ *                In dual mode channel A carries the left half of each line
++ *                and channel B the right half.
+  * @refclk:       Our reference clock.
+  * @next_bridge:  The bridge on the eDP side.
+  * @enable_gpio:  The GPIO we toggle to enable the bridge.
+  * @supplies:     Data for bulk enabling/disabling our regulators.
+  * @dp_lanes:     Count of dp_lanes we're using.
++ * @panel_power_on_delay_ms: Delay after panel power-on before eDP AUX access.
++ * @edid_published: The panel EDID has been set on the connector this boot.
+  * @ln_assign:    Value to program to the LN_ASSIGN register.
+  * @ln_polrs:     Value for the 4-bit LN_POLRS field of SN_ENH_FRAME_REG.
+  * @comms_enabled: If true then communication over the aux channel is enabled.
+@@ -183,6 +205,7 @@
+  * @pwm_refclk_freq: Cache for the reference clock input to the PWM.
+  */
+ struct ti_sn65dsi86 {
++	struct w737_aux_backlight	*backlight;
+ 	struct auxiliary_device		*bridge_aux;
+ 	struct auxiliary_device		*gpio_aux;
+ 	struct auxiliary_device		*aux_aux;
+@@ -194,12 +217,16 @@ struct ti_sn65dsi86 {
+ 	struct drm_bridge		bridge;
+ 	struct drm_connector		*connector;
+ 	struct device_node		*host_node;
++	struct device_node		*host_node_b;
+ 	struct mipi_dsi_device		*dsi;
++	struct mipi_dsi_device		*dsi_b;
+ 	struct clk			*refclk;
+ 	struct drm_bridge		*next_bridge;
+ 	struct gpio_desc		*enable_gpio;
+ 	struct regulator_bulk_data	supplies[SN_REGULATOR_SUPPLY_NUM];
+ 	int				dp_lanes;
++	u32				panel_power_on_delay_ms;
++	bool				edid_published;
+ 	u8				ln_assign;
+ 	u8				ln_polrs;
+ 	bool				comms_enabled;
+@@ -276,6 +303,12 @@ static void ti_sn65dsi86_write_u16(struct ti_sn65dsi86 *pdata,
+ 	regmap_bulk_write(pdata->regmap, reg, buf, ARRAY_SIZE(buf));
+ }
+ 
++static unsigned int ti_sn_dsi_channels(struct ti_sn65dsi86 *pdata)
++{
++	return pdata->host_node_b ? 2 : 1;
++}
++
++/* Per-channel DSI clock; in dual mode each channel carries half the pixels */
+ static u32 ti_sn_bridge_get_dsi_freq(struct ti_sn65dsi86 *pdata)
+ {
+ 	u32 bit_rate_khz, clk_freq_khz;
+@@ -284,7 +317,8 @@ static u32 ti_sn_bridge_get_dsi_freq(struct ti_sn65dsi86 *pdata)
+ 
+ 	bit_rate_khz = mode->clock *
+ 			mipi_dsi_pixel_format_to_bpp(pdata->dsi->format);
+-	clk_freq_khz = bit_rate_khz / (pdata->dsi->lanes * 2);
++	clk_freq_khz = bit_rate_khz /
++		       (pdata->dsi->lanes * 2 * ti_sn_dsi_channels(pdata));
+ 
+ 	return clk_freq_khz;
+ }
+@@ -419,6 +453,18 @@ static int __maybe_unused ti_sn65dsi86_resume(struct device *dev)
+ 	 */
+ 	usleep_range(20, 30);
+ 
++	/*
++	 * Without an EN line (Galaxy Book2: the firmware owns the bridge's
++	 * rails), the bridge is never reset and keeps whatever state the
++	 * previous boot left: after a warm reboot its DSI receivers can sit
++	 * in a DSI timeout and the panel stays dark. Soft-reset it so every
++	 * resume starts clean; everything is reprogrammed below and on enable.
++	 */
++	if (!pdata->enable_gpio) {
++		regmap_write(pdata->regmap, SN_SOFT_RESET_REG, SOFT_RESET);
++		usleep_range(1000, 1100);
++	}
++
+ 	/*
+ 	 * If we have a reference clock we can enable communication w/ the
+ 	 * panel (including the aux channel) w/out any need for an input clock
+@@ -725,40 +771,64 @@ static struct ti_sn65dsi86 *bridge_to_ti_sn65dsi86(struct drm_bridge *bridge)
+ 	return container_of(bridge, struct ti_sn65dsi86, bridge);
+ }
+ 
+-static int ti_sn_attach_host(struct auxiliary_device *adev, struct ti_sn65dsi86 *pdata)
++static struct mipi_dsi_device *
++ti_sn_attach_dsi_device(struct auxiliary_device *adev,
++			struct device_node *host_node, unsigned long mode_flags)
+ {
+-	int val;
+ 	struct mipi_dsi_host *host;
+ 	struct mipi_dsi_device *dsi;
+-	struct device *dev = pdata->dev;
+ 	const struct mipi_dsi_device_info info = { .type = "ti_sn_bridge",
+ 						   .channel = 0,
+ 						   .node = NULL,
+ 	};
+ 
+-	host = of_find_mipi_dsi_host_by_node(pdata->host_node);
++	host = of_find_mipi_dsi_host_by_node(host_node);
+ 	if (!host)
+-		return -EPROBE_DEFER;
++		return ERR_PTR(-EPROBE_DEFER);
+ 
+ 	dsi = devm_mipi_dsi_device_register_full(&adev->dev, host, &info);
+ 	if (IS_ERR(dsi))
+-		return PTR_ERR(dsi);
++		return dsi;
+ 
+ 	/* TODO: setting to 4 MIPI lanes always for now */
+ 	dsi->lanes = 4;
+ 	dsi->format = MIPI_DSI_FMT_RGB888;
+-	dsi->mode_flags = MIPI_DSI_MODE_VIDEO;
++	dsi->mode_flags = mode_flags;
++
++	return dsi;
++}
++
++static int ti_sn_attach_host(struct auxiliary_device *adev, struct ti_sn65dsi86 *pdata)
++{
++	int val, ret;
++	struct device *dev = pdata->dev;
++	unsigned long mode_flags = MIPI_DSI_MODE_VIDEO;
+ 
+ 	/* check if continuous dsi clock is required or not */
+ 	pm_runtime_get_sync(dev);
+ 	regmap_read(pdata->regmap, SN_DPPLL_SRC_REG, &val);
+ 	pm_runtime_put_autosuspend(dev);
+ 	if (!(val & DPPLL_CLK_SRC_DSICLK))
+-		dsi->mode_flags |= MIPI_DSI_CLOCK_NON_CONTINUOUS;
++		mode_flags |= MIPI_DSI_CLOCK_NON_CONTINUOUS;
+ 
+-	pdata->dsi = dsi;
++	/*
++	 * Publish both devices before attaching either: host attach can bind
++	 * DRM synchronously and invoke callbacks that dereference both links.
++	 */
++	pdata->dsi = ti_sn_attach_dsi_device(adev, pdata->host_node, mode_flags);
++	if (IS_ERR(pdata->dsi))
++		return PTR_ERR(pdata->dsi);
++	if (pdata->host_node_b) {
++		pdata->dsi_b = ti_sn_attach_dsi_device(adev, pdata->host_node_b,
++						   mode_flags);
++		if (IS_ERR(pdata->dsi_b))
++			return PTR_ERR(pdata->dsi_b);
++		ret = devm_mipi_dsi_attach(&adev->dev, pdata->dsi_b);
++		if (ret)
++			return ret;
++	}
+ 
+-	return devm_mipi_dsi_attach(&adev->dev, dsi);
++	return devm_mipi_dsi_attach(&adev->dev, pdata->dsi);
+ }
+ 
+ static int ti_sn_bridge_attach(struct drm_bridge *bridge,
+@@ -812,10 +882,16 @@ ti_sn_bridge_mode_valid(struct drm_bridge *bridge,
+ 			const struct drm_display_info *info,
+ 			const struct drm_display_mode *mode)
+ {
++	struct ti_sn65dsi86 *pdata = bridge_to_ti_sn65dsi86(bridge);
++
+ 	/* maximum supported resolution is 4K at 60 fps */
+ 	if (mode->clock > 594000)
+ 		return MODE_CLOCK_HIGH;
+ 
++	/* each DSI channel carries exactly half of the line in dual mode */
++	if (ti_sn_dsi_channels(pdata) == 2 && mode->hdisplay % 2)
++		return MODE_H_ILLEGAL;
++
+ 	/*
+ 	 * The front and back porch registers are 8 bits, and pulse width
+ 	 * registers are 15 bits, so reject any modes with larger periods.
+@@ -847,6 +923,7 @@ static void ti_sn_bridge_atomic_disable(struct drm_bridge *bridge,
+ {
+ 	struct ti_sn65dsi86 *pdata = bridge_to_ti_sn65dsi86(bridge);
+ 
++	w737_native_bl_disable(pdata->backlight);
+ 	/* disable video stream */
+ 	regmap_update_bits(pdata->regmap, SN_ENH_FRAME_REG, VSTREAM_ENABLE, 0);
+ }
+@@ -858,15 +935,18 @@ static void ti_sn_bridge_set_dsi_rate(struct ti_sn65dsi86 *pdata)
+ 	struct drm_display_mode *mode =
+ 		&pdata->bridge.encoder->crtc->state->adjusted_mode;
+ 
+-	/* set DSIA clk frequency */
++	/* set DSIA (and DSIB) clk frequency */
+ 	bit_rate_mhz = (mode->clock / 1000) *
+ 			mipi_dsi_pixel_format_to_bpp(pdata->dsi->format);
+-	clk_freq_mhz = bit_rate_mhz / (pdata->dsi->lanes * 2);
++	clk_freq_mhz = bit_rate_mhz /
++		       (pdata->dsi->lanes * 2 * ti_sn_dsi_channels(pdata));
+ 
+ 	/* for each increment in val, frequency increases by 5MHz */
+ 	val = (MIN_DSI_CLK_FREQ_MHZ / 5) +
+ 		(((clk_freq_mhz - MIN_DSI_CLK_FREQ_MHZ) / 5) & 0xFF);
+ 	regmap_write(pdata->regmap, SN_DSIA_CLK_FREQ_REG, val);
++	if (pdata->dsi_b)
++		regmap_write(pdata->regmap, SN_DSIB_CLK_FREQ_REG, val);
+ }
+ 
+ static unsigned int ti_sn_bridge_get_bpp(struct drm_connector *connector)
+@@ -1001,8 +1081,12 @@ static void ti_sn_bridge_set_video_timings(struct ti_sn65dsi86 *pdata)
+ 	if (mode->flags & DRM_MODE_FLAG_NVSYNC)
+ 		vsync_polarity = CHA_VSYNC_POLARITY;
+ 
++	/* Only the active line is split, sync and porches are per full line */
+ 	ti_sn65dsi86_write_u16(pdata, SN_CHA_ACTIVE_LINE_LENGTH_LOW_REG,
+-			       mode->hdisplay);
++			       mode->hdisplay / ti_sn_dsi_channels(pdata));
++	if (pdata->dsi_b)
++		ti_sn65dsi86_write_u16(pdata, SN_CHB_ACTIVE_LINE_LENGTH_LOW_REG,
++				       mode->hdisplay / 2);
+ 	ti_sn65dsi86_write_u16(pdata, SN_CHA_VERTICAL_DISPLAY_SIZE_LOW_REG,
+ 			       mode->vdisplay);
+ 	regmap_write(pdata->regmap, SN_CHA_HSYNC_PULSE_WIDTH_LOW_REG,
+@@ -1102,6 +1186,42 @@ exit:
+ 	return ret;
+ }
+ 
++/*
++ * The connector's modes come from panel-dpi, which has no EDID, so userspace
++ * sees a display without one. GNOME's colour manager then never gets a
++ * device profile and silently skips Night Light (no GAMMA_LUT is committed).
++ * Once the link is up the panel answers on AUX, so read its EDID once and
++ * publish it as the connector's EDID property. Modes are left to the panel:
++ * the EDID timing has different sync polarities from the panel-dpi mode.
++ */
++static void ti_sn_bridge_publish_edid(struct ti_sn65dsi86 *pdata,
++				      struct drm_connector *connector)
++{
++	const struct drm_edid *drm_edid;
++	unsigned int bpc;
++
++	if (pdata->edid_published)
++		return;
++
++	drm_edid = drm_edid_read_ddc(connector, &pdata->aux.ddc);
++	if (!drm_edid_valid(drm_edid)) {
++		dev_warn(pdata->dev, "panel EDID not readable over AUX\n");
++		drm_edid_free(drm_edid);
++		return;
++	}
++
++	/*
++	 * The EDID says 8 bpc; keep the bpc the link was trained with (the
++	 * panel-dpi value) so this only adds the property and does not move
++	 * the DP output from 18 to 24 bpp on the next enable.
++	 */
++	bpc = connector->display_info.bpc;
++	drm_edid_connector_update(connector, drm_edid);
++	connector->display_info.bpc = bpc;
++	drm_edid_free(drm_edid);
++	pdata->edid_published = true;
++}
++
+ static void ti_sn_bridge_atomic_enable(struct drm_bridge *bridge,
+ 				       struct drm_bridge_state *old_bridge_state)
+ {
+@@ -1122,13 +1242,39 @@ static void ti_sn_bridge_atomic_enable(struct drm_bridge *bridge,
+ 		return;
+ 	}
+ 
++	/*
++	 * The generic panel-dpi binding does not describe a prepare delay.  The
++	 * W737 panel needs time after its rail/enable GPIO are asserted before it
++	 * responds on eDP AUX; without this, DPCD reads and link training fail on
++	 * resume.  Keep the delay board-described and before the first AUX access.
++	 */
++	if (pdata->panel_power_on_delay_ms)
++		msleep(pdata->panel_power_on_delay_ms);
++
+ 	max_dp_lanes = ti_sn_get_max_lanes(pdata);
+ 	pdata->dp_lanes = min(pdata->dp_lanes, max_dp_lanes);
+ 
+ 	/* DSI_A lane config */
+ 	val = CHA_DSI_LANES(SN_MAX_DP_LANES - pdata->dsi->lanes);
+-	regmap_update_bits(pdata->regmap, SN_DSI_LANES_REG,
+-			   CHA_DSI_LANES_MASK, val);
++	if (pdata->dsi_b) {
++		/* Dual DSI: A carries the left and B the right half of a line */
++		val |= LEFT_RIGHT_PIXELS | DSI_CHANNEL_MODE_DUAL |
++		       CHB_DSI_LANES(SN_MAX_DP_LANES - pdata->dsi_b->lanes);
++		regmap_update_bits(pdata->regmap, SN_DSI_LANES_REG,
++				   LEFT_RIGHT_PIXELS | DSI_CHANNEL_MODE_MASK |
++				   CHA_DSI_LANES_MASK | CHB_DSI_LANES_MASK, val);
++	} else {
++		/*
++		 * Single channel A. Write the whole layout: firmware may leave
++		 * the bridge in dual mode with LEFT_RIGHT_PIXELS set (the
++		 * SM-W737 UEFI does), and the panel stays dark if only the
++		 * lane count is updated.
++		 */
++		val |= DSI_CHANNEL_MODE_SINGLE;
++		regmap_update_bits(pdata->regmap, SN_DSI_LANES_REG,
++				   LEFT_RIGHT_PIXELS | DSI_CHANNEL_MODE_MASK |
++				   CHA_DSI_LANES_MASK, val);
++	}
+ 
+ 	regmap_write(pdata->regmap, SN_LN_ASSIGN_REG, pdata->ln_assign);
+ 	regmap_update_bits(pdata->regmap, SN_ENH_FRAME_REG, LN_POLRS_MASK,
+@@ -1191,6 +1337,19 @@ static void ti_sn_bridge_atomic_enable(struct drm_bridge *bridge,
+ 	/* enable video stream */
+ 	regmap_update_bits(pdata->regmap, SN_ENH_FRAME_REG, VSTREAM_ENABLE,
+ 			   VSTREAM_ENABLE);
++
++	/* DSI receiver errors right after the stream starts mean no picture */
++	msleep(20);
++	if (!regmap_read(pdata->regmap, SN_DSIA_IRQ_STATUS_REG, &val) && val)
++		dev_warn(pdata->dev, "DSI A errors 0x%02x after enable\n", val);
++	regmap_write(pdata->regmap, SN_DSIA_IRQ_STATUS_REG, 0xff);
++	if (pdata->dsi_b) {
++		if (!regmap_read(pdata->regmap, SN_DSIB_IRQ_STATUS_REG, &val) && val)
++			dev_warn(pdata->dev, "DSI B errors 0x%02x after enable\n", val);
++		regmap_write(pdata->regmap, SN_DSIB_IRQ_STATUS_REG, 0xff);
++	}
++	w737_native_bl_enable(pdata->backlight);
++	ti_sn_bridge_publish_edid(pdata, connector);
+ }
+ 
+ static void ti_sn_bridge_atomic_pre_enable(struct drm_bridge *bridge,
+@@ -1384,6 +1543,9 @@ static int ti_sn_bridge_parse_dsi_host(struct ti_sn65dsi86 *pdata)
+ 		return -ENODEV;
+ 	}
+ 
++	/* Optional DSI channel B input, enables dual-channel DSI mode */
++	pdata->host_node_b = of_graph_get_remote_node(np, 2, 0);
++
+ 	return 0;
+ }
+ 
+@@ -1468,6 +1630,13 @@ static int ti_sn_bridge_probe(struct auxiliary_device *adev,
+ 		mutex_unlock(&pdata->comms_mutex);
+ 	}
+ 
++	if (of_property_read_bool(np, "samsung,w737-aux-backlight")) {
++		pdata->backlight = w737_native_bl_register(&adev->dev, pdata->regmap,
++							    &pdata->comms_mutex, pdata->dev);
++		if (IS_ERR(pdata->backlight))
++			return PTR_ERR(pdata->backlight);
++	}
++
+ 	drm_bridge_add(&pdata->bridge);
+ 
+ 	ret = ti_sn_attach_host(adev, pdata);
+@@ -1490,9 +1659,11 @@ static void ti_sn_bridge_remove(struct auxiliary_device *adev)
+ 	if (!pdata)
+ 		return;
+ 
++	w737_native_bl_disable(pdata->backlight);
+ 	drm_bridge_remove(&pdata->bridge);
+ 
+ 	of_node_put(pdata->host_node);
++	of_node_put(pdata->host_node_b);
+ }
+ 
+ static const struct auxiliary_device_id ti_sn_bridge_id_table[] = {
+@@ -2054,6 +2225,8 @@ static int ti_sn65dsi86_probe(struct i2c_client *client)
+ 		return -ENOMEM;
+ 	dev_set_drvdata(dev, pdata);
+ 	pdata->dev = dev;
++	of_property_read_u32(dev->of_node, "ti,edp-panel-power-on-delay-ms",
++			     &pdata->panel_power_on_delay_ms);
+ 
+ 	mutex_init(&pdata->hpd_mutex);
+ 	mutex_init(&pdata->comms_mutex);
+diff --git a/drivers/gpu/drm/bridge/w737-aux-backlight.h b/drivers/gpu/drm/bridge/w737-aux-backlight.h
+new file mode 100644
+index 0000000..11cf03b
+--- /dev/null
++++ b/drivers/gpu/drm/bridge/w737-aux-backlight.h
+@@ -0,0 +1,592 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Samsung W737 brightness over the SN65DSI86 AUX channel.
++ *
++ * Vendor protocol (PARAAUX-REG / blocks A,C,D,E) as dumped from
++ * SAMOPanelARM.sys 0.0.2.5, plus:
++ *
++ *  - cached "PARAAUX-REG" unlock and panel R33 (re-read only after the panel
++ *    lost power), which removed ~60% of the cost of one update;
++ *  - W737_BL_MAX backlight steps with interpolated vendor values;
++ *  - selectable code curve at runtime, /sys/class/backlight/w737_bl/w737_curve:
++ *      0 vendor table, 1 linear, 2 square, 3 sqrt, 4 1.5, 5 cubic;
++ *    the duty/gamma blocks follow the vendor level whose code is closest, so
++ *    only the position of the code inside its range changes;
++ *  - coalesced asynchronous updates (a slider drag applies the last value).
++ */
++#include <linux/backlight.h>
++#include <linux/kernel.h>
++#include <linux/math.h>
++#include <linux/regmap.h>
++#include <linux/pm_runtime.h>
++#include <linux/sysfs.h>
++#include <linux/workqueue.h>
++#include "panel-w737-tables.h"
++
++#define W737_BL_MAX		400
++#define W737_BL_FINAL_MS	120
++#define W737_BL_APPLY_DELAY	1000
++#define W737_CODE_MIN		0x0b68	/* table level 1: darkest */
++#define W737_CODE_MAX		0x0070	/* table level 100: brightest */
++
++struct w737_aux_backlight {
++	struct regmap *regmap;
++	struct mutex *comms;		/* the bridge's comms_mutex */
++	struct device *pm_dev;
++	struct backlight_device *bl;
++	struct mutex lock;		/* state + the AUX sequence */
++	struct delayed_work work;	/* fast path during motion */
++	struct delayed_work finalize;	/* full apply once motion stops */
++	bool full_sent;			/* last apply included blocks D+E */
++	bool enabled;			/* video running: brightness may be sent */
++	bool unlocked;			/* unlock key accepted since power-on */
++	int r33;			/* panel R33, -1 when unknown */
++	unsigned int applied;		/* level last sent, W737_BL_MAX+1 = none */
++};
++
++static int w737_bl_curve;
++static bool w737_bl_map_valid;
++static u16 w737_bl_map_pts[101];	/* y(t) 0..1000, 101 points over 0..max */
++static struct w737_aux_backlight *w737_bl_ctx;
++
++#define W737_DPCD_UNLOCK 0x490
++#define W737_DPCD_CTRL 0x491
++#define W737_DPCD_DATA 0x492
++#define W737_DPCD_READ 0x493
++#define W737_AUX_STATUS_ERRORS (BIT(3) | BIT(5) | BIT(6))
++
++/* One DP AUX native transaction of up to 16 bytes through the bridge */
++static int w737_aux(struct w737_aux_backlight *ctx, u8 cmd, u32 addr,
++		    const u8 *buf, unsigned int len, u8 *rd)
++{
++	u8 hdr[4] = { (addr >> 16) & 0x0f, addr >> 8, addr, len };
++	unsigned int val;
++	int i, ret = 0;
++
++	mutex_lock(ctx->comms);
++	for (i = 0; cmd == DP_AUX_NATIVE_WRITE && !ret && i < len; i++)
++		ret = regmap_write(ctx->regmap, 0x64 + i, buf[i]);
++	for (i = 0; !ret && i < ARRAY_SIZE(hdr); i++)
++		ret = regmap_write(ctx->regmap, 0x74 + i, hdr[i]);
++	if (!ret)
++		ret = regmap_write(ctx->regmap, 0xf4, W737_AUX_STATUS_ERRORS);
++	if (!ret)
++		ret = regmap_write(ctx->regmap, 0x78, cmd << 4 | BIT(0));
++	for (i = 0; !ret && i < 50; i++) {
++		ret = regmap_read(ctx->regmap, 0x78, &val);
++		if (ret || !(val & BIT(0)))
++			break;
++		usleep_range(100, 150);
++	}
++	if (!ret && i == 50)
++		ret = -ETIMEDOUT;
++	if (!ret)
++		ret = regmap_read(ctx->regmap, 0xf4, &val);
++	if (!ret && (val & W737_AUX_STATUS_ERRORS))
++		ret = -EIO;
++	if (!ret && rd) {
++		ret = regmap_read(ctx->regmap, 0x79, &val);
++		*rd = val;
++	}
++	mutex_unlock(ctx->comms);
++	return ret;
++}
++
++static int w737_aux_write(struct w737_aux_backlight *ctx, u32 addr,
++			  const u8 *buf, unsigned int len)
++{
++	return w737_aux(ctx, DP_AUX_NATIVE_WRITE, addr, buf, len, NULL);
++}
++
++static int w737_aux_read1(struct w737_aux_backlight *ctx, u32 addr)
++{
++	u8 v;
++	int ret = w737_aux(ctx, DP_AUX_NATIVE_READ, addr, NULL, 1, &v);
++
++	return ret ? ret : v;
++}
++
++#define W737_AUXW(ctx, addr, ...) ({\
++	static const u8 __b[] = { __VA_ARGS__ };\
++	w737_aux_write(ctx, addr, __b, sizeof(__b));\
++})
++
++/* "PARAAUX-REG" byte by byte into 0x490; it reads back non-zero once open */
++static int w737_bl_unlock(struct w737_aux_backlight *ctx)
++{
++	static const char key[] = "PARAAUX-REG";
++	int i, t, ret;
++
++	if (ctx->unlocked)
++		return 0;
++	for (t = 0; t < 5; t++) {
++		for (i = 0; i < sizeof(key) - 1; i++) {
++			ret = w737_aux_write(ctx, W737_DPCD_UNLOCK,
++					     (const u8 *)&key[i], 1);
++			if (ret)
++				return ret;
++		}
++		ret = w737_aux_read1(ctx, W737_DPCD_UNLOCK);
++		if (ret < 0)
++			return ret;
++		if (ret > 0) {
++			ctx->unlocked = true;
++			return 0;
++		}
++		msleep(50);
++	}
++	return -EACCES;
++}
++
++/* Panel register read: bank 0x04, offset 0x26 (the "R33" value) */
++static int w737_bl_read_r33(struct w737_aux_backlight *ctx)
++{
++	int ret;
++
++	if (ctx->r33 >= 0)
++		return ctx->r33;
++	ret = W737_AUXW(ctx, W737_DPCD_CTRL, 0x02, 0x7f, 0x01);
++	if (!ret)
++		ret = W737_AUXW(ctx, W737_DPCD_CTRL, 0x07, 0xff, 0x04);
++	if (!ret)
++		ret = W737_AUXW(ctx, W737_DPCD_DATA, 0x03, 0x04);
++	if (!ret)
++		ret = W737_AUXW(ctx, W737_DPCD_DATA, 0x06, 0x26);
++	if (!ret)
++		ret = W737_AUXW(ctx, W737_DPCD_DATA, 0x0a);
++	if (ret)
++		return ret;
++	ret = w737_aux_read1(ctx, W737_DPCD_READ);
++	if (ret >= 0)
++		ctx->r33 = ret;
++	return ret;
++}
++
++static int w737_table_code(unsigned int level)
++{
++	return (w737_bl_9d9b[level * 2] << 8) | w737_bl_9d9b[level * 2 + 1];
++}
++
++/* vendor level whose code is nearest to @code: keeps duty/gamma consistent */
++static unsigned int w737_bl_nearest_level(int code)
++{
++	unsigned int l, best = 1;
++	int bestd = 0x7fffffff;
++
++	for (l = 1; l <= 100; l++) {
++		int d = w737_table_code(l) - code;
++
++		if (d < 0)
++			d = -d;
++		if (d < bestd) {
++			bestd = d;
++			best = l;
++		}
++	}
++	return best;
++}
++
++/* map a level onto the vendor table and apply the selected code curve */
++static unsigned int w737_bl_map(unsigned int level, u8 *code_hi, u8 *code_lo,
++				u8 *r30, u8 *f9, u8 e[9])
++{
++	unsigned int t16, lo, frac, hi, i;
++	int code0, code1, code, idx0, idx1, f9v;
++
++	level = clamp_t(unsigned int, level, 0, W737_BL_MAX);
++	t16 = 16 + (u64)level * 99 * 16 / W737_BL_MAX;
++	lo = t16 >> 4;
++	frac = t16 & 15;
++	hi = min(lo + 1, 100u);
++
++	code0 = w737_table_code(lo);
++	code1 = w737_table_code(hi);
++	code = code0 + (code1 - code0) * (int)frac / 16;
++
++	if (w737_bl_curve == 8 && w737_bl_map_valid) {
++		unsigned int p16 = (u64)level * 100 * 16 / W737_BL_MAX;
++		unsigned int i = p16 >> 4;
++		unsigned int f = p16 & 15;
++		unsigned int yv;
++
++		if (i > 99)
++			i = 99;
++		yv = w737_bl_map_pts[i] +
++		     (w737_bl_map_pts[i + 1] - w737_bl_map_pts[i]) * f / 16;
++		code = W737_CODE_MIN +
++		       (int)(((s64)W737_CODE_MAX - W737_CODE_MIN) * (s64)yv / 1000);
++		lo = w737_bl_nearest_level(code);
++		hi = min(lo + 1, 100u);
++		frac = 0;
++	} else if (w737_bl_curve) {
++		u64 x = (u64)level * 1000 / W737_BL_MAX;	/* 0..1000 */
++		u64 y;
++
++		switch (w737_bl_curve) {
++		case 2:
++			y = x * x / 1000;
++			break;
++		case 3:
++			y = int_sqrt(x * 1000);
++			break;
++		case 4:
++			y = x * int_sqrt(x * 1000) / 1000;
++			break;
++		case 5:
++			y = x * x / 1000 * x / 1000;
++			break;
++		case 6:					/* smoothstep: slow ends, fast middle */
++			y = 3 * x * x / 1000 - 2 * x * x / 1000 * x / 1000;
++			break;
++		default:
++			y = x;
++			break;
++		}
++		code = W737_CODE_MIN +
++		       (int)(((s64)W737_CODE_MAX - W737_CODE_MIN) * (s64)y / 1000);
++		lo = w737_bl_nearest_level(code);
++		hi = min(lo + 1, 100u);
++		frac = 0;
++	}
++
++	idx0 = w737_bl_idx[lo];
++	idx1 = w737_bl_idx[hi];
++	if (frac) {
++		idx0 += (idx1 - idx0) * (int)frac / 16;
++		idx1 = idx0;
++	}
++	idx0 = clamp_t(int, idx0, 0, 64);
++	idx1 = clamp_t(int, idx1, 0, 64);
++
++	*code_hi = code >> 8;
++	*code_lo = code & 0xff;
++	*r30 = w737_bl_30[idx0];
++	f9v = w737_bl_f9[idx0] + (w737_bl_f9[idx1] - w737_bl_f9[idx0]) *
++				 (int)frac / 16;
++	*f9 = clamp_t(int, f9v, 0, 255);
++
++	for (i = 0; i < 9; i++) {
++		int v0 = w737_bl_e[lo * 9 + i];
++		int v1 = w737_bl_e[hi * 9 + i];
++		int v = v0 + (v1 - v0) * (int)frac / 16;
++
++		e[i] = clamp_t(int, v, 0, 255);
++	}
++	return lo;
++}
++
++static int w737_bl_set_level(struct w737_aux_backlight *ctx, unsigned int level,
++			     bool full)
++{
++	u8 code_hi, code_lo, r30, f9, e[9];
++	unsigned int pos;
++	u8 a[][3] = {
++		{ 0x0f, 0xff, 0x00 }, { 0x9d, 0 }, { 0x9b, 0 },
++		{ 0x0f, 0xff, 0x02 }, { 0x30, 0 }, { 0x33, 0 },
++		{ 0x0e, 0x80, 0x90 }, { 0x02, 0x7f, 0x01 },
++		{ 0x07, 0xff, 0x04 },
++	};
++	static const u32 a_addr[] = {
++		W737_DPCD_CTRL, W737_DPCD_DATA, W737_DPCD_DATA, W737_DPCD_CTRL,
++		W737_DPCD_DATA, W737_DPCD_DATA, W737_DPCD_CTRL, W737_DPCD_CTRL,
++		W737_DPCD_CTRL,
++	};
++	u8 buf[3];
++	int i, ret, r33;
++
++	pos = w737_bl_map(level, &code_hi, &code_lo, &r30, &f9, e);
++	a[1][1] = code_hi;
++	a[2][1] = code_lo;
++	a[4][1] = r30;
++	a[6][2] = pos >= 100 ? 0x80 : 0x90;
++
++	ret = w737_bl_unlock(ctx);
++	if (ret)
++		return ret;
++	r33 = w737_bl_read_r33(ctx);
++	if (r33 < 0)
++		return r33;
++	a[5][1] = r33;
++
++	/* Block A */
++	for (i = 0; i < ARRAY_SIZE(a); i++) {
++		ret = w737_aux_write(ctx, a_addr[i], a[i],
++				     a_addr[i] == W737_DPCD_CTRL ? 3 : 2);
++		if (ret)
++			goto lost;
++	}
++
++	/* Block C: commit */
++	usleep_range(600, 900);
++	ret = W737_AUXW(ctx, W737_DPCD_DATA, 0x32, 0x01);
++
++	/* Block D */
++	if (!ret)
++		ret = W737_AUXW(ctx, W737_DPCD_CTRL, 0x02, 0xeb, 0x91);
++	if (!ret)
++		ret = W737_AUXW(ctx, W737_DPCD_CTRL, 0x09, 0xf0, 0xef);
++	if (!ret) {
++		buf[0] = 0xf9;
++		buf[1] = f9;
++		ret = w737_aux_write(ctx, W737_DPCD_DATA, buf, 2);
++	}
++	if (!ret)
++		ret = W737_AUXW(ctx, W737_DPCD_DATA, 0xf8, 0x19);
++
++	/* Block E: colour/gamma, only on the settled value */
++	if (!full)
++		return ret;
++	if (!ret)
++		ret = W737_AUXW(ctx, W737_DPCD_CTRL, 0x02, 0xeb, 0x96);
++	if (!ret) {
++		buf[0] = 0x0e;
++		buf[1] = 0x10;
++		buf[2] = e[0];
++		ret = w737_aux_write(ctx, W737_DPCD_CTRL, buf, 3);
++	}
++	for (i = 1; !ret && i <= 8; i++) {
++		buf[0] = 0x10 + i;
++		buf[1] = e[i];
++		ret = w737_aux_write(ctx, W737_DPCD_DATA, buf, 2);
++	}
++	if (ret)
++		goto lost;
++	return 0;
++
++lost:
++	/* the panel may have lost power or reset: drop the cached state */
++	ctx->unlocked = false;
++	ctx->r33 = -1;
++	return ret;
++}
++
++static int w737_bl_apply(struct w737_aux_backlight *ctx, bool full)
++{
++	unsigned int level = backlight_get_brightness(ctx->bl);
++	int ret;
++
++	if (level == ctx->applied && (ctx->full_sent || !full))
++		return 0;
++	pm_runtime_get_sync(ctx->pm_dev);
++	ret = w737_bl_set_level(ctx, level, full);
++	pm_runtime_put_autosuspend(ctx->pm_dev);
++	if (ret) {
++		ctx->applied = W737_BL_MAX + 1;
++		ctx->full_sent = false;
++		dev_err(&ctx->bl->dev, "setting brightness %u failed: %d\n",
++			level, ret);
++	} else {
++		ctx->applied = level;
++		ctx->full_sent = full;
++	}
++	return ret;
++}
++
++static int w737_native_bl_update(struct backlight_device *bl)
++{
++	struct w737_aux_backlight *ctx = bl_get_data(bl);
++
++	/* Coalesce: a burst of writes only schedules one apply. */
++	mutex_lock(&ctx->lock);
++	if (ctx->enabled && !delayed_work_pending(&ctx->work))
++		mod_delayed_work(system_wq, &ctx->work, 0);
++	mutex_unlock(&ctx->lock);
++	return 0;
++}
++
++static void w737_native_bl_work(struct work_struct *work)
++{
++	struct w737_aux_backlight *ctx =
++		container_of(to_delayed_work(work), struct w737_aux_backlight, work);
++
++	mutex_lock(&ctx->lock);
++	if (ctx->enabled) {
++		w737_bl_apply(ctx, false);
++		if (!delayed_work_pending(&ctx->finalize))
++			mod_delayed_work(system_wq, &ctx->finalize,
++					 msecs_to_jiffies(W737_BL_FINAL_MS));
++	}
++	mutex_unlock(&ctx->lock);
++}
++
++/* once the slider stops, re-send the full sequence so duty/gamma match too */
++static void w737_native_bl_finalize(struct work_struct *work)
++{
++	struct w737_aux_backlight *ctx =
++		container_of(to_delayed_work(work), struct w737_aux_backlight,
++			     finalize);
++
++	mutex_lock(&ctx->lock);
++	if (ctx->enabled)
++		w737_bl_apply(ctx, true);
++	mutex_unlock(&ctx->lock);
++}
++
++/* runtime curve switch: echo 0..5 > /sys/class/backlight/w737_bl/w737_curve */
++static ssize_t w737_curve_show(struct device *dev,
++			       struct device_attribute *attr, char *buf)
++{
++	return sysfs_emit(buf, "%d\n", w737_bl_curve);
++}
++
++static ssize_t w737_curve_store(struct device *dev,
++				struct device_attribute *attr, const char *buf,
++				size_t count)
++{
++	struct w737_aux_backlight *ctx = w737_bl_ctx;
++	int v, ret;
++
++	ret = kstrtoint(buf, 0, &v);
++	if (ret)
++		return ret;
++	if (v < 0 || v > 5)
++		return -EINVAL;
++
++	mutex_lock(&ctx->lock);
++	w737_bl_curve = v;
++	ctx->applied = W737_BL_MAX + 1;	/* force a re-apply */
++	if (ctx->enabled)
++		mod_delayed_work(system_wq, &ctx->work, 0);
++	mutex_unlock(&ctx->lock);
++	return count;
++}
++
++/* custom curve: 101 values 0..1000, y(t) from dark to bright */
++static ssize_t w737_map_show(struct device *dev, struct device_attribute *attr,
++			     char *buf)
++{
++	int i, n = 0;
++
++	for (i = 0; i < 101; i++)
++		n += sysfs_emit_at(buf, n, "%u ", w737_bl_map_pts[i]);
++	n += sysfs_emit_at(buf, n, "%c", 10);
++	return n;
++}
++
++static ssize_t w737_map_store(struct device *dev, struct device_attribute *attr,
++			      const char *buf, size_t count)
++{
++	u16 pts[101];
++	int n = 0;
++	const char *p = buf;
++
++	while (*p && n < 101) {
++		unsigned int v = 0;
++		bool got = false;
++
++		while (*p == ' ' || *p == ',' || *p == 9 || *p == 10)
++			p++;
++		if (!*p)
++			break;
++		while (*p >= '0' && *p <= '9') {
++			v = v * 10 + (*p - '0');
++			p++;
++			got = true;
++			if (v > 100000)
++				return -EINVAL;
++		}
++		if (!got)
++			return -EINVAL;
++		pts[n++] = min(v, 1000u);
++	}
++	if (n != 101)
++		return -EINVAL;
++
++	mutex_lock(&w737_bl_ctx->lock);
++	memcpy(w737_bl_map_pts, pts, sizeof(pts));
++	w737_bl_map_valid = true;
++	w737_bl_curve = 8;
++	w737_bl_ctx->applied = W737_BL_MAX + 1;
++	if (w737_bl_ctx->enabled)
++		mod_delayed_work(system_wq, &w737_bl_ctx->work, 0);
++	mutex_unlock(&w737_bl_ctx->lock);
++	return count;
++}
++
++static DEVICE_ATTR_RW(w737_map);
++
++
++static DEVICE_ATTR_RW(w737_curve);
++
++static void w737_native_bl_disable(struct w737_aux_backlight *ctx)
++{
++	if (!ctx)
++		return;
++	mutex_lock(&ctx->lock);
++	ctx->enabled = false;
++	/* panel power is gone: forget everything cached about it */
++	ctx->unlocked = false;
++	ctx->r33 = -1;
++	ctx->applied = W737_BL_MAX + 1;
++	ctx->full_sent = false;
++	mutex_unlock(&ctx->lock);
++	cancel_delayed_work_sync(&ctx->finalize);
++	cancel_delayed_work_sync(&ctx->work);
++}
++
++static void w737_native_bl_enable(struct w737_aux_backlight *ctx)
++{
++	if (!ctx)
++		return;
++	mutex_lock(&ctx->lock);
++	ctx->enabled = true;
++	ctx->unlocked = false;
++	ctx->r33 = -1;
++	ctx->applied = W737_BL_MAX + 1;
++	ctx->full_sent = false;
++	mod_delayed_work(system_wq, &ctx->work,
++			 msecs_to_jiffies(W737_BL_APPLY_DELAY));
++	mutex_unlock(&ctx->lock);
++}
++
++static void w737_native_bl_cleanup(void *data)
++{
++	struct w737_aux_backlight *ctx = data;
++
++	device_remove_file(&ctx->bl->dev, &dev_attr_w737_map);
++	device_remove_file(&ctx->bl->dev, &dev_attr_w737_curve);
++	w737_bl_ctx = NULL;
++	w737_native_bl_disable(ctx);
++}
++
++static const struct backlight_ops w737_native_bl_ops = {
++	.update_status = w737_native_bl_update,
++};
++
++static struct w737_aux_backlight *
++w737_native_bl_register(struct device *dev, struct regmap *regmap,
++			struct mutex *comms, struct device *pm_dev)
++{
++	struct w737_aux_backlight *ctx;
++	struct backlight_properties props = {
++		.type = BACKLIGHT_RAW,
++		.max_brightness = W737_BL_MAX,
++		.brightness = W737_BL_MAX,
++	};
++	int ret;
++
++	ctx = devm_kzalloc(dev, sizeof(*ctx), GFP_KERNEL);
++	if (!ctx)
++		return ERR_PTR(-ENOMEM);
++	ctx->regmap = regmap;
++	ctx->comms = comms;
++	ctx->pm_dev = pm_dev;
++	ctx->r33 = -1;
++	ctx->applied = W737_BL_MAX + 1;
++	mutex_init(&ctx->lock);
++	INIT_DELAYED_WORK(&ctx->work, w737_native_bl_work);
++	INIT_DELAYED_WORK(&ctx->finalize, w737_native_bl_finalize);
++	ctx->bl = devm_backlight_device_register(dev, "w737_bl", dev, ctx,
++						 &w737_native_bl_ops, &props);
++	if (IS_ERR(ctx->bl))
++		return ERR_CAST(ctx->bl);
++	for (ret = 0; ret < 101; ret++)
++		w737_bl_map_pts[ret] = ret * 10;	/* identity */
++	w737_bl_ctx = ctx;
++	device_create_file(&ctx->bl->dev, &dev_attr_w737_curve);
++	device_create_file(&ctx->bl->dev, &dev_attr_w737_map);
++	ret = devm_add_action_or_reset(dev, w737_native_bl_cleanup, ctx);
++	if (ret)
++		return ERR_PTR(ret);
++	return ctx;
++}

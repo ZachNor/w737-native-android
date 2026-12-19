@@ -1,0 +1,273 @@
+From 68fd91072ef38110805c94ec631cd58cc87659d6 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/msm: w737: add DSI 10nm PLL firmware handoff and DPU PCC
+ GAMMA_LUT
+
+Port the gb2-display drm/msm changes cleanly in-tree:
+- Keep UEFI-locked DSI 10nm PLL running across initial prepare/unprepare
+  until first set_rate, with cold-start retry and 10 ms lock timeout.
+- Advertise 256-entry GAMMA_LUT folded into DPU DSPP PCC matrix and
+  reserve DSPPs unconditionally when catalog dspp_count > 0.
+Strips DKMS artifacts (msm.ko.xz, drm_crtc_internal.h, TRACE_INCLUDE_PATH).
+
+Origin: gb2-hw_1.1.9+valadis6 (gb2-display-1.0/drm/msm zip-sha256:63eaec29192d5880446e2741a838dd3885d7bf959e1b6c89126e9d69fc425b66 deb-sha256:0cf738080eae38644bb8202d7a5fe59fdf19e0f38255fc48a72766ed5b560185)
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c    | 40 +++++++--
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c |  3 +-
+ drivers/gpu/drm/msm/dsi/phy/dsi_phy_10nm.c  | 91 ++++++++++++++++-----
+ 3 files changed, 105 insertions(+), 29 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+index ecd5952..6ef8168 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+@@ -736,6 +736,14 @@ static int _dpu_crtc_check_and_setup_lm_bounds(struct drm_crtc *crtc,
+ 	return 0;
+ }
+ 
++#define GB2_GAMMA_LUT_SIZE	256
++
++/* scale an unsigned S3.15 PCC coefficient by a 16-bit LUT end point */
++static u32 gb2_pcc_scale(u32 coeff, u16 gain)
++{
++	return (u32)div_u64((u64)coeff * gain, 0xffff);
++}
++
+ static void _dpu_crtc_get_pcc_coeff(struct drm_crtc_state *state,
+ 		struct dpu_hw_pcc_cfg *cfg)
+ {
+@@ -743,12 +751,12 @@ static void _dpu_crtc_get_pcc_coeff(struct drm_crtc_state *state,
+ 
+ 	memset(cfg, 0, sizeof(struct dpu_hw_pcc_cfg));
+ 
+-	ctm = (struct drm_color_ctm *)state->ctm->data;
+-
+-	if (!ctm)
+-		return;
++	ctm = state->ctm ? (struct drm_color_ctm *)state->ctm->data : NULL;
+ 
+-	cfg->r.r = CONVERT_S3_15(ctm->matrix[0]);
++	if (!ctm) {
++		cfg->r.r = cfg->g.g = cfg->b.b = 1 << 15;
++	} else {
++		cfg->r.r = CONVERT_S3_15(ctm->matrix[0]);
+ 	cfg->g.r = CONVERT_S3_15(ctm->matrix[1]);
+ 	cfg->b.r = CONVERT_S3_15(ctm->matrix[2]);
+ 
+@@ -759,6 +767,24 @@ static void _dpu_crtc_get_pcc_coeff(struct drm_crtc_state *state,
+ 	cfg->r.b = CONVERT_S3_15(ctm->matrix[6]);
+ 	cfg->g.b = CONVERT_S3_15(ctm->matrix[7]);
+ 	cfg->b.b = CONVERT_S3_15(ctm->matrix[8]);
++	}
++
++	if (state->gamma_lut) {
++		const struct drm_color_lut *lut = state->gamma_lut->data;
++		const struct drm_color_lut *top =
++			&lut[drm_color_lut_size(state->gamma_lut) - 1];
++
++		/* cfg->X.c is input X's weight in output channel c */
++		cfg->r.r = gb2_pcc_scale(cfg->r.r, top->red);
++		cfg->g.r = gb2_pcc_scale(cfg->g.r, top->red);
++		cfg->b.r = gb2_pcc_scale(cfg->b.r, top->red);
++		cfg->r.g = gb2_pcc_scale(cfg->r.g, top->green);
++		cfg->g.g = gb2_pcc_scale(cfg->g.g, top->green);
++		cfg->b.g = gb2_pcc_scale(cfg->b.g, top->green);
++		cfg->r.b = gb2_pcc_scale(cfg->r.b, top->blue);
++		cfg->g.b = gb2_pcc_scale(cfg->g.b, top->blue);
++		cfg->b.b = gb2_pcc_scale(cfg->b.b, top->blue);
++	}
+ }
+ 
+ static void _dpu_crtc_setup_cp_blocks(struct drm_crtc *crtc)
+@@ -782,7 +808,7 @@ static void _dpu_crtc_setup_cp_blocks(struct drm_crtc *crtc)
+ 		if (!dspp || !dspp->ops.setup_pcc)
+ 			continue;
+ 
+-		if (!state->ctm) {
++		if (!state->ctm && !state->gamma_lut) {
+ 			dspp->ops.setup_pcc(dspp, NULL);
+ 		} else {
+ 			_dpu_crtc_get_pcc_coeff(state, &cfg);
+@@ -1483,7 +1509,7 @@ struct drm_crtc *dpu_crtc_init(struct drm_device *dev, struct drm_plane *plane,
+ 	drm_crtc_helper_add(crtc, &dpu_crtc_helper_funcs);
+ 
+ 	if (dpu_kms->catalog->dspp_count)
+-		drm_crtc_enable_color_mgmt(crtc, 0, true, 0);
++		drm_crtc_enable_color_mgmt(crtc, 0, true, GB2_GAMMA_LUT_SIZE);
+ 
+ 	/* save user friendly CRTC name for later */
+ 	snprintf(dpu_crtc->name, DPU_CRTC_NAME_SIZE, "crtc%u", crtc->base.id);
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+index 170d60b..e61709b 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+@@ -604,7 +604,8 @@ static struct msm_display_topology dpu_encoder_get_topology(
+ 	else
+ 		topology.num_lm = (mode->hdisplay > MAX_HDISPLAY_SPLIT) ? 2 : 1;
+ 
+-	if (crtc_state->ctm)
++	/* always: CTM/GAMMA_LUT may be set later without a modeset */
++	if (dpu_kms->catalog->dspp_count)
+ 		topology.num_dspp = topology.num_lm;
+ 
+ 	topology.num_intf = intf_count;
+diff --git a/drivers/gpu/drm/msm/dsi/phy/dsi_phy_10nm.c b/drivers/gpu/drm/msm/dsi/phy/dsi_phy_10nm.c
+index 28cc550..e66c6df 100644
+--- a/drivers/gpu/drm/msm/dsi/phy/dsi_phy_10nm.c
++++ b/drivers/gpu/drm/msm/dsi/phy/dsi_phy_10nm.c
+@@ -5,6 +5,7 @@
+ 
+ #include <linux/clk.h>
+ #include <linux/clk-provider.h>
++#include <linux/delay.h>
+ #include <linux/iopoll.h>
+ 
+ #include "dsi_phy.h"
+@@ -73,6 +74,12 @@ struct dsi_pll_10nm {
+ 
+ 	u64 vco_current_rate;
+ 
++	/*
++	 * The firmware left the PLL locked: keep it running across
++	 * prepare/unprepare until the first set_rate
++	 */
++	bool handoff;
++
+ 	/* protects REG_DSI_10nm_PHY_CMN_CLK_CFG0 register */
+ 	spinlock_t postdiv_lock;
+ 
+@@ -257,6 +264,7 @@ static int dsi_pll_10nm_vco_set_rate(struct clk_hw *hw, unsigned long rate,
+ 	    parent_rate);
+ 
+ 	pll_10nm->vco_current_rate = rate;
++	pll_10nm->handoff = false;
+ 
+ 	dsi_pll_setup_config(&config);
+ 
+@@ -282,7 +290,8 @@ static int dsi_pll_10nm_lock_status(struct dsi_pll_10nm *pll)
+ 	int rc;
+ 	u32 status = 0;
+ 	u32 const delay_us = 100;
+-	u32 const timeout_us = 5000;
++	/* Cold starts can take longer than firmware PLL handoff. */
++	u32 const timeout_us = 10000;
+ 
+ 	rc = readl_poll_timeout_atomic(pll->phy->pll_base +
+ 				       REG_DSI_10nm_PHY_PLL_COMMON_STATUS_ONE,
+@@ -335,34 +344,55 @@ static int dsi_pll_10nm_vco_prepare(struct clk_hw *hw)
+ {
+ 	struct dsi_pll_10nm *pll_10nm = to_pll_10nm(hw);
+ 	struct device *dev = &pll_10nm->phy->pdev->dev;
++	unsigned int attempt;
+ 	int rc;
+ 
+-	dsi_pll_enable_pll_bias(pll_10nm);
+-	if (pll_10nm->slave)
+-		dsi_pll_enable_pll_bias(pll_10nm->slave);
+-
+-	rc = dsi_pll_10nm_vco_set_rate(hw,pll_10nm->vco_current_rate, 0);
+-	if (rc) {
+-		DRM_DEV_ERROR(dev, "vco_set_rate failed, rc=%d\n", rc);
+-		return rc;
++	if (pll_10nm->handoff) {
++		pll_10nm->phy->pll_on = true;
++		return 0;
+ 	}
+ 
+-	/* Start PLL */
+-	writel(0x01, pll_10nm->phy->base + REG_DSI_10nm_PHY_CMN_PLL_CNTRL);
++	for (attempt = 0; attempt < 2; attempt++) {
++		dsi_pll_enable_pll_bias(pll_10nm);
++		if (pll_10nm->slave)
++			dsi_pll_enable_pll_bias(pll_10nm->slave);
+ 
+-	/*
+-	 * ensure all PLL configurations are written prior to checking
+-	 * for PLL lock.
+-	 */
+-	wmb();
++		rc = dsi_pll_10nm_vco_set_rate(hw,
++					       pll_10nm->vco_current_rate, 0);
++		if (rc) {
++			DRM_DEV_ERROR(dev, "vco_set_rate failed, rc=%d\n", rc);
++			goto error;
++		}
+ 
+-	/* Check for PLL lock */
+-	rc = dsi_pll_10nm_lock_status(pll_10nm);
+-	if (rc) {
+-		DRM_DEV_ERROR(dev, "PLL(%d) lock failed\n", pll_10nm->phy->id);
+-		goto error;
++		/* Start PLL */
++		writel(0x01, pll_10nm->phy->base +
++		       REG_DSI_10nm_PHY_CMN_PLL_CNTRL);
++
++		/* Ensure PLL configuration writes land before polling lock. */
++		wmb();
++
++		rc = dsi_pll_10nm_lock_status(pll_10nm);
++		if (!rc)
++			break;
++
++		DRM_DEV_ERROR(dev, "PLL(%d) lock failed on attempt %u\n",
++			      pll_10nm->phy->id, attempt + 1);
++
++		if (attempt == 0) {
++			/* Fully power-cycle a failed PLL before retrying. */
++			writel(0, pll_10nm->phy->base +
++			       REG_DSI_10nm_PHY_CMN_PLL_CNTRL);
++			dsi_pll_disable_pll_bias(pll_10nm);
++			if (pll_10nm->slave)
++				dsi_pll_disable_pll_bias(pll_10nm->slave);
++			wmb();
++			usleep_range(1000, 2000);
++		}
+ 	}
+ 
++	if (rc)
++		goto error;
++
+ 	pll_10nm->phy->pll_on = true;
+ 
+ 	dsi_pll_enable_global_clk(pll_10nm);
+@@ -374,6 +404,14 @@ static int dsi_pll_10nm_vco_prepare(struct clk_hw *hw)
+ 		writel(0x01, pll_10nm->slave->phy->base + REG_DSI_10nm_PHY_CMN_RBUF_CTRL);
+ 
+ error:
++	if (rc) {
++		writel(0, pll_10nm->phy->base +
++		       REG_DSI_10nm_PHY_CMN_PLL_CNTRL);
++		dsi_pll_disable_pll_bias(pll_10nm);
++		if (pll_10nm->slave)
++			dsi_pll_disable_pll_bias(pll_10nm->slave);
++		wmb();
++	}
+ 	return rc;
+ }
+ 
+@@ -387,6 +425,9 @@ static void dsi_pll_10nm_vco_unprepare(struct clk_hw *hw)
+ {
+ 	struct dsi_pll_10nm *pll_10nm = to_pll_10nm(hw);
+ 
++	if (pll_10nm->handoff)
++		return;
++
+ 	/*
+ 	 * To avoid any stray glitches while abruptly powering down the PLL
+ 	 * make sure to gate the clock using the clock enable bit before
+@@ -710,6 +751,14 @@ static int dsi_pll_10nm_init(struct msm_dsi_phy *phy)
+ 	if (!dsi_pll_10nm_vco_recalc_rate(&pll_10nm->clk_hw, VCO_REF_CLK_RATE))
+ 		pll_10nm->vco_current_rate = pll_10nm->phy->cfg->min_pll_rate;
+ 
++	/* Started and locked by the firmware, e.g. for its boot display */
++	pll_10nm->handoff =
++		(readl(phy->base + REG_DSI_10nm_PHY_CMN_PLL_CNTRL) & BIT(0)) &&
++		(readl(phy->pll_base + REG_DSI_10nm_PHY_PLL_COMMON_STATUS_ONE) & BIT(0));
++	if (pll_10nm->handoff)
++		DRM_DEV_INFO(&pdev->dev, "PLL%d left running by the firmware\n",
++			     phy->id);
++
+ 	return 0;
+ }
+ 
