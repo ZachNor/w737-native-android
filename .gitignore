@@ -36,11 +36,12 @@ Image
 Image.gz
 vmlinu[xz]*
 
-# --- Build / fetch outputs (CI only, never local) ---
+# --- Build / fetch / CI download outputs (local scratch, never commit) ---
 /build/
 /out/
 /dist/
 /sources/
+/dl/
 
 # --- Device logs: contain MAC addresses / serials ---
 w737-probe-*/
