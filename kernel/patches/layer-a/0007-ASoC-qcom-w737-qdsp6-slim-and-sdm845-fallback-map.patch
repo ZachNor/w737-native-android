@@ -1,23 +1,26 @@
-From aa47693d7ca707f634848be0a2b0b59895a4dff3 Mon Sep 17 00:00:00 2001
+From 7ffd13e2a5a22b1f1d04243cc849d327dbf132d4 Mon Sep 17 00:00:00 2001
 From: W737 Native Android <w737-native-android@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 00:00:00 +0000
-Subject: [PATCH] ASoC: qcom: w737: fix QDSP6 SLIMbus config and SDM845
- fallback channel map
+Subject: [PATCH] ASoC: qcom: w737: fix QDSP6 SLIMbus config, capture close
+ wedge, and SDM845 fallback map
 
-Port gb2-audio-1.0 changes cleanly in-tree:
-- Apply qdsp6.patch to q6afe.c, q6apm.c, q6asm.c, and q6asm-dai.c
-  (SLIMbus slave cfg, 48 kHz S16_LE stereo FE constraints, EOS/close rsp).
-- Port sdm845.c fallback linear RX/TX SLIMbus channel map for WCD934x.
+Port gb2-audio-1.0 changes cleanly in-tree from pristine gb2-hw_1.1.9+valadis6:
+- q6afe.c: SLIMbus slave cfg and fallback linear channel map.
+- q6asm-dai.c: 48 kHz S16_LE stereo FE constraints plus gb2_q6asm_quiesce_capture()
+  (CMD_PAUSE + CMD_OUT_FLUSH before CMD_CLOSE to prevent ADSP 0x10bcd timeout),
+  ADSP_EALREADY open_cmd_err retirement, and CMD_PAUSE on capture TRIGGER_STOP.
+- q6apm.c & q6asm.c: error propagation and close-stream EOS/READ/WRITE rsp handling.
+- sdm845.c: fallback linear RX/TX SLIMbus channel map for WCD934x.
 Strips out-of-tree DKMS header copies (codecs/rt5663.h, rl6231.h).
 
 Origin: gb2-hw_1.1.9+valadis6 (gb2-audio-1.0 zip-sha256:63eaec29192d5880446e2741a838dd3885d7bf959e1b6c89126e9d69fc425b66 deb-sha256:0cf738080eae38644bb8202d7a5fe59fdf19e0f38255fc48a72766ed5b560185)
 ---
  sound/soc/qcom/qdsp6/q6afe.c     | 65 +++++++++++++++++++++++++++++---
  sound/soc/qcom/qdsp6/q6apm.c     | 22 +++++++----
- sound/soc/qcom/qdsp6/q6asm-dai.c | 24 ++++--------
+ sound/soc/qcom/qdsp6/q6asm-dai.c | 58 ++++++++++++++++++----------
  sound/soc/qcom/qdsp6/q6asm.c     |  5 +++
  sound/soc/qcom/sdm845.c          | 60 ++++++++++++++++++++++++++---
- 5 files changed, 141 insertions(+), 35 deletions(-)
+ 5 files changed, 172 insertions(+), 38 deletions(-)
 
 diff --git a/sound/soc/qcom/qdsp6/q6afe.c b/sound/soc/qcom/qdsp6/q6afe.c
 index ef7557b..ea80644 100644
@@ -187,7 +190,7 @@ index e2ad6dc..50a496e 100644
  		return 0;
  
 diff --git a/sound/soc/qcom/qdsp6/q6asm-dai.c b/sound/soc/qcom/qdsp6/q6asm-dai.c
-index eaf4e77..c91e5ae 100644
+index eaf4e77..e520b13 100644
 --- a/sound/soc/qcom/qdsp6/q6asm-dai.c
 +++ b/sound/soc/qcom/qdsp6/q6asm-dai.c
 @@ -109,13 +109,12 @@ static const struct snd_pcm_hardware q6asm_dai_hardware_playback = {
@@ -230,6 +233,83 @@ index eaf4e77..c91e5ae 100644
  			.rate_min =     8000,				\
  			.rate_max =	192000,				\
  		},							\
+@@ -208,6 +200,20 @@ static void event_handler(uint32_t opcode, uint32_t token,
+ 	}
+ }
+ 
++/*
++ * W737: a capture (read) stream must be paused and its read buffers flushed
++ * before CMD_CLOSE, or the ADSP never answers the close (0x10bcd timeout) and
++ * the session stays wedged until reboot. Playback needs nothing extra.
++ */
++static void gb2_q6asm_quiesce_capture(struct snd_pcm_substream *substream,
++				      struct q6asm_dai_rtd *prtd)
++{
++	if (substream->stream != SNDRV_PCM_STREAM_CAPTURE)
++		return;
++	q6asm_cmd(prtd->audio_client, prtd->stream_id, CMD_PAUSE);
++	q6asm_cmd(prtd->audio_client, prtd->stream_id, CMD_OUT_FLUSH);
++}
++
+ static int q6asm_dai_prepare(struct snd_soc_component *component,
+ 			     struct snd_pcm_substream *substream)
+ {
+@@ -233,6 +239,7 @@ static int q6asm_dai_prepare(struct snd_soc_component *component,
+ 	/* rate and channels are sent to audio driver */
+ 	if (prtd->state == Q6ASM_STREAM_RUNNING) {
+ 		/* clear the previous setup if any  */
++		gb2_q6asm_quiesce_capture(substream, prtd);
+ 		ret = q6asm_cmd(prtd->audio_client, prtd->stream_id, CMD_CLOSE);
+ 		if (ret < 0) {
+ 			dev_err(dev, "Failed to close q6asm stream %d\n", prtd->stream_id);
+@@ -273,8 +280,10 @@ static int q6asm_dai_prepare(struct snd_soc_component *component,
+ 	}
+ 
+ 	if (ret < 0) {
+-		dev_err(dev, "%s: q6asm_open_write failed\n", __func__);
+-		goto open_err;
++		dev_err(dev, "%s: q6asm_open_%s failed: %d\n", __func__,
++			substream->stream == SNDRV_PCM_STREAM_PLAYBACK ?
++			"write" : "read", ret);
++		goto open_cmd_err;
+ 	}
+ 
+ 	prtd->session_id = q6asm_get_session_id(prtd->audio_client);
+@@ -311,6 +320,14 @@ static int q6asm_dai_prepare(struct snd_soc_component *component,
+ 
+ routing_err:
+ 	q6asm_cmd(prtd->audio_client, prtd->stream_id,  CMD_CLOSE);
++	goto open_err;
++open_cmd_err:
++	/*
++	 * OPEN can fail with ADSP_EALREADY when an earlier PCM prepare left
++	 * the ASM stream open.  Retire that stream before releasing its mapped
++	 * buffers, otherwise every later prepare reuses the stale DSP session.
++	 */
++	q6asm_cmd(prtd->audio_client, prtd->stream_id, CMD_CLOSE);
+ open_err:
+ 	q6asm_unmap_memory_regions(substream->stream, prtd->audio_client);
+ 
+@@ -332,8 +349,10 @@ static int q6asm_dai_trigger(struct snd_soc_component *component,
+ 				       0, 0, 0);
+ 		break;
+ 	case SNDRV_PCM_TRIGGER_STOP:
++		/* EOS is a playback (write) command; capture stops by pausing */
+ 		ret = q6asm_cmd_nowait(prtd->audio_client, prtd->stream_id,
+-				       CMD_EOS);
++				       substream->stream == SNDRV_PCM_STREAM_CAPTURE ?
++				       CMD_PAUSE : CMD_EOS);
+ 		break;
+ 	case SNDRV_PCM_TRIGGER_SUSPEND:
+ 	case SNDRV_PCM_TRIGGER_PAUSE_PUSH:
+@@ -445,6 +464,7 @@ static int q6asm_dai_close(struct snd_soc_component *component,
+ 
+ 	if (prtd->audio_client) {
+ 		if (prtd->state == Q6ASM_STREAM_RUNNING) {
++			gb2_q6asm_quiesce_capture(substream, prtd);
+ 			q6asm_cmd(prtd->audio_client, prtd->stream_id,
+ 				  CMD_CLOSE);
+ 			q6asm_unmap_memory_regions(substream->stream,
 diff --git a/sound/soc/qcom/qdsp6/q6asm.c b/sound/soc/qcom/qdsp6/q6asm.c
 index 67e9ca1..60c81ed 100644
 --- a/sound/soc/qcom/qdsp6/q6asm.c
@@ -379,3 +459,6 @@ index 314ff68..4dcaaa6 100644
  		if (link->no_pcm == 1) {
  			link->ops = &sdm845_be_ops;
  			link->be_hw_params_fixup = sdm845_be_hw_params_fixup;
+-- 
+2.56.1.windows.1
+
