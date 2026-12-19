@@ -11,6 +11,9 @@
        non-interactively without password prompts.
     4. Verifies BatchMode SSH and non-interactive root capability end-to-end.
 
+  All remote bash payloads are sent Base64-encoded so Windows PowerShell 5.1 never strips
+  inner double quotes when invoking ssh.exe.
+
 .EXAMPLE
   powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\diag\setup-ssh-w737.ps1 -HostIp 192.168.1.50 -User user
 #>
@@ -34,6 +37,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
+
+function ConvertTo-BashBase64([string]$Script) {
+    $lf = (($Script -replace "`r`n", "`n") -replace "`r", "`n").TrimEnd("`n") + "`n"
+    return [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($lf))
+}
 
 $HostIp = $HostIp.Trim()
 if ($HostIp -notmatch '^[A-Za-z0-9._:-]+$') {
@@ -67,7 +75,7 @@ if (-not (Test-Path -LiteralPath $KeyPath) -or -not (Test-Path -LiteralPath $Pub
     if (Test-Path -LiteralPath $PubKeyPath) { Remove-Item -LiteralPath $PubKeyPath -Force }
     $comment = ("w737-diag@" + ($env:COMPUTERNAME -replace '[^A-Za-z0-9._-]', ''))
     Write-Host "[1/4] Generating Ed25519 key at $KeyPath ..."
-    # Note: In Windows PowerShell 5.1, '""' is required to pass a literal empty passphrase to native executables.
+    # In Windows PowerShell 5.1, '""' passes a literal empty passphrase to native ssh-keygen.exe.
     & ssh-keygen.exe -q -t ed25519 -N '""' -C $comment -f $KeyPath
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $PubKeyPath)) {
         throw "ssh-keygen failed (exit code $LASTEXITCODE)."
@@ -115,7 +123,6 @@ $BlockText = ($BlockLines -join "`n")
 $Existing = ""
 if (Test-Path -LiteralPath $ConfigPath) {
     $Existing = [System.IO.File]::ReadAllText($ConfigPath)
-    # Strip any accidental UTF-8 BOM from an existing config file
     if ($Existing.Length -gt 0 -and [int][char]$Existing[0] -eq 0xFEFF) {
         $Existing = $Existing.Substring(1)
     }
@@ -138,32 +145,49 @@ $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 Write-Host "[2/4] Updated SSH alias 'Host $Alias' -> ${User}@${HostIp}:${Port} in $ConfigPath"
 
 $WantSudo = if ($SkipSudoSetup -or $User -eq 'root') { '0' } else { '1' }
-$RemoteSetup = @(
-    "set -eu",
-    "umask 077",
-    "mkdir -p ~/.ssh",
-    "touch ~/.ssh/authorized_keys",
-    "chmod 700 ~/.ssh",
-    "chmod 600 ~/.ssh/authorized_keys",
-    "grep -qxF '$PubKey' ~/.ssh/authorized_keys || printf '%s\n' '$PubKey' >> ~/.ssh/authorized_keys",
-    "if [ '$WantSudo' = '1' ] && [ `"`$(id -u)`" -ne 0 ] && ! sudo -n true 2>/dev/null; then",
-    "  echo '[w737-diag] Configuring passwordless sudo (/etc/sudoers.d/90-w737-diag) for automated read-only probes...'",
-    "  tmp=/tmp/90-w737-diag.`$`$",
-    "  printf '%s ALL=(ALL) NOPASSWD: ALL\n' '$User' > `"`$tmp`"",
-    "  sudo sh -c `"visudo -cf '`$tmp' >/dev/null && install -m 0440 -o root -g root '`$tmp' /etc/sudoers.d/90-w737-diag`"",
-    "  rm -f `"`$tmp`"",
-    "fi"
-) -join '; '
+$RemoteSetupScript = @"
+set -eu
+umask 077
+mkdir -p ~/.ssh
+touch ~/.ssh/authorized_keys
+chmod 700 ~/.ssh
+chmod 600 ~/.ssh/authorized_keys
+if ! grep -qxF '$PubKey' ~/.ssh/authorized_keys; then
+    printf '%s\n' '$PubKey' >> ~/.ssh/authorized_keys
+fi
+if [ '$WantSudo' = '1' ] && [ "`$(id -u)" -ne 0 ] && ! sudo -n true 2>/dev/null; then
+    echo '[w737-diag] Configuring passwordless sudo (/etc/sudoers.d/90-w737-diag) for automated read-only probes...'
+    tmp="/tmp/90-w737-diag.`$`$"
+    printf '%s ALL=(ALL) NOPASSWD: ALL\n' '$User' > "`$tmp"
+    sudo visudo -cf "`$tmp" >/dev/null
+    sudo install -m 0440 -o root -g root "`$tmp" /etc/sudoers.d/90-w737-diag
+    rm -f "`$tmp"
+fi
+"@
+$SetupB64 = ConvertTo-BashBase64 $RemoteSetupScript
+# Zero quotes in ssh.exe remote command string; runs via temp file so TTY stdin stays attached for sudo.
+$TtyRunner = "echo $SetupB64 | base64 -d > /tmp/.w737-setup.`$`$ && bash /tmp/.w737-setup.`$`$; rc=`$?; rm -f /tmp/.w737-setup.`$`$; exit `$rc"
 
 Write-Host "[3/4] Connecting to ${User}@${HostIp}:${Port} (enter tablet password once if prompted) ..."
-& ssh.exe -t -p $Port -o StrictHostKeyChecking=accept-new -i $KeyPath "${User}@${HostIp}" $RemoteSetup
+& ssh.exe -t -p $Port -o StrictHostKeyChecking=accept-new -i $KeyPath "${User}@${HostIp}" $TtyRunner
 if ($LASTEXITCODE -ne 0) {
     throw "Remote key/sudo setup failed (ssh exit code $LASTEXITCODE)."
 }
 
 Write-Host "[4/4] Verifying non-interactive BatchMode SSH via 'ssh $Alias' ..."
-$VerifyCmd = 'printf "USER=%s\nUID=%s\nUNAME=%s\n" "$(id -un)" "$(id -u)" "$(uname -srm)"; if [ "$(id -u)" -eq 0 ]; then echo "ROOT_ACCESS=direct"; elif sudo -n true 2>/dev/null; then echo "ROOT_ACCESS=sudo-nopasswd"; else echo "ROOT_ACCESS=missing"; fi'
-$VerifyOut = & ssh.exe -o BatchMode=yes $Alias $VerifyCmd
+$VerifyScript = @'
+set -eu
+printf 'USER=%s\nUID=%s\nUNAME=%s\n' "$(id -un)" "$(id -u)" "$(uname -srm)"
+if [ "$(id -u)" -eq 0 ]; then
+    echo 'ROOT_ACCESS=direct'
+elif sudo -n true 2>/dev/null; then
+    echo 'ROOT_ACCESS=sudo-nopasswd'
+else
+    echo 'ROOT_ACCESS=missing'
+fi
+'@
+$VerifyB64 = ConvertTo-BashBase64 $VerifyScript
+$VerifyOut = & ssh.exe -T -o BatchMode=yes $Alias "echo $VerifyB64 | base64 -d | bash"
 if ($LASTEXITCODE -ne 0) {
     throw "BatchMode verification failed (exit code $LASTEXITCODE)."
 }

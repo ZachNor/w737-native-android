@@ -356,8 +356,8 @@ kv "DT_MODEL" "$(tr -d '\0' </proc/device-tree/model 2>/dev/null)"
 kv "CMDLINE_HAS_EFI_NORUNTIME" "$(grep -q 'efi=noruntime' /proc/cmdline && echo yes || echo no)"
 kv "RUNNING_DTB_SHA256" "$( [ -f "$OUT/running.dtb" ] && sha256sum "$OUT/running.dtb" | cut -d' ' -f1)"
 kv "UFS_LUNS name(lun):logical" "$UFS_LUNS"
-MAIN="$(awk '$2 ~ /:2$/ {print $3}' "$OUT/ufs-luns.txt" 2>/dev/null | first_line)"
-kv "UFS_LUN2_LOGICAL_SECTOR" "${MAIN#logical=}"
+MAIN="$(awk '$2 ~ /:0$/ {print $3}' "$OUT/ufs-luns.txt" 2>/dev/null | first_line)"
+kv "UFS_MAIN_LUN0_LOGICAL_SECTOR" "${MAIN#logical=}"
 kv "UFS_CLKGATE_ENABLE" "$(cat $UFSDEV/clkgate_enable 2>/dev/null || echo n/a)"
 kv "UFS_POWER_CONTROL" "$(cat $UFSDEV/power/control 2>/dev/null || echo n/a)"
 kv "UFS_ERRORS_IN_LOG" "$(klog_grep 'ufshcd.*(error|fail|timeout)|I/O error' 1000 | wc -l)"
@@ -366,7 +366,7 @@ for d in /proc/device-tree/reserved-memory/ramoops*; do
 	[ -d "$d" ] && RAMOOPS_DT="$(basename "$d")"
 done
 kv "RAMOOPS_DT_NODE" "${RAMOOPS_DT:-absent}"
-kv "RAMOOPS_IN_IOMEM" "$(grep -i ramoops /proc/iomem | first_line | sed 's/^ *//')"
+kv "RAMOOPS_IN_IOMEM" "$(grep -iE 'ramoops|bfe00000' /proc/iomem | first_line | sed 's/^ *//')"
 kv "RAMOOPS_MEM_ADDRESS_PARAM" "$(cat /sys/module/ramoops/parameters/mem_address 2>/dev/null || echo n/a)"
 kv "PSTORE_MOUNTED" "$(findmnt -rn -t pstore >/dev/null 2>&1 && echo yes || echo no)"
 kv "PSTORE_RECORDS" "$(find /sys/fs/pstore -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)"
@@ -376,7 +376,7 @@ for d in "${RTC_DT_NODES[@]}"; do
 	[ -e "$d/allow-set-time" ] && RTC_AST="present($d)"
 done
 kv "RTC_DT_ALLOW_SET_TIME" "$RTC_AST"
-kv "RTC_HWCLOCK_READ" "$(timeout 10 hwclock -r >/dev/null 2>&1 && echo ok || echo fail)"
+kv "RTC_SINCE_EPOCH" "$(cat /sys/class/rtc/rtc0/since_epoch 2>/dev/null || echo fail)"
 kv "RTC_HCTOSYS" "$(grep -H . /sys/class/rtc/rtc*/hctosys 2>/dev/null | tr '\n' ' ')"
 kv "EFI_SYSFS" "$( [ -d /sys/firmware/efi ] && echo present || echo absent)"
 if klog_grep '32-bit EL0' 5 | grep -q .; then EL0="detected"; else EL0="not-found-in-log (ring buffer may have rotated; see E4)"; fi
@@ -386,7 +386,7 @@ kv "REMOTEPROCS" "$(for r in /sys/class/remoteproc/remoteproc*; do [ -d "$r" ] &
 kv "QRTR_SERVICE_400" "$(grep -qE '(^|[[:space:]])400([[:space:]]|$)' "$OUT/qrtr-lookup.txt" 2>/dev/null && echo present || echo absent-or-unknown)"
 kv "FIRMWARE_W737_FILES" "$(find /lib/firmware/qcom/sdm850/samsung/w737 -maxdepth 1 -type f 2>/dev/null | wc -l) (expect >= 11)"
 kv "SOUND_CARDS" "$(awk -F'[][]' '/\[/{printf "%s ", $2}' /proc/asound/cards 2>/dev/null)"
-kv "DRM_EDP" "$(cat /sys/class/drm/card*-eDP-*/status 2>/dev/null | first_line)"
+kv "DRM_PANEL_STATUS" "$(cat /sys/class/drm/card*-eDP-*/status /sys/class/drm/card*-DPI-*/status 2>/dev/null | first_line)"
 TYPEC=""
 for p in /sys/class/typec/port*; do
 	case "$p" in *partner* | *cable* | *plug*) continue ;; esac
