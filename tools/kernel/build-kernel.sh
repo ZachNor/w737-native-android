@@ -42,7 +42,7 @@ export ARCH="arm64"
 
 if command -v ccache >/dev/null 2>&1; then
 	export CCACHE_DIR="${CCACHE_DIR:-$HOME/.cache/ccache}"
-	export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-1G}"
+	export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-2G}"
 	export CCACHE_COMPRESS="1"
 	mkdir -p "$CCACHE_DIR"
 	CC_ARG="ccache clang"

@@ -2,20 +2,57 @@
 # Merged on top of arch/arm64/configs/defconfig via merge_config.sh -m + olddefconfig.
 
 # --- Build hygiene & target SoC trim (fast ARM64 CI builds + compact Image.efi) ---
+# Keep CONFIG_PCI and CONFIG_KVM enabled so the same Image boots QEMU virt 4Kn tests.
 # CONFIG_WERROR is not set
 CONFIG_ARCH_QCOM=y
+# CONFIG_ARCH_ACTIONS is not set
+# CONFIG_ARCH_AIROHA is not set
+# CONFIG_ARCH_ALPINE is not set
 # CONFIG_ARCH_APPLE is not set
+# CONFIG_ARCH_BCM is not set
+# CONFIG_ARCH_BCM2835 is not set
+# CONFIG_ARCH_BCM_IPROC is not set
+# CONFIG_ARCH_BCMBCA is not set
+# CONFIG_ARCH_BRCMSTB is not set
+# CONFIG_ARCH_BERLIN is not set
 # CONFIG_ARCH_EXYNOS is not set
+# CONFIG_ARCH_SPARX5 is not set
+# CONFIG_ARCH_K3 is not set
+# CONFIG_ARCH_LG1K is not set
+# CONFIG_ARCH_HISI is not set
+# CONFIG_ARCH_KEEMBAY is not set
 # CONFIG_ARCH_MEDIATEK is not set
 # CONFIG_ARCH_MESON is not set
 # CONFIG_ARCH_MVEBU is not set
 # CONFIG_ARCH_NXP is not set
+# CONFIG_ARCH_LAYERSCAPE is not set
+# CONFIG_ARCH_MXC is not set
+# CONFIG_ARCH_S32 is not set
+# CONFIG_ARCH_MA35 is not set
+# CONFIG_ARCH_NPCM is not set
+# CONFIG_ARCH_REALTEK is not set
 # CONFIG_ARCH_RENESAS is not set
 # CONFIG_ARCH_ROCKCHIP is not set
+# CONFIG_ARCH_SEATTLE is not set
+# CONFIG_ARCH_INTEL_SOCFPGA is not set
+# CONFIG_ARCH_STM32 is not set
 # CONFIG_ARCH_SUNXI is not set
+# CONFIG_ARCH_SYNQUACER is not set
 # CONFIG_ARCH_TEGRA is not set
+# CONFIG_ARCH_TESLA_FSD is not set
 # CONFIG_ARCH_TI is not set
+# CONFIG_ARCH_SPRD is not set
+# CONFIG_ARCH_THUNDER is not set
+# CONFIG_ARCH_THUNDER2 is not set
+# CONFIG_ARCH_UNIPHIER is not set
+# CONFIG_ARCH_VEXPRESS is not set
+# CONFIG_ARCH_VISCONTI is not set
+# CONFIG_ARCH_XGENE is not set
 # CONFIG_ARCH_ZYNQMP is not set
+# CONFIG_XEN is not set
+# CONFIG_CAN is not set
+# CONFIG_NFC is not set
+# CONFIG_SND_SOC_SOF_TOPLEVEL is not set
 # CONFIG_DRM_NOUVEAU is not set
 # CONFIG_ATH10K_PCI is not set
 # CONFIG_ATH10K_SDIO is not set

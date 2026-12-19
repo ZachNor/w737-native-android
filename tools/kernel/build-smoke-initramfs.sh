@@ -27,7 +27,8 @@ BUSYBOX="$(command -v busybox || true)"
 if [ -z "$BUSYBOX" ] || [ ! -x "$BUSYBOX" ]; then
 	die "busybox-static not installed"
 fi
-if ldd "$BUSYBOX" >/dev/null 2>&1; then
+if readelf -l "$BUSYBOX" 2>/dev/null | grep -q 'INTERP' ||
+	readelf -d "$BUSYBOX" 2>/dev/null | grep -q '(NEEDED)'; then
 	die "busybox at $BUSYBOX is dynamically linked; install busybox-static"
 fi
 

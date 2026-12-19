@@ -82,8 +82,9 @@ jobs:
           path: build/sources
           key: w737-sources-${{ hashFiles('sources.lock') }}
 
-      - name: Cache ccache objects
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+      - name: Restore ccache objects
+        id: ccache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ~/.cache/ccache
           key: w737-ccache-6.12.107-${{ hashFiles('kernel/configs/*.fragment', 'kernel/patches/series', 'kernel/patches/*/*.patch') }}
@@ -99,6 +100,13 @@ jobs:
       - name: Print ccache statistics
         if: always()
         run: ccache -s || true
+
+      - name: Save ccache objects
+        if: always() && steps.ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/.cache/ccache
+          key: w737-ccache-6.12.107-${{ hashFiles('kernel/configs/*.fragment', 'kernel/patches/series', 'kernel/patches/*/*.patch') }}
 
       - name: Upload blob-free Phase 1 kernel artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
