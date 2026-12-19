@@ -36,7 +36,7 @@ jobs:
 
       - name: ShellCheck shell scripts
         run: |
-          shellcheck -s bash tools/ci/*.sh tools/phase05/*.sh tools/kernel/*.sh tools/*.sh
+          shellcheck -x -P SCRIPTDIR -s bash tools/ci/*.sh tools/phase05/*.sh tools/kernel/*.sh tools/*.sh
           shellcheck -s sh initramfs/init initramfs/w737-smoke
 
       - name: Verify kernel patch series manifest

@@ -18,12 +18,15 @@ die() {
 	exit 1
 }
 
-[ -n "$MOD_STAGE" ] && [ -d "$MOD_STAGE/lib/modules/$KREL" ] ||
+if [ -z "$MOD_STAGE" ] || [ ! -d "$MOD_STAGE/lib/modules/$KREL" ]; then
 	die "usage: $0 <MOD_STAGING_DIR> <KREL> <OUT_CPIO_GZ>"
+fi
 [ -n "$OUT_IMG" ] || die "missing OUT_CPIO_GZ"
 
 BUSYBOX="$(command -v busybox || true)"
-[ -n "$BUSYBOX" ] && [ -x "$BUSYBOX" ] || die "busybox-static not installed"
+if [ -z "$BUSYBOX" ] || [ ! -x "$BUSYBOX" ]; then
+	die "busybox-static not installed"
+fi
 if ldd "$BUSYBOX" >/dev/null 2>&1; then
 	die "busybox at $BUSYBOX is dynamically linked; install busybox-static"
 fi
@@ -46,8 +49,9 @@ install -m 0755 "$REPO_ROOT/initramfs/w737-smoke" "$STAGE/bin/w737-smoke"
 # Include only small open-source board utility modules (zero firmware blobs).
 mkdir -p "$STAGE/lib/modules/$KREL"
 for meta in modules.order modules.builtin modules.builtin.modinfo modules.dep modules.dep.bin modules.alias modules.alias.bin modules.symbols modules.symbols.bin; do
-	[ -f "$MOD_STAGE/lib/modules/$KREL/$meta" ] &&
+	if [ -f "$MOD_STAGE/lib/modules/$KREL/$meta" ]; then
 		cp -a "$MOD_STAGE/lib/modules/$KREL/$meta" "$STAGE/lib/modules/$KREL/"
+	fi
 done
 
 for mod in gb2_usbc.ko gb2-charger.ko sbs-battery.ko phy-qcom-qmp-combo.ko; do

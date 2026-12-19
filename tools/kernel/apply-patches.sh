@@ -22,7 +22,9 @@ die() {
 	exit 1
 }
 
-[ -n "$KDIR" ] && [ -d "$KDIR/.git" ] || die "usage: $0 <KERNEL_GIT_DIR> [SOURCES_DIR]"
+if [ -z "$KDIR" ] || [ ! -d "$KDIR/.git" ]; then
+	die "usage: $0 <KERNEL_GIT_DIR> [SOURCES_DIR]"
+fi
 [ -f "$SERIES_FILE" ] || die "series file not found: $SERIES_FILE"
 
 declare -a LAYER_A=()

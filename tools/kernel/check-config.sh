@@ -8,10 +8,10 @@ set -euo pipefail
 export LC_ALL=C
 
 CFG="${1:-}"
-[ -n "$CFG" ] && [ -f "$CFG" ] || {
+if [ -z "$CFG" ] || [ ! -f "$CFG" ]; then
 	printf 'check-config: ERROR: usage: %s <PATH_TO_.config>\n' "$0" >&2
 	exit 2
-}
+fi
 
 FAIL=0
 

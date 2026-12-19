@@ -15,8 +15,12 @@ die() {
 	exit 1
 }
 
-[ -n "$KDIR" ] && [ -d "$KDIR" ] || die "missing KERNEL_SRC_DIR"
-[ -n "$SDIR" ] && [ -d "$SDIR/gb2-hw/root/usr/src" ] || die "missing extracted gb2-hw tree under $SDIR"
+if [ -z "$KDIR" ] || [ ! -d "$KDIR" ]; then
+	die "missing KERNEL_SRC_DIR"
+fi
+if [ -z "$SDIR" ] || [ ! -d "$SDIR/gb2-hw/root/usr/src" ]; then
+	die "missing extracted gb2-hw tree under $SDIR"
+fi
 
 GB2="$SDIR/gb2-hw/root/usr/src"
 

@@ -24,6 +24,23 @@ check() {
 	fi
 }
 
+eq_file() {
+	[ "$(cat "$1" 2>/dev/null || true)" = "$2" ]
+}
+
+ufs_clkgate_off() {
+	v="$(cat "$UFS/clkgate_enable" 2>/dev/null || echo 0)"
+	[ "$v" = "0" ]
+}
+
+list_pstore() {
+	for f in /sys/fs/pstore/*; do
+		if [ -e "$f" ]; then
+			printf '%s ' "${f##*/}"
+		fi
+	done
+}
+
 run_report() {
 	echo "=== W737 Phase 1 Smoke Test (${TS}) ==="
 	echo "uname: $(uname -a)"
@@ -34,13 +51,13 @@ run_report() {
 	echo "--- Hardware & Layer C Checks ---"
 	UFS="/sys/bus/platform/devices/1d84000.ufshc"
 	check "UFS controller 1d84000.ufshc present" test -d "$UFS"
-	check "UFS sda logical_block_size == 4096" sh -c '[ "$(cat /sys/block/sda/queue/logical_block_size 2>/dev/null)" = "4096" ]'
-	check "UFS power/control == on" sh -c '[ "$(cat /sys/bus/platform/devices/1d84000.ufshc/power/control 2>/dev/null)" = "on" ]'
-	check "UFS clkgate_enable absent or 0" sh -c 'v="$(cat /sys/bus/platform/devices/1d84000.ufshc/clkgate_enable 2>/dev/null || echo 0)"; [ "$v" = "0" ]'
+	check "UFS sda logical_block_size == 4096" eq_file /sys/block/sda/queue/logical_block_size 4096
+	check "UFS power/control == on" eq_file "$UFS/power/control" on
+	check "UFS clkgate_enable absent or 0" ufs_clkgate_off
 	check "pstore mounted at /sys/fs/pstore" test -d /sys/fs/pstore
 	check "ramoops@bfe00000 in /proc/iomem" grep -q "bfe00000-bfefffff" /proc/iomem
 	check "rtc0 pm8xxx registered" test -d /sys/class/rtc/rtc0
-	check "Volume Up gpio-keys input present" grep -qi "gpio-keys\|Volume Up" /proc/bus/input/devices
+	check "Volume Up gpio-keys input present" grep -qiE "gpio-keys|Volume Up" /proc/bus/input/devices
 	check "Power/Resin input present" grep -qi "pm8941_pwrkey" /proc/bus/input/devices
 	check "Touchscreen 06CB:5810 input present" grep -qi "06CB:5810" /proc/bus/input/devices
 
@@ -59,7 +76,7 @@ run_report() {
 	echo "--- Diagnostics ---"
 	echo "rtc0 name: $(cat /sys/class/rtc/rtc0/name 2>/dev/null || echo none)"
 	echo "rtc0 date/time: $(cat /sys/class/rtc/rtc0/date 2>/dev/null || echo -) $(cat /sys/class/rtc/rtc0/time 2>/dev/null || echo -)"
-	echo "pstore files: $(ls -1 /sys/fs/pstore 2>/dev/null | tr '\n' ' ')"
+	echo "pstore files: $(list_pstore)"
 	echo "input devices:"
 	grep '^N:' /proc/bus/input/devices 2>/dev/null || true
 	echo ""

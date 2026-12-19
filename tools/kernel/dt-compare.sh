@@ -18,7 +18,9 @@ die() {
 	exit 1
 }
 
-[ -n "$DTB_DIR" ] && [ -d "$DTB_DIR" ] || die "usage: $0 <DTB_DIR> [REF_DTS]"
+if [ -z "$DTB_DIR" ] || [ ! -d "$DTB_DIR" ]; then
+	die "usage: $0 <DTB_DIR> [REF_DTS]"
+fi
 [ -f "$REF_DTS" ] || die "reference DTS not found: $REF_DTS"
 command -v dtc >/dev/null 2>&1 || die "dtc not installed"
 

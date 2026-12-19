@@ -70,7 +70,7 @@ jobs:
 
       - name: ShellCheck kernel build scripts & smoke initramfs
         run: |
-          shellcheck -s bash tools/kernel/*.sh tools/ci/*.sh tools/fetch-sources.sh
+          shellcheck -x -P SCRIPTDIR -s bash tools/kernel/*.sh tools/ci/*.sh tools/fetch-sources.sh
           shellcheck -s sh initramfs/init initramfs/w737-smoke
 
       - name: Run PE header patcher unit tests
