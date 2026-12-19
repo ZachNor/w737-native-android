@@ -24,7 +24,9 @@ die() {
 }
 
 [ "$(id -u)" -eq 0 ] || die "must run as root (for loop/debootstrap)"
-[ -n "$KDIST" ] && [ -d "$KDIST" ] || die "usage: $0 <KERNEL_DIST_DIR> [OUT_DIR]"
+if [ -z "$KDIST" ] || [ ! -d "$KDIST" ]; then
+	die "usage: $0 <KERNEL_DIST_DIR> [OUT_DIR]"
+fi
 
 for f in \
 	"$KDIST/Image.efi" \
@@ -75,7 +77,9 @@ udevadm settle || true
 
 PART_EFI="${LOOP_DEV}p1"
 PART_ROOT="${LOOP_DEV}p2"
-[ -b "$PART_EFI" ] && [ -b "$PART_ROOT" ] || die "loop partitions missing ($PART_EFI, $PART_ROOT)"
+if [ ! -b "$PART_EFI" ] || [ ! -b "$PART_ROOT" ]; then
+	die "loop partitions missing ($PART_EFI, $PART_ROOT)"
+fi
 
 mkfs.vfat -F 32 -n W737_RESCUE "$PART_EFI"
 mkfs.ext4 -F -b 4096 -L W737_RESCUE_ROOT "$PART_ROOT"
