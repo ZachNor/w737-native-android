@@ -36,8 +36,9 @@ parse_lock() {
 		esac
 		extra=""
 		read -r name sha url extra <<<"$line"
-		[ -n "$name" ] && [ -n "$sha" ] && [ -n "$url" ] && [ -z "$extra" ] ||
+		if [ -z "$name" ] || [ -z "$sha" ] || [ -z "$url" ] || [ -n "$extra" ]; then
 			die "$LOCK_FILE:$line_no: expected '<name> <sha256> <url>'"
+		fi
 		[[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] ||
 			die "$LOCK_FILE:$line_no: invalid source name '$name'"
 		[[ "$sha" =~ ^[0-9a-f]{64}$ ]] ||
