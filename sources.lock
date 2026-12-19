@@ -1,0 +1,8 @@
+# External open-source inputs pinned by SHA-256 (never commit downloaded archives or binaries).
+# Format: <name> <sha256> <https-url>
+# Inner deb inside gb2-hw.zip: gb2-hw_1.1.9+valadis6_arm64.deb sha256=0cf738080eae38644bb8202d7a5fe59fdf19e0f38255fc48a72766ed5b560185
+
+gb2-hw.zip 63eaec29192d5880446e2741a838dd3885d7bf959e1b6c89126e9d69fc425b66 https://github.com/user-attachments/files/35511631/gb2-hw_1.1.9%2Bvaladis6_arm64.zip
+gb2_usbc.c 82a27ff208ee13cc83aca533eb4bdfd12e667650e364e7859b982740ff56a8ab https://raw.githubusercontent.com/Valadis2701/GalaxyBook2-Linux/9e2d524b402c71e507c53a270487f8328f6fdbf9/dkms/gb2-power-1.0/usbc/gb2_usbc.c
+gb2-charger.c f15956257dabebfacb1f3635031d30de22297c329a7b384057f99f5d95620e7c https://raw.githubusercontent.com/Valadis2701/GalaxyBook2-Linux/9e2d524b402c71e507c53a270487f8328f6fdbf9/dkms/gb2-power-1.0/charger/gb2-charger.c
+linux-6.12.107.tar.xz c4127aa9614a6a829c537cff96a58da634a5f8cfd1aed9d1ba076d3b3a80891a https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.107.tar.xz

@@ -11,6 +11,7 @@ Bộ công cụ trên PC Windows để agent **tự động** chạy probe và k
      ```
    - Từ đó về sau, agent tự gọi:
      - `.\tools\diag\run-probe-w737.ps1 -ExportReferenceDts`: tự đẩy `tools/phase05/w737-probe.sh` sang tablet, chạy chỉ-đọc, kéo gói kết quả về `out/diag/`, dọn sạch `/tmp` trên tablet, và xuất `docs/reference/v1-running.dts` (đã xóa seed/serial/MAC/UUID) + `docs/reference/v1-running.dtb.sha256`.
+     - `.\tools\diag\run-backup-w737.ps1`: tự đẩy `tools/phase05/w737-backup.sh` sang tablet, sao lưu chỉ-đọc bảng GPT (`sda..sdf`), ảnh raw 5 LUN firmware/EFS (`sdb..sdf`, 348 MiB) và cấu hình/DTB `W737A_EFI` về `out/diag/backup/` (gitignored), rồi kiểm tra `SHA256SUMS` trên Windows.
      - `.\tools\diag\pull-logs-w737.ps1 -Mode ssh`: tự thu `dmesg`, `journalctl -k`, `/sys/fs/pstore/*` và `W737A_EFI:/w737-logs/*`.
 2. **Kênh 2 — GRUB One-Shot Fallback khi test Kernel / Android (Phase 1 & 2):**
    - GRUB trên `W737A_EFI` luôn giữ Debian / Linux cứu hộ (có sẵn Wi-Fi + `sshd`) làm entry mặc định (`default=0`).

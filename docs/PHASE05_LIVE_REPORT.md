@@ -15,7 +15,7 @@
 | **Windows 11 `C:` (`sda3`) Encryption** | Unknown (BitLocker?) | **`blkid` `TYPE="ntfs"` (unencrypted NTFS, 87.4 GiB)**; Secure Boot disabled (`linux,uefi-secure-boot = <0x02>`) | Installer can mount `/dev/sda3` read-only directly on-device to extract the 11 DriverStore blobs without needing Windows-side scripts. |
 | **Kryo 385 AArch32 EL0** | `[I]` | **`CPU features: detected: 32-bit EL0 Support` & `32-bit EL1 Support`** (`CONFIG_COMPAT=y`, 4x Silver `0x517f803c` + 4x Gold `0x516f802d`) | Kernel keeps `CONFIG_COMPAT=y`; LineageOS userspace can support 64-bit primary + 32-bit secondary Zygote if needed (or 64-bit-only to save RAM on 4 GB). |
 | **`ramoops` / `pstore` Region** | `[I]` | `ramoops@bfe00000` (`0xbfe00000..0xbfefffff`, 1 MiB `nomap`, `record=256K`, `console=512K`) is `reserved` in `/proc/iomem` and active (`ramoops: using 0x100000@0xbfe00000`) | Reuse `ramoops@bfe00000` directly in Phase 1 (`CONFIG_PSTORE_RAM=y`, `CONFIG_PSTORE_CONSOLE=y`, `CONFIG_PSTORE_PMSG=y`). Only panic retention across warm/cold reset remains for guarded experiment **E1**. |
-| **RTC (`rtc-pm8xxx`) & UEFI Runtime** | `UNVERIFIED` | `rtc0` (`c440000.spmi:pmic@0:rtc@6000`) counts from epoch (`1970-01-01 02:13:38` at boot) and **lacks `allow-set-time` in DT**. UEFI `P02AHF.005.190624.WY.1542` logs corrupt `EFI Memory Attributes table version -1347440721` | Keep `efi=noruntime` mandatory on default GRUB entry. Test adding `allow-set-time` to `rtc@6000` in guarded one-shot experiment **E2**; prepare Android `/data/vendor/time` epoch-offset fallback if PMIC RTC resets or TZ blocks writes. |
+| **RTC (`rtc-pm8xxx`) & UEFI Runtime** | `UNVERIFIED` | `rtc0` (`c440000.spmi:pmic@0:rtc@6000`) counts from epoch (`1970-01-01 02:13:38` at boot) and **lacks `allow-set-time` in DT**. UEFI `P02AHF.005.190624.WY.1542` logs corrupt `EFI Memory Attributes table version -1347440721` | **Lock `efi=noruntime` permanently on all GRUB entries** (removal experiment cancelled). Group `rtc@6000` `allow-set-time` + `pstore` panic test into one controlled run at the start of Phase 1; prepare Android `/data/vendor/time` offset fallback if TZ blocks writes. |
 | **Active v1 Kernel & DTB** | `[I]` | Running `6.12.118-w737-dmabuf` + `w737-hotplug.dtb` (`7f1db456...`); live FDT exported to `docs/reference/v1-running.dts` | `docs/reference/v1-running.dts` is now locked as text diff oracle for Phase 1 `dt-compare.sh`. |
 | **Touchscreen, S Pen & Vol+ GPIO** | `[I]` | Touch = Synaptics `hid-over-i2c 06CB:5810` (`11-0020`, `INPUT_PROP_DIRECT`) powered by **PM8998 GPIO 18**; S Pen = Wacom `w9013 2D1F:005D` (`15-0009`); **Vol+ = PM8998 GPIO 6 (active-low, 30uA pull-up)** | Replace `gb2-touch-power` and binary `gb2-volup` daemon purely in DT (`regulator-fixed` on PM8998 GPIO 18 + `gpio-keys` `KEY_VOLUMEUP` on PM8998 GPIO 6). |
 | **Sensors & Cameras** | `[I]` | Sensors behind SLPI SSC (`svc 400`, `node 9 port 12` + `hexagonrpcd-sdsp`) = **`LSM6DSM` (Accel/Gyro)** + **`AK0991x` (Mag)**, no ALS; Rear cam = **`s5k4h5yc` (`16-0037`) + `dw9807-vcm` (`16-000c`)**; Front cam = **`s5k5e3yx` (`17-0010`)** | Native C++ Sensors HAL targets `LSM6DSM` + `AK0991x` via QRTR `svc 400` + FastRPC registry; both camera sensors identified for Phase 2+. |
@@ -54,10 +54,11 @@
 
 ---
 
-## 3. Remaining Phase 0.5 Actions Before Flashing First Phase 1 Kernel
+## 3. Phase 0.5 Closure & Deferred Phase 1 Experiments
 
 1. **No Windows 11 boot needed for `w737-winprobe.ps1`:** `sda3` is unencrypted `ntfs`, UEFI/DMI/Secure Boot/FAT-4K/LUN layout and all 11+2 firmware SHA-256 hashes are already 100% captured from Debian.
-2. **Backup (`T0.6`):** Dump GPT headers of `sda..sdf`, raw images of small firmware/EFS LUNs **1..5 (`sdb..sdf`, 348 MiB total)**, and `W737A_EFI` (`sda5`) tarball to external storage/PC (`out/diag/`).
-3. **Guarded One-Shot Experiments (`T0.8`, requires explicit user approval before writing `grubenv`):**
-   - **E1 (`pstore` survival):** Verify `dmesg-ramoops-0` survives `panic=5` warm reboot into default GRUB entry `0` (`Debian v1`).
-   - **E2 (`rtc@6000` `allow-set-time`):** Test one-shot DTB with `allow-set-time` on `rtc@6000` to distinguish driver gate vs TrustZone SPMI write protection.
+2. **Backup (`T0.6`, Completed Offline):** GPT tables of `sda..sdf`, raw images of small firmware/EFS LUNs **1..5 (`sdb..sdf`, 348 MiB total)**, and `W737A_EFI` configs/DTBs are stored locally on the PC under gitignored `out/diag/backup/` with verified `SHA256SUMS` (never committed to Git).
+3. **`efi=noruntime` Removal Experiment Cancelled:** Permanently cancelled due to confirmed corrupt UEFI `EFI Memory Attributes` table header (`version -1347440721`); all GRUB entries keep `efi=noruntime`.
+4. **Deferred to Early Phase 1 (Single Controlled Test, After Rescue Ready):**
+   - **`pstore` survival:** Verify `dmesg-ramoops-0` survives `panic=5` warm reboot into default GRUB entry `0`.
+   - **`rtc@6000` `allow-set-time`:** Test one-shot DTB with `allow-set-time` on `rtc@6000` to distinguish driver gate vs TrustZone SPMI write protection.

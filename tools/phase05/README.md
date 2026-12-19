@@ -5,8 +5,9 @@ Kết quả có thông tin riêng của máy, nên đã nằm trong `.gitignore`
 
 | Script | Chạy ở đâu | Lệnh |
 |---|---|---|
-| `w737-probe.sh` | Tablet, Debian v1 (SSH) | `sudo bash w737-probe.sh` hoặc `sudo bash w737-probe.sh -o /home/<user>/w737-probe-run1` |
-| `w737-winprobe.ps1` | Tablet, Windows 11, PowerShell **Administrator** | `powershell -NoProfile -ExecutionPolicy Bypass -File .\w737-winprobe.ps1` |
+| `w737-probe.sh` | Tablet, Debian v1 (SSH) | `sudo bash w737-probe.sh` hoặc chạy tự động qua `tools/diag/run-probe-w737.ps1` |
+| `w737-backup.sh` | Tablet, Debian v1 (SSH) | `sudo bash w737-backup.sh` hoặc chạy tự động qua `tools/diag/run-backup-w737.ps1` |
+| `w737-winprobe.ps1` | Tablet, Windows 11, PowerShell **Administrator** (tùy chọn) | `powershell -NoProfile -ExecutionPolicy Bypass -File .\w737-winprobe.ps1` |
 
 ## Linux (`w737-probe.sh`)
 1. `scp tools/phase05/w737-probe.sh <user>@<tablet>:~/`
