@@ -51,7 +51,7 @@ cmp_tree \
 	"$KDIR/drivers/gpu/drm/msm" \
 	"$GB2/gb2-display-1.0/drm/msm" \
 	"gb2-display drm/msm" \
-	"msm.ko.xz" "msm_atomic_trace.h" "msm_gpu_trace.h"
+	".gitignore" "msm.ko.xz" "msm_atomic_trace.h" "msm_gpu_trace.h"
 
 printf 'verify-gb2: [2/7] Checking ti-sn65dsi86 + w737-aux-backlight + panel-w737...\n'
 cmp_file "$KDIR/drivers/gpu/drm/bridge/ti-sn65dsi86.c" "$GB2/gb2-display-1.0/sn65/ti-sn65dsi86.c" "ti-sn65dsi86.c"
@@ -64,7 +64,8 @@ printf 'verify-gb2: [3/7] Checking drivers/media/platform/qcom/venus...\n'
 cmp_tree \
 	"$KDIR/drivers/media/platform/qcom/venus" \
 	"$GB2/gb2-venus-1.0/venus" \
-	"gb2-venus"
+	"gb2-venus" \
+	"Kconfig"
 
 printf 'verify-gb2: [4/7] Checking drivers/net/wireless/ath (ath10k/snoc.c + regd.c)...\n'
 cmp_file "$KDIR/drivers/net/wireless/ath/ath10k/snoc.c" "$GB2/gb2-wifi-1.0/ath/ath10k/snoc.c" "ath10k/snoc.c"

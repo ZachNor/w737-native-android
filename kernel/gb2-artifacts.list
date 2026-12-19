@@ -12,11 +12,16 @@ gb2-display-1.0/drm/msm/msm_gpu_trace.h
 gb2-display-1.0/panel/Makefile
 gb2-display-1.0/sn65/Makefile
 gb2-display-1.0/patches/*
+# Upstream non-source files omitted when gb2-display packaged drivers/gpu/drm/msm for DKMS
+drivers/gpu/drm/msm/.gitignore
+drivers/gpu/drm/msm/registers/.gitignore
 
 # gb2-venus-1.0 DKMS artifacts
 gb2-venus-1.0/Kbuild
 gb2-venus-1.0/dkms.conf
 gb2-venus-1.0/patches/*
+# Upstream Kconfig omitted when gb2-venus packaged drivers/media/platform/qcom/venus for DKMS
+drivers/media/platform/qcom/venus/Kconfig
 
 # gb2-wifi-1.0 DKMS artifacts (ath/Makefile trims unrelated ath5k/ath9k drivers and adds -I$(src) for DKMS)
 gb2-wifi-1.0/Kbuild

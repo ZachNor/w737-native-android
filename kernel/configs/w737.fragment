@@ -67,7 +67,13 @@ CONFIG_QRTR=y
 CONFIG_QRTR_SMD=y
 CONFIG_QCOM_PD_MAPPER=y
 
-# Core input (Power, Vol-, Vol+ gpio-keys, Synaptics Touch, Wacom S Pen)
+# Core input (Power, Vol-, Vol+ gpio-keys, Synaptics Touch, Wacom S Pen on GENI I2C)
+# DRM=y is required so I2C_HID_OF (depends on DRM || !DRM) can stay built-in while DRM_MSM=m.
+CONFIG_DRM=y
+CONFIG_QCOM_GENI_SE=y
+CONFIG_I2C_QCOM_GENI=y
+CONFIG_HID=y
+CONFIG_USB_HID=y
 CONFIG_INPUT_KEYBOARD=y
 CONFIG_KEYBOARD_GPIO=y
 CONFIG_INPUT_PM8941_PWRKEY=y
@@ -87,7 +93,9 @@ CONFIG_NLS_ISO8859_1=y
 CONFIG_NLS_ASCII=y
 CONFIG_NLS_UTF8=y
 
-# USB dual-role core & Type-C core
+# USB dual-role core & Type-C core (EXTCON=y & NVMEM=y prevent =m downgrade on DWC3_QCOM/QUSB2)
+CONFIG_EXTCON=y
+CONFIG_NVMEM=y
 CONFIG_TYPEC=y
 CONFIG_USB_DWC3=y
 CONFIG_USB_DWC3_QCOM=y
