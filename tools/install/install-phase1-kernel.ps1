@@ -144,9 +144,9 @@ else
   warn "Wacom S Pen 2D1F:005D not visible in input list"
 fi
 
-# 6. DMA-BUF heap (system present, reserved absent)
-if [[ -c /dev/dma_heap/system ]] && [[ ! -e /dev/dma_heap/reserved ]]; then
-  ok "/dev/dma_heap/system active and /dev/dma_heap/reserved absent (libcamera-safe)"
+# 6. DMA-BUF heap (system + optional CMA reserved)
+if [[ -c /dev/dma_heap/system ]]; then
+  ok "/dev/dma_heap/system active ($(ls -1 /dev/dma_heap 2>/dev/null | tr '\n' ' '))"
 else
   warn "dma_heap state unexpected: $(ls -la /dev/dma_heap 2>/dev/null || echo none)"
 fi
