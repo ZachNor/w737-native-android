@@ -149,8 +149,9 @@ normalize_needed_versions() {
 	while IFS= read -r needed; do
 		[ -n "$needed" ] || continue
 		case "$needed" in
-		libdrm.so.* | libdrm_freedreno.so.* | libgbm.so.* | libglapi.so.* | \
-			libcamera.so.* | libcamera-base.so.* | libqrtr.so.* | libhexagonrpc.so.*)
+		libdrm.so.* | libdrm_freedreno.so.* | libgbm.so.* | libgbm_mesa.so.* | libglapi.so.* | \
+			libxml2.so.* | libarchive.so.* | libcamera.so.* | libcamera-base.so.* | \
+			libqrtr.so.* | libhexagonrpc.so.*)
 			base_so="${needed%%.so.*}.so"
 			patchelf --replace-needed "$needed" "$base_so" "$elf"
 			;;
@@ -252,25 +253,58 @@ printf 'Installed Mesa files:\n'
 find "$INST" -maxdepth 5 \( -type f -o -type l \) | sort
 
 stage_mesa_egl() {
-	local base="$1"
-	local found
-	found="$(find "$INST" \( -type f -o -type l \) -name "${base}.so*" | sort | head -n 1 || true)"
-	[ -n "$found" ] || die "Mesa output missing: ${base}.so"
-	cp -L "$found" "$STAGE_DIR/lib64/egl/${base}.so"
-	strip_and_fix_soname "$STAGE_DIR/lib64/egl/${base}.so" "${base}.so"
-	normalize_needed_versions "$STAGE_DIR/lib64/egl/${base}.so"
+	local out_base="$1"
+	local cand
+	shift
+	local found=""
+	for cand in "$@"; do
+		found="$(find "$INST" \( -type f -o -type l \) -name "${cand}.so*" | sort | head -n 1 || true)"
+		if [ -n "$found" ]; then
+			break
+		fi
+	done
+	[ -n "$found" ] || die "Mesa output missing: ${out_base}.so"
+	cp -L "$found" "$STAGE_DIR/lib64/egl/${out_base}.so"
+	strip_and_fix_soname "$STAGE_DIR/lib64/egl/${out_base}.so" "${out_base}.so"
+	normalize_needed_versions "$STAGE_DIR/lib64/egl/${out_base}.so"
 }
 
-stage_mesa_egl "libEGL_mesa"
-stage_mesa_egl "libGLESv1_CM_mesa"
-stage_mesa_egl "libGLESv2_mesa"
+stage_mesa_egl "libEGL_mesa" "libEGL_mesa" "libEGL"
+stage_mesa_egl "libGLESv1_CM_mesa" "libGLESv1_CM_mesa" "libGLESv1_CM"
+stage_mesa_egl "libGLESv2_mesa" "libGLESv2_mesa" "libGLESv2"
 
-# Stage libgbm.so and optional libglapi.so / libgallium-*.so / dri/*
+# Stage libgbm_mesa.so / libgbm.so and gbm/dri_gbm.so
+GBM_MESA_FOUND="$(find "$INST" \( -type f -o -type l \) -name 'libgbm_mesa.so*' | sort | head -n 1 || true)"
 GBM_FOUND="$(find "$INST" \( -type f -o -type l \) -name 'libgbm.so*' | sort | head -n 1 || true)"
-[ -n "$GBM_FOUND" ] || die "Mesa output missing: libgbm.so"
-cp -L "$GBM_FOUND" "$STAGE_DIR/lib64/libgbm.so"
-strip_and_fix_soname "$STAGE_DIR/lib64/libgbm.so" "libgbm.so"
-normalize_needed_versions "$STAGE_DIR/lib64/libgbm.so"
+if [ -n "$GBM_MESA_FOUND" ]; then
+	cp -L "$GBM_MESA_FOUND" "$STAGE_DIR/lib64/libgbm_mesa.so"
+	strip_and_fix_soname "$STAGE_DIR/lib64/libgbm_mesa.so" "libgbm_mesa.so"
+	normalize_needed_versions "$STAGE_DIR/lib64/libgbm_mesa.so"
+	if [ -n "$GBM_FOUND" ]; then
+		cp -L "$GBM_FOUND" "$STAGE_DIR/lib64/libgbm.so"
+		strip_and_fix_soname "$STAGE_DIR/lib64/libgbm.so" "libgbm.so"
+		normalize_needed_versions "$STAGE_DIR/lib64/libgbm.so"
+	else
+		ln -sf libgbm_mesa.so "$STAGE_DIR/lib64/libgbm.so"
+	fi
+elif [ -n "$GBM_FOUND" ]; then
+	cp -L "$GBM_FOUND" "$STAGE_DIR/lib64/libgbm.so"
+	strip_and_fix_soname "$STAGE_DIR/lib64/libgbm.so" "libgbm.so"
+	normalize_needed_versions "$STAGE_DIR/lib64/libgbm.so"
+else
+	die "Mesa output missing: libgbm_mesa.so / libgbm.so"
+fi
+
+if [ -d "$INST/vendor/lib64/gbm" ]; then
+	mkdir -p "$STAGE_DIR/lib64/gbm"
+	while IFS= read -r gbm_mod; do
+		[ -n "$gbm_mod" ] || continue
+		gmname="$(basename "$gbm_mod")"
+		cp -L "$gbm_mod" "$STAGE_DIR/lib64/gbm/$gmname"
+		strip_and_fix_soname "$STAGE_DIR/lib64/gbm/$gmname" "$gmname"
+		normalize_needed_versions "$STAGE_DIR/lib64/gbm/$gmname"
+	done < <(find "$INST/vendor/lib64/gbm" \( -type f -o -type l \) -name '*.so*' | sort)
+fi
 
 GLAPI_FOUND="$(find "$INST" \( -type f -o -type l \) -name 'libglapi.so*' | sort | head -n 1 || true)"
 if [ -n "$GLAPI_FOUND" ]; then
@@ -285,7 +319,7 @@ while IFS= read -r gal; do
 	cp -L "$gal" "$STAGE_DIR/lib64/$gname"
 	strip_and_fix_soname "$STAGE_DIR/lib64/$gname" "$gname"
 	normalize_needed_versions "$STAGE_DIR/lib64/$gname"
-done < <(find "$INST" \( -type f -o -type l \) -name 'libgallium-*.so*' | sort)
+done < <(find "$INST" \( -type f -o -type l \) -name 'libgallium*.so*' | sort)
 
 if [ -d "$INST/vendor/lib64/dri" ]; then
 	mkdir -p "$STAGE_DIR/lib64/dri"
@@ -304,8 +338,21 @@ cp -L "$VULKAN_FD" "$STAGE_DIR/lib64/hw/vulkan.freedreno.so"
 strip_and_fix_soname "$STAGE_DIR/lib64/hw/vulkan.freedreno.so" "vulkan.freedreno.so"
 normalize_needed_versions "$STAGE_DIR/lib64/hw/vulkan.freedreno.so"
 
+# Stage any Mesa subproject runtime libraries (e.g. libxml2.so) actually referenced in DT_NEEDED
+for extra_lib in libxml2.so libarchive.so; do
+	if find "$STAGE_DIR/lib64" -type f -name '*.so' -print0 | xargs -0 -r patchelf --print-needed 2>/dev/null | grep -q "^${extra_lib}"; then
+		EXTRA_FOUND="$(find "$INST/vendor/lib64" \( -type f -o -type l \) -name "${extra_lib}*" | sort | head -n 1 || true)"
+		if [ -n "$EXTRA_FOUND" ]; then
+			cp -L "$EXTRA_FOUND" "$STAGE_DIR/lib64/${extra_lib}"
+			strip_and_fix_soname "$STAGE_DIR/lib64/${extra_lib}" "${extra_lib}"
+			normalize_needed_versions "$STAGE_DIR/lib64/${extra_lib}"
+		fi
+	fi
+done
+
 # Re-normalize staged Mesa libs in case any EGL/GLES lib references libgbm/libglapi
-for f in "$STAGE_DIR"/lib64/egl/*.so; do
+for f in "$STAGE_DIR"/lib64/*.so "$STAGE_DIR"/lib64/egl/*.so "$STAGE_DIR"/lib64/hw/*.so; do
+	[ -f "$f" ] && [ ! -L "$f" ] || continue
 	normalize_needed_versions "$f"
 done
 
