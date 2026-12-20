@@ -352,7 +352,9 @@ done
 
 # Re-normalize staged Mesa libs in case any EGL/GLES lib references libgbm/libglapi
 for f in "$STAGE_DIR"/lib64/*.so "$STAGE_DIR"/lib64/egl/*.so "$STAGE_DIR"/lib64/hw/*.so; do
-	[ -f "$f" ] && [ ! -L "$f" ] || continue
+	if [ ! -f "$f" ] || [ -L "$f" ]; then
+		continue
+	fi
 	normalize_needed_versions "$f"
 done
 
@@ -638,7 +640,7 @@ meson setup "$BLD" "$SRC" \
 	-Dbuildtype=release \
 	-Dprefix=/vendor \
 	-Dlibdir=lib64
-meson compile -C "$BLD" -j"$NPROC" libhexagonrpc/libhexagonrpc.so hexagonrpcd/hexagonrpcd
+meson compile -C "$BLD" -j"$NPROC" hexagonrpcd/hexagonrpcd
 
 HEX_SO="$(find "$BLD/libhexagonrpc" -maxdepth 1 \( -type f -o -type l \) -name 'libhexagonrpc.so*' | sort | head -n 1 || true)"
 [ -n "$HEX_SO" ] || die "libhexagonrpc.so missing"
