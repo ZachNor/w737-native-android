@@ -50,9 +50,42 @@ for tok in $CMDLINE; do
 	esac
 done
 
+ext4_label() {
+	dev="$1"
+	magic=""
+	if command -v hexdump >/dev/null 2>&1; then
+		magic="$(hexdump -s 1080 -n 2 -e '1/2 "%04x"' "$dev" 2>/dev/null || true)"
+	elif command -v od >/dev/null 2>&1; then
+		magic="$(dd if="$dev" bs=1 skip=1080 count=2 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' \n' || true)"
+		if [ "$magic" = "53ef" ]; then
+			magic="ef53"
+		fi
+	fi
+	[ "$magic" = "ef53" ] || return 1
+	dd if="$dev" bs=1 skip=1144 count=16 2>/dev/null | tr -d '\0'
+}
+
 find_by_label() {
 	want="$1"
-	blkid 2>/dev/null | sed -n "s/^\([^:]*\):.*LABEL=\"${want}\".*/\1/p" | head -n 1
+	hit="$(blkid 2>/dev/null | sed -n "s/^\([^:]*\):.*LABEL=\"${want}\".*/\1/p" | head -n 1)"
+	if [ -n "$hit" ] && [ -b "$hit" ]; then
+		printf '%s\n' "$hit"
+		return 0
+	fi
+	for sb in /sys/class/block/*; do
+		[ -e "$sb" ] || continue
+		bname="${sb##*/}"
+		case "$bname" in
+		loop* | ram* | zram* | mtd*) continue ;;
+		esac
+		[ -b "/dev/$bname" ] || continue
+		lbl="$(ext4_label "/dev/$bname" 2>/dev/null || true)"
+		if [ "$lbl" = "$want" ]; then
+			printf '/dev/%s\n' "$bname"
+			return 0
+		fi
+	done
+	return 1
 }
 
 find_by_uuid() {

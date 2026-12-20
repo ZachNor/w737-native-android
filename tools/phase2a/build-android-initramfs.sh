@@ -55,11 +55,16 @@ mkdir -p \
 
 install -m 0755 "$BUSYBOX" "$ROOT/bin/busybox"
 for app in \
-	sh ash awk basename blkid cat chmod chown cp cut dmesg echo find grep head \
+	sh ash awk basename blkid cat chmod chown cp cut dd dmesg echo find grep head \
 	ln ls mkdir mknod modprobe insmod rmmod mount umount mv poweroff printf \
 	readlink reboot rm rmdir sed seq sleep sort stat switch_root sync tail tar \
 	test tr uname wc xargs; do
 	ln -sf busybox "$ROOT/bin/$app"
+done
+for opt_app in hexdump od; do
+	if "$BUSYBOX" --list 2>/dev/null | grep -qx "$opt_app"; then
+		ln -sf busybox "$ROOT/bin/$opt_app"
+	fi
 done
 ln -sf ../bin/busybox "$ROOT/sbin/modprobe"
 ln -sf ../bin/busybox "$ROOT/sbin/switch_root"
