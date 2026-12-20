@@ -1,7 +1,7 @@
 ### TL;DR
 - **Hoàn tất nâng cấp toàn bộ `vendor.img` (4Kn) Chặng 2A lên đủ bộ binary mã nguồn mở cho Android 16 GSI mà TUYỆT ĐỐI không chạm vào tablet và giữ Git 100% sạch blob:** 12 gói mã nguồn mở được ghim SHA-256 trong [sources-vendor.lock](../sources-vendor.lock) và biên dịch chéo sang ARM64 Bionic trên GitHub Actions.
 - **Đóng gói đủ 28 ELF AArch64/ARM32 chuẩn Bionic vào `vendor.img` 4Kn mới (`128 MiB` ext4 / `43 MiB` payload / `11.34 MiB` `.zst`):** Bổ sung đầy đủ `libdrm 2.4.134`, `Mesa 25.3.6` (`freedreno` EGL/GLES/GBM + `turnip` Vulkan), `drm_hwcomposer` (`HWC3` AIDL V4), `libcamera 0.7.2` Android Camera HAL v3 (`simple` + `softISP`), `qrtr 1.2` + `rmtfs 1.3` + `tqftpserv 1.3`, và `hexagonrpc 0.5.0` (`hexagonrpcd`).
-- **Tất cả các luồng GitHub Actions đều chạy XANH 100% và cả 2 lệnh `-DryRun` cục bộ đều PASS:** `Lint & Gate Checks` (`#50565946479`, `30s`), `Phase 2A Vendor Image (4Kn)` (`#50565946482`, `6m46s`), `Phase 2A QEMU ARM64 4Kn Smoke-Test` (`#50565946481`, `6m24s`); đã tải sẵn `LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img` (`raw-ext4`, `4096 B`) + Rescue USB về `C:\Users\ASUS\Downloads\w737-gsi\` ngoài repo.
+- **Tất cả các luồng GitHub Actions đều chạy XANH 100% và cả 2 lệnh `-DryRun` cục bộ đều PASS:** `Lint & Gate Checks` (`#50578408626` `phase2a-alpha`, `#50577461069` `main`), `Phase 2A Vendor Image (4Kn)` (`#50578408625`, `7m38s`), `Phase 2A QEMU ARM64 4Kn Smoke-Test` (`#50578408624`, `6m19s` — kiểm chứng `LABEL=W737_A16` trong QEMU); đã tải sẵn `LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img` (`raw-ext4`, `4096 B`) + Rescue USB về `C:\Users\ASUS\Downloads\w737-gsi\` ngoài repo.
 - **Sẵn sàng kiểm chứng buổi sáng với 2 câu lệnh PowerShell 1 dòng đã điền sẵn đường dẫn & tham số HCTL mới ở Mục 5:** Lệnh 1 test one-shot Kernel Chặng 1 (dò `W737A_EFI` theo `HCTL 0:0:0:0 part 5`, `Debian v1` giữ nguyên `default=0`); Lệnh 2 rút firmware `ro` từ `HCTL 0:0:0:0 part 3` + `HCTL 0:0:0:4 MSADP` và cài thử Android 16 Alpha lên phân vùng riêng `W737_A16` (`-AndroidPartNum 7`).
 
 ---
@@ -53,13 +53,14 @@ Toàn bộ stack đồ họa, hiển thị, camera HAL v3 và dịch vụ Qualco
 |---|---|---|---|---|---:|---|
 | **Kernel 6.12.107 ARM64** | `main` | `edb4096` | [#50555209924](https://github.com/ZachNor/w737-native-android/actions/runs/50555209924) | **GREEN** | `9m45s` | `w737-kernel-6.12.107-edb4096...` (`24.0 MB`, ID `17337705340`) |
 | **Rescue USB ARM64 (`T0.7`)** | `main` | `0ddd62c` | [#50556903177](https://github.com/ZachNor/w737-native-android/actions/runs/50556903177) | **GREEN** | `1m29s` | `w737-rescue-usb-6.12.107-0ddd62c...` (`234.0 MB`, ID `17337257244`) |
-| **Lint & Gate Checks** | `phase2a-alpha` | `026b505` | [#50565946479](https://github.com/ZachNor/w737-native-android/actions/runs/50565946479) | **GREEN** | `30s` | ShellCheck, `check-no-blobs.sh`, `sources*.lock`, `dtc`, `pytest` 100% PASS |
-| **Phase 2A Vendor Image (4Kn)** | `phase2a-alpha` | `026b505` | [#50565946482](https://github.com/ZachNor/w737-native-android/actions/runs/50565946482) | **GREEN** | `6m46s` | `w737-vendor-phase2a-026b505...` (`11,889,533 B` / `11.34 MiB`, ID `17341810799`) |
-| **Phase 2A QEMU ARM64 4Kn Smoke-Test** | `phase2a-alpha` | `026b505` | [#50565946481](https://github.com/ZachNor/w737-native-android/actions/runs/50565946481) | **GREEN** | `6m24s` | `w737-phase2a-initramfs-and-smoke-026b505...` (`13,573,953 B` / `12.95 MiB`, ID `17341093615`) |
+| **Lint & Gate Checks (`main`)** | `main` | `d19ee99` | [#50577461069](https://github.com/ZachNor/w737-native-android/actions/runs/50577461069) | **GREEN** | `25s` | Đồng bộ fix `install-phase1-kernel.ps1` (HCTL `0:0:0:0` part 5) |
+| **Lint & Gate Checks** | `phase2a-alpha` | `b04fc88` | [#50578408626](https://github.com/ZachNor/w737-native-android/actions/runs/50578408626) | **GREEN** | `28s` | ShellCheck, `check-no-blobs.sh`, `sources*.lock`, `dtc`, `pytest` 100% PASS |
+| **Phase 2A Vendor Image (4Kn)** | `phase2a-alpha` | `b04fc88` | [#50578408625](https://github.com/ZachNor/w737-native-android/actions/runs/50578408625) | **GREEN** | `7m38s` | `w737-vendor-phase2a-b04fc88...` (`11,890,365 B` / `11.34 MiB`, ID `17346533687`) |
+| **Phase 2A QEMU ARM64 4Kn Smoke-Test** | `phase2a-alpha` | `b04fc88` | [#50578408624](https://github.com/ZachNor/w737-native-android/actions/runs/50578408624) | **GREEN** | `6m19s` | `w737-phase2a-initramfs-and-smoke-b04fc88...` (`13,572,504 B` / `12.94 MiB`, ID `17346736623`) |
 
 ---
 
-## 3. Kết Quả Smoke-Test QEMU ARM64 4Kn (`#50565946481`)
+## 3. Kết Quả Smoke-Test QEMU ARM64 4Kn (`#50578408624`)
 
 Chạy trên `ubuntu-24.04-arm` bằng `qemu-system-aarch64 -machine virt -cpu max -m 2048` với ổ ảo `virtio-blk-pci` (`logical_block_size=4096, physical_block_size=4096`), boot `Image.efi` + `initramfs-android16-w737.cpio.gz` + `vendor.img` (128 MiB 4Kn):
 
