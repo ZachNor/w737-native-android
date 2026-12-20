@@ -1,8 +1,9 @@
 # Samsung Galaxy Book2 (SM-W737PZ) Vendor ueventd rules
 # Replaces v1 /etc/udev/rules.d/99-w737-*.rules natively in Android 16.
 
-# DMA-BUF system heap (CONFIG_DMABUF_HEAPS_CMA=n ensures /dev/dma_heap/reserved never exists)
+# DMA-BUF heaps (CONFIG_DMABUF_HEAPS_SYSTEM=y + CONFIG_DMABUF_HEAPS_CMA=y)
 /dev/dma_heap/system      0666   system     system
+/dev/dma_heap/reserved    0666   system     system
 
 # Adreno 630 DRM/KMS & Render Node
 /dev/dri/card0            0660   system     graphics

@@ -241,11 +241,11 @@ if [ -f /etc/w737-modules.load ] && [ "$SMOKE_MODE" -eq 0 ]; then
 	done </etc/w737-modules.load
 fi
 
-# Verify /dev/dma_heap state (system present, reserved absent)
-if [ -c /dev/dma_heap/system ] && [ ! -e /dev/dma_heap/reserved ]; then
-	log "DMA-BUF check OK: /dev/dma_heap/system present, /dev/dma_heap/reserved absent"
+# Verify /dev/dma_heap state (system + CMA reserved heap)
+DMA_LIST="$(find /dev/dma_heap -maxdepth 1 -mindepth 1 2>/dev/null | tr '\n' ' ' || true)"
+if [ -c /dev/dma_heap/system ]; then
+	log "DMA-BUF check OK: /dev/dma_heap/system present (${DMA_LIST:-system})"
 else
-	DMA_LIST="$(find /dev/dma_heap -maxdepth 1 -mindepth 1 2>/dev/null | tr '\n' ' ' || true)"
 	log "DMA-BUF check note: ${DMA_LIST:-none}"
 fi
 
@@ -285,7 +285,7 @@ if [ "$SMOKE_MODE" -eq 1 ]; then
 	chk '[ -f /sysroot/vendor/lib64/libcamera.so ] && [ -f /sysroot/vendor/lib64/libcamera-base.so ] && [ -f /sysroot/vendor/lib64/hw/camera.libcamera.so ] && [ -f /sysroot/vendor/lib64/libcamera/ipa/ipa_soft_simple.so ] && [ -f /sysroot/vendor/lib64/libc++_shared.so ]' "libcamera Android HAL v3 + softISP IPA present"
 	chk '[ -f /sysroot/vendor/lib64/libqrtr.so ] && [ -x /sysroot/vendor/bin/qrtr-ns ] && [ -x /sysroot/vendor/bin/rmtfs ] && [ -x /sysroot/vendor/bin/tqftpserv ]' "qrtr, rmtfs, and tqftpserv binaries present"
 	chk '[ -f /sysroot/vendor/lib64/libhexagonrpc.so ] && [ -x /sysroot/vendor/bin/hexagonrpcd ]' "hexagonrpc + hexagonrpcd binaries present"
-	chk '[ -c /dev/dma_heap/system ] && [ ! -e /dev/dma_heap/reserved ]' "/dev/dma_heap/system present and reserved absent"
+	chk '[ -c /dev/dma_heap/system ]' "/dev/dma_heap/system present (CMA heap enabled)"
 	chk '[ -c /dev/binder ] || [ -d /sys/fs/binder ] || grep -q binder /proc/filesystems' "Android Binder IPC/BinderFS active in kernel"
 	chk '[ -r /proc/pressure/memory ]' "Kernel PSI active (/proc/pressure/memory)"
 	chk '[ -b /dev/zram0 ]' "ZRAM lz4 device ready"
