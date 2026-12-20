@@ -1,8 +1,8 @@
 ### TL;DR
 - **Hoàn tất nâng cấp toàn bộ `vendor.img` (4Kn) Chặng 2A lên đủ bộ binary mã nguồn mở cho Android 16 GSI mà TUYỆT ĐỐI không chạm vào tablet và giữ Git 100% sạch blob:** 12 gói mã nguồn mở được ghim SHA-256 trong [sources-vendor.lock](../sources-vendor.lock) và biên dịch chéo sang ARM64 Bionic trên GitHub Actions.
 - **Đóng gói đủ 28 ELF AArch64/ARM32 chuẩn Bionic vào `vendor.img` 4Kn mới (`128 MiB` ext4 / `43 MiB` payload / `11.34 MiB` `.zst`):** Bổ sung đầy đủ `libdrm 2.4.134`, `Mesa 25.3.6` (`freedreno` EGL/GLES/GBM + `turnip` Vulkan), `drm_hwcomposer` (`HWC3` AIDL V4), `libcamera 0.7.2` Android Camera HAL v3 (`simple` + `softISP`), `qrtr 1.2` + `rmtfs 1.3` + `tqftpserv 1.3`, và `hexagonrpc 0.5.0` (`hexagonrpcd`).
-- **Tất cả các luồng GitHub Actions đều chạy XANH 100%:** `Lint & Gate Checks` (`#50562574219`, `30s`), `Phase 2A Vendor Image (4Kn)` (`#50562574233`, `5m29s`), và `Phase 2A QEMU ARM64 4Kn Smoke-Test` (`#50562574202`, `7m12s` — boot `5.19s`, đạt `W737_QEMU_SMOKE_RESULT=PASS`).
-- **Sẵn sàng kiểm chứng buổi sáng với 2 câu lệnh PowerShell 1 dòng ở cuối báo cáo:** Lệnh 1 test one-shot Kernel Chặng 1 (Debian v1 vẫn là `default=0`); Lệnh 2 rút firmware tại chỗ (Windows `sda3` mount `ro`) và cài thử Android 16 Alpha Chặng 2A.
+- **Tất cả các luồng GitHub Actions đều chạy XANH 100% và cả 2 lệnh `-DryRun` cục bộ đều PASS:** `Lint & Gate Checks` (`#50565946479`, `30s`), `Phase 2A Vendor Image (4Kn)` (`#50565946482`, `6m46s`), `Phase 2A QEMU ARM64 4Kn Smoke-Test` (`#50565946481`, `6m24s`); đã tải sẵn `LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img` (`raw-ext4`, `4096 B`) + Rescue USB về `C:\Users\ASUS\Downloads\w737-gsi\` ngoài repo.
+- **Sẵn sàng kiểm chứng buổi sáng với 2 câu lệnh PowerShell 1 dòng đã điền sẵn đường dẫn thật ở Mục 5:** Lệnh 1 test one-shot Kernel Chặng 1 (`Debian v1` giữ nguyên `default=0`); Lệnh 2 rút firmware tại chỗ (`sda3` mount `ro`) và cài thử Android 16 Alpha Chặng 2A.
 
 ---
 
@@ -38,7 +38,7 @@ Toàn bộ stack đồ họa, hiển thị, camera HAL v3 và dịch vụ Qualco
      - Đã stage [camera_hal.yaml](../device/samsung/w737/etc/camera/camera_hal.yaml) tại cả `/vendor/etc/libcamera/camera_hal.yaml` và `/vendor/etc/camera/camera_hal.yaml`
   4. **`qrtr 1.2` + `rmtfs 1.3` + `tqftpserv 1.3` (cho WCN3990 Wi-Fi / MSS remoteproc):**
      - `/vendor/lib64/libqrtr.so`, `/vendor/bin/qrtr-ns`, `qrtr-lookup`, `qrtr-cfg`
-     - `/vendor/bin/rmtfs` (biên dịch `-DANDROID`, chạy ở chế độ read-only `/vendor/bin/rmtfs -P -o /dev/block/by-name -r -s` trong [init.w737.rc](../device/samsung/w737/etc/init/init.w737.rc))
+     - `/vendor/bin/rmtfs` (biên dịch `-DANDROID`, chạy qua [w737-boot-tune.sh](../device/samsung/w737/bin/w737-boot-tune.sh) `rmtfs-daemon` tự dò đường dẫn UFS `by-name` cho `modemst1/2`, `fsg`, `fsc` kèm cờ `-r` read-only và `androidboot.boot_devices=soc@0/1d84000.ufshc`)
      - `/vendor/bin/tqftpserv`
   5. **`hexagonrpc 0.5.0` (`hexagonrpcd` mã nguồn mở từ `linux-msm/hexagonrpc`):**
      - `/vendor/lib64/libhexagonrpc.so`, `/vendor/bin/hexagonrpcd` (gọi qua [w737-boot-tune.sh](../device/samsung/w737/bin/w737-boot-tune.sh) khi có `/dev/fastrpc-sdsp`)
@@ -53,13 +53,13 @@ Toàn bộ stack đồ họa, hiển thị, camera HAL v3 và dịch vụ Qualco
 |---|---|---|---|---|---:|---|
 | **Kernel 6.12.107 ARM64** | `main` | `edb4096` | [#50555209924](https://github.com/ZachNor/w737-native-android/actions/runs/50555209924) | **GREEN** | `9m45s` | `w737-kernel-6.12.107-edb4096...` (`24.0 MB`, ID `17337705340`) |
 | **Rescue USB ARM64 (`T0.7`)** | `main` | `0ddd62c` | [#50556903177](https://github.com/ZachNor/w737-native-android/actions/runs/50556903177) | **GREEN** | `1m29s` | `w737-rescue-usb-6.12.107-0ddd62c...` (`234.0 MB`, ID `17337257244`) |
-| **Lint & Gate Checks** | `phase2a-alpha` | `cddb51c` | [#50562574219](https://github.com/ZachNor/w737-native-android/actions/runs/50562574219) | **GREEN** | `30s` | ShellCheck, `check-no-blobs.sh`, `sources*.lock`, `dtc`, `pytest` 100% PASS |
-| **Phase 2A Vendor Image (4Kn)** | `phase2a-alpha` | `cddb51c` | [#50562574233](https://github.com/ZachNor/w737-native-android/actions/runs/50562574233) | **GREEN** | `5m29s` | `w737-vendor-phase2a-cddb51c...` (`11,887,953 B` / `11.34 MiB`, ID `17339812599`) |
-| **Phase 2A QEMU ARM64 4Kn Smoke-Test** | `phase2a-alpha` | `cddb51c` | [#50562574202](https://github.com/ZachNor/w737-native-android/actions/runs/50562574202) | **GREEN** | `7m12s` | `w737-phase2a-initramfs-and-smoke-cddb51c...` (`13,573,740 B` / `12.95 MiB`, ID `17339644039`) |
+| **Lint & Gate Checks** | `phase2a-alpha` | `026b505` | [#50565946479](https://github.com/ZachNor/w737-native-android/actions/runs/50565946479) | **GREEN** | `30s` | ShellCheck, `check-no-blobs.sh`, `sources*.lock`, `dtc`, `pytest` 100% PASS |
+| **Phase 2A Vendor Image (4Kn)** | `phase2a-alpha` | `026b505` | [#50565946482](https://github.com/ZachNor/w737-native-android/actions/runs/50565946482) | **GREEN** | `6m46s` | `w737-vendor-phase2a-026b505...` (`11,889,533 B` / `11.34 MiB`, ID `17341810799`) |
+| **Phase 2A QEMU ARM64 4Kn Smoke-Test** | `phase2a-alpha` | `026b505` | [#50565946481](https://github.com/ZachNor/w737-native-android/actions/runs/50565946481) | **GREEN** | `6m24s` | `w737-phase2a-initramfs-and-smoke-026b505...` (`13,573,953 B` / `12.95 MiB`, ID `17341093615`) |
 
 ---
 
-## 3. Kết Quả Smoke-Test QEMU ARM64 4Kn (`#50562574202`)
+## 3. Kết Quả Smoke-Test QEMU ARM64 4Kn (`#50565946481`)
 
 Chạy trên `ubuntu-24.04-arm` bằng `qemu-system-aarch64 -machine virt -cpu max -m 2048` với ổ ảo `virtio-blk-pci` (`logical_block_size=4096, physical_block_size=4096`), boot `Image.efi` + `initramfs-android16-w737.cpio.gz` + `vendor.img` (128 MiB 4Kn):
 
@@ -84,13 +84,16 @@ Chạy trên `ubuntu-24.04-arm` bằng `qemu-system-aarch64 -machine virt -cpu m
 
 ## 5. Hai Câu Lệnh PowerShell 1 Dòng Cho Buổi Sáng
 
+> **GSI & Rescue USB đã tải và giải nén sẵn ngoài repo tại `C:\Users\ASUS\Downloads\w737-gsi\`:**
+> - **Android 16 GSI (`LineageOS 23.2` `GAPPS-EXT4`):** `C:\Users\ASUS\Downloads\w737-gsi\LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img` (`3,446,353,920 bytes` / `3.210 GiB`, `raw-ext4`, `fs_block_size=4096`, `mod4096=0`, SHA-256 `321ff2fc3a498109bec94a38b515f3c709cc1534320c897cddb587f6aa4303d4` — khớp trực tiếp `fstab.w737` + `ramdisk/init`).
+> - **Rescue USB ARM64 (`T0.7`):** `C:\Users\ASUS\Downloads\w737-gsi\rescue-usb\w737-rescue-usb-arm64.img.zst` (`234,271,077 bytes`, đã kiểm `SHA256SUMS` khớp `ae2af93f539ba6d803895d37367ffff37bd49a03bc742fe71efec665eb1eaa72`).
+
 ### Lệnh 1 — Test One-Shot Kernel `6.12.107` Chặng 1 (An Toàn Tuyệt Đối, Debian v1 Giữ Nguyên `default=0`)
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\install\install-phase1-kernel.ps1
 ```
 
 ### Lệnh 2 — Rút Firmware Tại Chỗ (Windows `sda3` Read-Only) & Cài Thử Android 16 Alpha Chặng 2A
-*(Thay `C:\path\to\lineage-23.2-arm64-ab.img` bằng file GSI Android 16 ARM64 đã tải sẵn trên PC; dùng `-DryRun` trước nếu chỉ muốn tải và kiểm tra artifact)*
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\install\install-phase2a-android.ps1 -GsiPath "C:\path\to\lineage-23.2-arm64-ab.img" -AndroidPartition /dev/sda7
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\install\install-phase2a-android.ps1 -GsiPath "C:\Users\ASUS\Downloads\w737-gsi\LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img" -AndroidPartition /dev/sda7
 ```
