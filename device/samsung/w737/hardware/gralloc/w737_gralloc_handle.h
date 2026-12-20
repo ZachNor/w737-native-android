@@ -93,7 +93,7 @@ struct W737SharedMeta {
     float smpte2086[10];  // red(x,y), green(x,y), blue(x,y), white(x,y), maxLum, minLum
     uint32_t has_cta861_3;
     float cta861_3[2];    // maxCLL, maxFALL
-    uint32_t reserved_pad;
+    uint32_t reserved_pad[3];
 };
 
 static_assert(sizeof(W737SharedMeta) % 16 == 0, "Reserved region after W737SharedMeta must stay 16B aligned");
