@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# build-vendor-img.sh - Cross-compile W737 Native Android 16 ARM64/ARM32 HALs & package
-# a 4096-byte block-aligned blob-free vendor.img on ubuntu-24.04 (x86_64).
+# build-vendor-img.sh - Cross-compile W737 Native Android 16 ARM64/ARM32 HALs,
+# Mesa freedreno/turnip, drm_hwcomposer, libcamera HAL v3, qrtr/rmtfs/tqftpserv,
+# and hexagonrpcd, then package a 4096-byte block-aligned blob-free vendor.img
+# on ubuntu-24.04 (x86_64).
 #
 # Usage: bash tools/phase2a/build-vendor-img.sh [OUT_DIR]
 
@@ -12,7 +14,8 @@ REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd -P)"
 
 DEV_DIR="$REPO_ROOT/device/samsung/w737"
 OUT_DIR="${1:-$REPO_ROOT/out/phase2a-vendor}"
-VENDOR_IMG_SIZE_MB="${VENDOR_IMG_SIZE_MB:-64}"
+VENDOR_SOURCES_DIR="${VENDOR_SOURCES_DIR:-$REPO_ROOT/build/vendor-sources}"
+VENDOR_IMG_SIZE_MB="${VENDOR_IMG_SIZE_MB:-}"
 
 die() {
 	printf 'build-vendor-img: ERROR: %s\n' "$*" >&2
@@ -27,9 +30,12 @@ STAGE="$WORK/vendor"
 mkdir -p \
 	"$STAGE/bin/hw" \
 	"$STAGE/lib" \
-	"$STAGE/lib64" \
+	"$STAGE/lib64/egl" \
+	"$STAGE/lib64/hw" \
+	"$STAGE/lib64/libcamera/ipa" \
+	"$STAGE/libexec/libcamera" \
 	"$STAGE/etc/init" \
-	"$STAGE/etc/vintf" \
+	"$STAGE/etc/vintf/manifest" \
 	"$STAGE/etc/wifi" \
 	"$STAGE/etc/camera" \
 	"$STAGE/etc/libcamera/ipa/simple" \
@@ -37,7 +43,8 @@ mkdir -p \
 	"$STAGE/overlay" \
 	"$STAGE/firmware"
 
-printf '=== [1/6] Locating Android NDK toolchain (x86_64 -> aarch64/arm32 Bionic) ===\n'
+printf '=== [1/8] Locating Android NDK toolchain (x86_64 -> aarch64/arm32 Bionic) ===\n'
+NDK_ROOT=""
 NDK_BIN=""
 for cand in \
 	"${ANDROID_NDK_LATEST_HOME:-}" \
@@ -45,16 +52,19 @@ for cand in \
 	"${ANDROID_NDK_ROOT:-}" \
 	/usr/local/lib/android/sdk/ndk/*; do
 	if [ -n "$cand" ] && [ -d "$cand/toolchains/llvm/prebuilt/linux-x86_64/bin" ]; then
+		NDK_ROOT="$cand"
 		NDK_BIN="$cand/toolchains/llvm/prebuilt/linux-x86_64/bin"
 	fi
 done
 
 if [ -n "$NDK_BIN" ]; then
 	# Prefer Android 16 (API 36) / Android 15 (API 35) so ELFs stay 100% compatible with A16 QPR2 GSIs
+	NDK_API=""
 	CXX64=""
 	CXX32=""
 	for api in 36 35 34; do
 		if [ -x "$NDK_BIN/aarch64-linux-android${api}-clang++" ] && [ -x "$NDK_BIN/armv7a-linux-androideabi${api}-clang++" ]; then
+			NDK_API="$api"
 			CXX64="$NDK_BIN/aarch64-linux-android${api}-clang++"
 			CXX32="$NDK_BIN/armv7a-linux-androideabi${api}-clang++"
 			break
@@ -63,16 +73,17 @@ if [ -n "$NDK_BIN" ]; then
 	if [ -z "$CXX64" ]; then
 		CXX64="$(find "$NDK_BIN" -maxdepth 1 -name 'aarch64-linux-android*-clang++' | sort -V | tail -n 1 || true)"
 		CXX32="$(find "$NDK_BIN" -maxdepth 1 -name 'armv7a-linux-androideabi*-clang++' | sort -V | tail -n 1 || true)"
+		NDK_API="$(basename "$CXX64" | sed -n 's/^aarch64-linux-android\([0-9]*\)-clang++$/\1/p')"
 	fi
-	if [ ! -x "$CXX64" ] || [ ! -x "$CXX32" ]; then
+	if [ ! -x "$CXX64" ] || [ ! -x "$CXX32" ] || [ -z "$NDK_API" ]; then
 		die "NDK clang++ wrappers missing in $NDK_BIN"
 	fi
-	printf 'Using Android NDK toolchains:\n  64-bit: %s\n  32-bit: %s\n' "$CXX64" "$CXX32"
+	printf 'Using Android NDK %s (API %s):\n  64-bit: %s\n  32-bit: %s\n' "$NDK_ROOT" "$NDK_API" "$CXX64" "$CXX32"
 else
 	die "Android NDK not found on runner (expected under /usr/local/lib/android/sdk/ndk/*)"
 fi
 
-printf '=== [2/6] Running host x86_64 C++17 --self-test unit suite on HAL sources ===\n'
+printf '=== [2/8] Running host x86_64 C++17 --self-test unit suite on HAL sources ===\n'
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/light/w737_light_service.cpp" -o "$WORK/host-light-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/sensors/w737_sensors_service.cpp" -o "$WORK/host-sensors-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/camera/w737_camera_vcm_ctl.cpp" -o "$WORK/host-vcm-test"
@@ -80,25 +91,65 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/camera/w737_camera_v
 "$WORK/host-sensors-test" --self-test
 "$WORK/host-vcm-test" --self-test
 
-printf '=== [3/6] Cross-compiling native ARM64/ARM32 Android Bionic vendor binaries ===\n'
+printf '=== [3/8] Cross-compiling W737 native ARM64/ARM32 Bionic HALs ===\n'
 make -C "$DEV_DIR/hardware" \
 	CXX64="$CXX64" \
 	CXX32="$CXX32" \
 	OUT_DIR="$STAGE" \
 	all
 
-# Verify exact ELF machine architecture on every compiled output
+printf '=== [4/8] Fetching & cross-compiling open-source Android 16 vendor stack ===\n'
+VENDOR_SOURCES_DIR="$VENDOR_SOURCES_DIR" bash "$REPO_ROOT/tools/fetch-sources.sh" vendor
+bash "$SCRIPT_DIR/build-vendor-components.sh" "$NDK_ROOT" "$NDK_API" "$VENDOR_SOURCES_DIR" "$STAGE" "$WORK"
+
+printf '=== [5/8] Verifying ELF machine architectures & strict Bionic DT_NEEDED audit ===\n'
 for bin64 in \
 	"$STAGE/bin/hw/android.hardware.lights-service.w737" \
 	"$STAGE/bin/hw/android.hardware.sensors-service.w737" \
 	"$STAGE/bin/hw/w737-camera-vcm-ctl" \
-	"$STAGE/lib64/libminigbm_gralloc_w737_fix.so"; do
+	"$STAGE/lib64/libminigbm_gralloc_w737_fix.so" \
+	"$STAGE/lib64/libdrm.so" \
+	"$STAGE/lib64/libdrm_freedreno.so" \
+	"$STAGE/lib64/egl/libEGL_mesa.so" \
+	"$STAGE/lib64/egl/libGLESv1_CM_mesa.so" \
+	"$STAGE/lib64/egl/libGLESv2_mesa.so" \
+	"$STAGE/lib64/libgbm.so" \
+	"$STAGE/lib64/hw/vulkan.freedreno.so" \
+	"$STAGE/bin/hw/android.hardware.composer.hwc3-service.drm" \
+	"$STAGE/lib64/libcamera.so" \
+	"$STAGE/lib64/libcamera-base.so" \
+	"$STAGE/lib64/libc++_shared.so" \
+	"$STAGE/lib64/hw/camera.libcamera.so" \
+	"$STAGE/lib64/libcamera/ipa/ipa_soft_simple.so" \
+	"$STAGE/lib64/libqrtr.so" \
+	"$STAGE/bin/qrtr-ns" \
+	"$STAGE/bin/rmtfs" \
+	"$STAGE/bin/tqftpserv" \
+	"$STAGE/lib64/libhexagonrpc.so" \
+	"$STAGE/bin/hexagonrpcd"; do
+	[ -f "$bin64" ] || die "Expected AArch64 ELF missing: $bin64"
 	readelf -h "$bin64" | grep -q 'AArch64' || die "expected AArch64 ELF: $bin64"
 done
 readelf -h "$STAGE/lib/libminigbm_gralloc_w737_fix.so" | grep -q 'ARM' || die "expected 32-bit ARM ELF: lib/libminigbm_gralloc_w737_fix.so"
-printf 'Verified all 5 cross-compiled Bionic ELFs (4x AArch64 + 1x ARM32).\n'
 
-printf '=== [4/6] Staging configs, IDCs, VINTF, init.w737.rc & building W737ApertureOverlay RRO ===\n'
+ELF_COUNT=0
+while IFS= read -r -d '' elf; do
+	head -c 4 "$elf" | grep -q $'\x7fELF' || continue
+	ELF_COUNT=$((ELF_COUNT + 1))
+	rel="${elf#"$STAGE"/}"
+	needed_list="$(readelf -d "$elf" 2>/dev/null | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | tr '\n' ' ' || true)"
+	printf '  [ELF] %-56s -> %s\n' "$rel" "${needed_list:-<static/none>}"
+	for bad_glibc in libc.so.6 libm.so.6 libpthread.so.0 libstdc++.so.6 ld-linux-aarch64.so.1; do
+		case " $needed_list " in
+		*" $bad_glibc "*)
+			die "glibc dependency '$bad_glibc' leaked into Android ELF: $rel"
+			;;
+		esac
+	done
+done < <(find "$STAGE" -type f -print0 | sort -z)
+printf 'Verified %d staged ELFs pass AArch64/ARM32 and strict Bionic DT_NEEDED checks.\n' "$ELF_COUNT"
+
+printf '=== [6/8] Staging configs, IDCs, VINTF, init.w737.rc & building W737ApertureOverlay RRO ===\n'
 install -m 0644 "$DEV_DIR/build.prop" "$STAGE/build.prop"
 install -m 0644 "$DEV_DIR/ramdisk/first_stage_ramdisk/fstab.w737" "$STAGE/etc/fstab.w737"
 install -m 0644 "$DEV_DIR/etc/ueventd.rc" "$STAGE/etc/ueventd.rc"
@@ -112,6 +163,7 @@ install -m 0644 "$DEV_DIR/etc/audio_policy_configuration.xml" "$STAGE/etc/audio_
 install -m 0644 "$DEV_DIR/etc/audio_policy_volumes.xml" "$STAGE/etc/audio_policy_volumes.xml"
 install -m 0644 "$DEV_DIR/etc/wifi/wpa_supplicant.conf" "$STAGE/etc/wifi/wpa_supplicant.conf"
 install -m 0644 "$DEV_DIR/etc/camera/camera_hal.yaml" "$STAGE/etc/camera/camera_hal.yaml"
+install -m 0644 "$DEV_DIR/etc/camera/camera_hal.yaml" "$STAGE/etc/libcamera/camera_hal.yaml"
 install -m 0644 "$DEV_DIR/etc/libcamera/ipa/simple/s5k4h5yc.yaml" "$STAGE/etc/libcamera/ipa/simple/s5k4h5yc.yaml"
 install -m 0644 "$DEV_DIR/etc/libcamera/ipa/simple/s5k5e3yx.yaml" "$STAGE/etc/libcamera/ipa/simple/s5k5e3yx.yaml"
 install -m 0644 "$DEV_DIR/usr/idc/Vendor_06cb_Product_5810.idc" "$STAGE/usr/idc/Vendor_06cb_Product_5810.idc"
@@ -135,7 +187,7 @@ else
 	cp -a "$DEV_DIR/overlays/W737ApertureOverlay" "$STAGE/overlay/"
 fi
 
-printf '=== [5/6] Validating XMLs, Codec2 rules, Native S Pen IDCs & zero-blob gate ===\n'
+printf '=== [7/8] Validating XMLs, Codec2 rules, Native S Pen IDCs & zero-blob gate ===\n'
 python3 - "$STAGE" <<'PYVALIDATE'
 from pathlib import Path
 import sys
@@ -144,6 +196,7 @@ import xml.etree.ElementTree as ET
 stage = Path(sys.argv[1])
 xml_files = [
     stage / "etc/vintf/manifest.xml",
+    stage / "etc/vintf/manifest/hwc3-drm.xml",
     stage / "etc/media_codecs.xml",
     stage / "etc/media_codecs_v4l2_c2_video.xml",
     stage / "etc/mixer_paths_w737.xml",
@@ -168,10 +221,19 @@ print("  [IDC OK] Both touch (06CB:5810) and Wacom W9013 (2D1F:005D) enforce Nat
 PYVALIDATE
 
 # Assert zero proprietary firmware blobs inside staged vendor tree
-BAD_BLOBS="$(find "$STAGE" -type f \( -name '*.mbn' -o -name '*.mdt' -o -name 'ipa_fws.elf' -o -name 'msadp' -o -name 'a630_*' -o -name 'hexagonrpcd' -o -name '*widevine*' \) 2>/dev/null || true)"
+# (hexagonrpcd is compiled cleanly from open-source linux-msm/hexagonrpc)
+BAD_BLOBS="$(find "$STAGE" -type f \( -name '*.mbn' -o -name '*.mdt' -o -name 'ipa_fws.elf' -o -name 'msadp' -o -name 'a630_*' -o -name '*widevine*' -o -name 'sns_reg_config' -o -name '*.acdb' \) 2>/dev/null || true)"
 [ -z "$BAD_BLOBS" ] || die "proprietary blob found in vendor stage: $BAD_BLOBS"
 
-printf '=== [6/6] Packaging 4096-byte block-aligned vendor.img (%d MiB ext4) ===\n' "$VENDOR_IMG_SIZE_MB"
+STAGED_MB="$(du -sm "$STAGE" | awk '{print $1}')"
+if [ -z "$VENDOR_IMG_SIZE_MB" ]; then
+	VENDOR_IMG_SIZE_MB=$(( ((STAGED_MB + 48 + 15) / 16) * 16 ))
+	if [ "$VENDOR_IMG_SIZE_MB" -lt 128 ]; then
+		VENDOR_IMG_SIZE_MB=128
+	fi
+fi
+
+printf '=== [8/8] Packaging 4096-byte block-aligned vendor.img (%d MiB ext4 for %d MiB payload) ===\n' "$VENDOR_IMG_SIZE_MB" "$STAGED_MB"
 VENDOR_IMG="$OUT_DIR/vendor.img"
 rm -f "$VENDOR_IMG" "$VENDOR_IMG.zst"
 mke2fs -t ext4 -b 4096 -L vendor -O ^has_journal -d "$STAGE" "$VENDOR_IMG" "${VENDOR_IMG_SIZE_MB}M"
@@ -183,15 +245,28 @@ if [ "$BLK_SZ" != "4096" ]; then
 fi
 printf 'Verified vendor.img ext4 Block size = %s bytes\n' "$BLK_SZ"
 
-# Save manifest listing all staged vendor files
-(cd "$STAGE" && find . -type f | sort) >"$OUT_DIR/vendor-files.manifest"
+# Save manifest listing all staged vendor files & symlinks
+(cd "$STAGE" && find . \( -type f -o -type l \) | sort) >"$OUT_DIR/vendor-files.manifest"
 
+VENDOR_RAW_BYTES="$(stat -c '%s' "$VENDOR_IMG")"
 zstd -T0 -9 -k -f "$VENDOR_IMG" -o "$VENDOR_IMG.zst"
+VENDOR_ZST_BYTES="$(stat -c '%s' "$VENDOR_IMG.zst")"
 rm -f "$VENDOR_IMG"
+
+{
+	printf 'staged_payload_mib=%s\n' "$STAGED_MB"
+	printf 'vendor_img_size_mb=%s\n' "$VENDOR_IMG_SIZE_MB"
+	printf 'vendor_img_bytes=%s\n' "$VENDOR_RAW_BYTES"
+	printf 'vendor_img_zst_bytes=%s\n' "$VENDOR_ZST_BYTES"
+	printf 'elf_count=%s\n' "$ELF_COUNT"
+	printf 'block_size=%s\n' "$BLK_SZ"
+} >"$OUT_DIR/vendor-build-summary.txt"
+
 (
 	cd "$OUT_DIR"
-	sha256sum vendor.img.zst vendor-files.manifest >SHA256SUMS
+	sha256sum vendor.img.zst vendor-files.manifest vendor-build-summary.txt >SHA256SUMS
 )
 ls -lh "$OUT_DIR"
+cat "$OUT_DIR/vendor-build-summary.txt"
 cat "$OUT_DIR/SHA256SUMS"
 printf 'build-vendor-img: OK\n'

@@ -15,11 +15,7 @@
         <fqname>ISensors/default</fqname>
     </hal>
 
-    <hal format="aidl">
-        <name>android.hardware.graphics.composer3</name>
-        <version>3</version>
-        <fqname>IComposer/default</fqname>
-    </hal>
+    <!-- android.hardware.graphics.composer3 (IComposer/default v4) is declared by /vendor/etc/vintf/manifest/hwc3-drm.xml -->
 
     <hal format="hidl">
         <name>android.hardware.graphics.allocator</name>

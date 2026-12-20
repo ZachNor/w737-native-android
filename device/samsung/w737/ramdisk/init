@@ -207,6 +207,13 @@ if [ "$SMOKE_MODE" -eq 1 ]; then
 	chk '[ -x /sysroot/vendor/bin/hw/android.hardware.sensors-service.w737 ]' "Native SLPI QRTR Sensors HAL executable present"
 	chk '[ -x /sysroot/vendor/bin/hw/w737-camera-vcm-ctl ]' "Native Camera VCM soft-landing helper present"
 	chk '[ -f /sysroot/vendor/lib64/libminigbm_gralloc_w737_fix.so ]' "minigbm W737 gralloc fix library present"
+	chk '[ -f /sysroot/vendor/lib64/libdrm.so ] && [ -f /sysroot/vendor/lib64/libdrm_freedreno.so ]' "libdrm + libdrm_freedreno libraries present"
+	chk '[ -f /sysroot/vendor/lib64/egl/libEGL_mesa.so ] && [ -f /sysroot/vendor/lib64/egl/libGLESv1_CM_mesa.so ] && [ -f /sysroot/vendor/lib64/egl/libGLESv2_mesa.so ] && [ -f /sysroot/vendor/lib64/libgbm.so ]' "Mesa freedreno EGL/GLES/GBM libraries present"
+	chk '[ -f /sysroot/vendor/lib64/hw/vulkan.freedreno.so ]' "Mesa Turnip Vulkan ICD present"
+	chk '[ -x /sysroot/vendor/bin/hw/android.hardware.composer.hwc3-service.drm ] && [ -f /sysroot/vendor/etc/init/hwc3-drm.rc ] && [ -f /sysroot/vendor/etc/vintf/manifest/hwc3-drm.xml ]' "drm_hwcomposer HWC3 service, init rc & VINTF manifest present"
+	chk '[ -f /sysroot/vendor/lib64/libcamera.so ] && [ -f /sysroot/vendor/lib64/libcamera-base.so ] && [ -f /sysroot/vendor/lib64/hw/camera.libcamera.so ] && [ -f /sysroot/vendor/lib64/libcamera/ipa/ipa_soft_simple.so ] && [ -f /sysroot/vendor/lib64/libc++_shared.so ]' "libcamera Android HAL v3 + softISP IPA present"
+	chk '[ -f /sysroot/vendor/lib64/libqrtr.so ] && [ -x /sysroot/vendor/bin/qrtr-ns ] && [ -x /sysroot/vendor/bin/rmtfs ] && [ -x /sysroot/vendor/bin/tqftpserv ]' "qrtr, rmtfs, and tqftpserv binaries present"
+	chk '[ -f /sysroot/vendor/lib64/libhexagonrpc.so ] && [ -x /sysroot/vendor/bin/hexagonrpcd ]' "hexagonrpc + hexagonrpcd binaries present"
 	chk '[ -c /dev/dma_heap/system ] && [ ! -e /dev/dma_heap/reserved ]' "/dev/dma_heap/system present and reserved absent"
 	chk '[ -c /dev/binder ] || [ -d /sys/fs/binder ] || grep -q binder /proc/filesystems' "Android Binder IPC/BinderFS active in kernel"
 	chk '[ -r /proc/pressure/memory ]' "Kernel PSI active (/proc/pressure/memory)"
@@ -231,7 +238,23 @@ if [ "$SMOKE_MODE" -eq 1 ]; then
 			/sysroot/vendor/bin/hw/android.hardware.lights-service.w737 \
 			/sysroot/vendor/bin/hw/android.hardware.sensors-service.w737 \
 			/sysroot/vendor/bin/hw/w737-camera-vcm-ctl \
-			/sysroot/vendor/lib64/libminigbm_gralloc_w737_fix.so; do
+			/sysroot/vendor/lib64/libminigbm_gralloc_w737_fix.so \
+			/sysroot/vendor/lib64/libdrm.so \
+			/sysroot/vendor/lib64/libdrm_freedreno.so \
+			/sysroot/vendor/lib64/egl/libEGL_mesa.so \
+			/sysroot/vendor/lib64/egl/libGLESv2_mesa.so \
+			/sysroot/vendor/lib64/libgbm.so \
+			/sysroot/vendor/lib64/hw/vulkan.freedreno.so \
+			/sysroot/vendor/bin/hw/android.hardware.composer.hwc3-service.drm \
+			/sysroot/vendor/lib64/libcamera.so \
+			/sysroot/vendor/lib64/hw/camera.libcamera.so \
+			/sysroot/vendor/lib64/libcamera/ipa/ipa_soft_simple.so \
+			/sysroot/vendor/lib64/libqrtr.so \
+			/sysroot/vendor/bin/qrtr-ns \
+			/sysroot/vendor/bin/rmtfs \
+			/sysroot/vendor/bin/tqftpserv \
+			/sysroot/vendor/lib64/libhexagonrpc.so \
+			/sysroot/vendor/bin/hexagonrpcd; do
 			if [ -s "$hbin" ] && head -c 4 "$hbin" | grep -q "ELF"; then
 				log "[SMOKE PASS] Valid ELF binary verified in 4Kn vendor.img: $hbin"
 			else

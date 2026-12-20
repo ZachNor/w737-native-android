@@ -98,7 +98,23 @@ service vendor.w737-sensors /vendor/bin/hw/android.hardware.sensors-service.w737
     group system
     oneshot
 
-# Qualcomm FastRPC SDSP daemon (launched only if on-device extracted binary exists under persist)
+# Qualcomm QRTR name server, rmtfs (read-only EFS), and TFTP server for WCN3990 Wi-Fi / MSS remoteproc
+service vendor.qrtr-ns /vendor/bin/qrtr-ns -f
+    class core
+    user root
+    group root
+
+service vendor.rmtfs /vendor/bin/rmtfs -P -o /dev/block/by-name -r -s
+    class core
+    user root
+    group root
+
+service vendor.tqftpserv /vendor/bin/tqftpserv
+    class core
+    user root
+    group root
+
+# Qualcomm FastRPC SDSP daemon (open-source linux-msm/hexagonrpc; serves on-device sensor registry)
 service vendor.w737-hexagonrpcd /vendor/bin/w737-boot-tune.sh slpi-daemon
     class main
     user root

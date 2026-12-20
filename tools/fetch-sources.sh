@@ -5,6 +5,7 @@
 #   bash tools/fetch-sources.sh --check-lock          # offline syntax/format check (runs in CI lint)
 #   bash tools/fetch-sources.sh --verify              # verify already-downloaded files in OUT_DIR
 #   bash tools/fetch-sources.sh [all|gb2|kernel|NAME] # fetch & verify into OUT_DIR (default: build/sources)
+#   bash tools/fetch-sources.sh vendor                # fetch & verify sources-vendor.lock into VENDOR_SOURCES_DIR
 
 set -euo pipefail
 export LC_ALL=C
@@ -12,7 +13,9 @@ export LC_ALL=C
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
 LOCK_FILE="${LOCK_FILE:-$REPO_ROOT/sources.lock}"
+VENDOR_LOCK_FILE="${VENDOR_LOCK_FILE:-$REPO_ROOT/sources-vendor.lock}"
 OUT_DIR="${OUT_DIR:-$REPO_ROOT/build/sources}"
+VENDOR_SOURCES_DIR="${VENDOR_SOURCES_DIR:-$REPO_ROOT/build/vendor-sources}"
 GB2_DEB_NAME="gb2-hw_1.1.9+valadis6_arm64.deb"
 GB2_DEB_SHA256="0cf738080eae38644bb8202d7a5fe59fdf19e0f38255fc48a72766ed5b560185"
 
@@ -28,7 +31,13 @@ declare -A SHAS=()
 declare -A URLS=()
 
 parse_lock() {
+	local lock_path="${1:-$LOCK_FILE}"
+	local min_entries="${2:-4}"
 	local line_no=0 line name sha url extra
+	[ -f "$lock_path" ] || die "lock file not found: $lock_path"
+	NAMES=()
+	SHAS=()
+	URLS=()
 	while IFS= read -r line || [ -n "$line" ]; do
 		line_no=$((line_no + 1))
 		case "$line" in
@@ -37,23 +46,23 @@ parse_lock() {
 		extra=""
 		read -r name sha url extra <<<"$line"
 		if [ -z "$name" ] || [ -z "$sha" ] || [ -z "$url" ] || [ -n "$extra" ]; then
-			die "$LOCK_FILE:$line_no: expected '<name> <sha256> <url>'"
+			die "$lock_path:$line_no: expected '<name> <sha256> <url>'"
 		fi
 		[[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] ||
-			die "$LOCK_FILE:$line_no: invalid source name '$name'"
+			die "$lock_path:$line_no: invalid source name '$name'"
 		[[ "$sha" =~ ^[0-9a-f]{64}$ ]] ||
-			die "$LOCK_FILE:$line_no: invalid lowercase 64-hex sha256 '$sha'"
+			die "$lock_path:$line_no: invalid lowercase 64-hex sha256 '$sha'"
 		[[ "$url" =~ ^https:// ]] ||
-			die "$LOCK_FILE:$line_no: URL must use https:// ($url)"
+			die "$lock_path:$line_no: URL must use https:// ($url)"
 		if [ -n "${SHAS[$name]+x}" ]; then
-			die "$LOCK_FILE:$line_no: duplicate entry '$name'"
+			die "$lock_path:$line_no: duplicate entry '$name'"
 		fi
 		NAMES+=("$name")
 		SHAS["$name"]="$sha"
 		URLS["$name"]="$url"
-	done <"$LOCK_FILE"
+	done <"$lock_path"
 
-	[ "${#NAMES[@]}" -ge 4 ] || die "expected at least 4 entries in $LOCK_FILE, got ${#NAMES[@]}"
+	[ "${#NAMES[@]}" -ge "$min_entries" ] || die "expected at least $min_entries entries in $lock_path, got ${#NAMES[@]}"
 }
 
 verify_file() {
@@ -97,32 +106,46 @@ fetch_one() {
 	fi
 }
 
-parse_lock
-
 MODE="${1:-all}"
 case "$MODE" in
 --check-lock)
+	parse_lock "$LOCK_FILE" 4
 	printf 'fetch-sources: lock OK (%d entries in %s)\n' "${#NAMES[@]}" "$LOCK_FILE"
+	if [ -f "$VENDOR_LOCK_FILE" ]; then
+		parse_lock "$VENDOR_LOCK_FILE" 1
+		printf 'fetch-sources: lock OK (%d entries in %s)\n' "${#NAMES[@]}" "$VENDOR_LOCK_FILE"
+	fi
 	exit 0
 	;;
 --verify)
+	parse_lock "$LOCK_FILE" 4
 	for n in "${NAMES[@]}"; do
 		verify_file "$OUT_DIR/$n" "${SHAS[$n]}"
 		printf 'fetch-sources: verified OK %s\n' "$n"
 	done
 	exit 0
 	;;
+vendor)
+	parse_lock "$VENDOR_LOCK_FILE" 1
+	OUT_DIR="$VENDOR_SOURCES_DIR"
+	for n in "${NAMES[@]}"; do fetch_one "$n"; done
+	exit 0
+	;;
 all)
+	parse_lock "$LOCK_FILE" 4
 	for n in "${NAMES[@]}"; do fetch_one "$n"; done
 	;;
 gb2)
+	parse_lock "$LOCK_FILE" 4
 	for n in gb2-hw.zip gb2_usbc.c gb2-charger.c; do fetch_one "$n"; done
 	;;
 kernel)
+	parse_lock "$LOCK_FILE" 4
 	fetch_one linux-6.12.107.tar.xz
 	;;
 *)
-	[ -n "${SHAS[$MODE]+x}" ] || die "unknown target '$MODE' (use --check-lock, --verify, all, gb2, kernel, or an entry name)"
+	parse_lock "$LOCK_FILE" 4
+	[ -n "${SHAS[$MODE]+x}" ] || die "unknown target '$MODE' (use --check-lock, --verify, vendor, all, gb2, kernel, or an entry name)"
 	fetch_one "$MODE"
 	;;
 esac

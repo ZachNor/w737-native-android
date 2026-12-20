@@ -52,10 +52,15 @@ udc)
 	;;
 
 slpi-daemon)
-	# Launch on-device extracted hexagonrpcd if present (never bundled in public CI/Git)
-	HBIN="/mnt/vendor/persist/slpi-bin/hexagonrpcd"
-	if [ -x "$HBIN" ] && [ -c /dev/fastrpc-sdsp ]; then
-		export LD_LIBRARY_PATH="/mnt/vendor/persist/slpi-bin:/vendor/lib64"
+	# Prefer open-source /vendor/bin/hexagonrpcd (fallback to /mnt/vendor/persist/slpi-bin/hexagonrpcd)
+	HBIN=""
+	if [ -x /vendor/bin/hexagonrpcd ]; then
+		HBIN="/vendor/bin/hexagonrpcd"
+	elif [ -x /mnt/vendor/persist/slpi-bin/hexagonrpcd ]; then
+		HBIN="/mnt/vendor/persist/slpi-bin/hexagonrpcd"
+	fi
+	if [ -n "$HBIN" ] && [ -c /dev/fastrpc-sdsp ]; then
+		export LD_LIBRARY_PATH="/vendor/lib64:/mnt/vendor/persist/slpi-bin"
 		exec "$HBIN" -f /dev/fastrpc-sdsp -d sdsp -s
 	fi
 	;;

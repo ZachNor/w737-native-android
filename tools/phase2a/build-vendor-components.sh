@@ -1,0 +1,608 @@
+#!/usr/bin/env bash
+# build-vendor-components.sh - Cross-compile open-source Android 16 ARM64 (Bionic)
+# graphics, display, camera, QRTR/modem, and FastRPC userspace components for W737:
+#   - libdrm 2.4.134 + Mesa 25.3.6 (freedreno GLES/EGL/GBM + turnip Vulkan)
+#   - drm_hwcomposer (Android 16 HWC3 AIDL V4 via Freedesktop aospless container)
+#   - libcamera 0.7.2 Android Camera HAL v3 (simple + softISP + static deps)
+#   - linux-msm qrtr 1.2 + rmtfs 1.3 + tqftpserv 1.3
+#   - linux-msm hexagonrpc 0.5.0 (libhexagonrpc + hexagonrpcd)
+#
+# Usage:
+#   bash tools/phase2a/build-vendor-components.sh <NDK_ROOT> <API_LEVEL> <SOURCES_DIR> <STAGE_DIR> <WORK_DIR>
+
+set -euo pipefail
+export LC_ALL=C
+
+NDK_ROOT="${1:-}"
+API_LEVEL="${2:-}"
+SOURCES_DIR="${3:-}"
+STAGE_DIR="${4:-}"
+WORK_DIR="${5:-}"
+
+die() {
+	printf 'build-vendor-components: ERROR: %s\n' "$*" >&2
+	exit 1
+}
+
+[ -d "$NDK_ROOT" ] || die "NDK_ROOT not found: $NDK_ROOT"
+[ -n "$API_LEVEL" ] || die "API_LEVEL is required"
+[ -d "$SOURCES_DIR" ] || die "SOURCES_DIR not found: $SOURCES_DIR"
+[ -d "$STAGE_DIR" ] || die "STAGE_DIR not found: $STAGE_DIR"
+[ -d "$WORK_DIR" ] || die "WORK_DIR not found: $WORK_DIR"
+
+NDK_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+SYSROOT_LIB="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android"
+CC64="$NDK_BIN/aarch64-linux-android${API_LEVEL}-clang"
+CXX64="$NDK_BIN/aarch64-linux-android${API_LEVEL}-clang++"
+AR="$NDK_BIN/llvm-ar"
+RANLIB="$NDK_BIN/llvm-ranlib"
+STRIP="$NDK_BIN/llvm-strip"
+NPROC="$(nproc)"
+
+[ -x "$CC64" ] || die "Missing NDK C compiler: $CC64"
+[ -x "$CXX64" ] || die "Missing NDK C++ compiler: $CXX64"
+[ -f "$SYSROOT_LIB/libc++_shared.so" ] || die "Missing NDK libc++_shared.so: $SYSROOT_LIB/libc++_shared.so"
+
+for tool in cmake docker make ninja patchelf python3 tar xz; do
+	command -v "$tool" >/dev/null 2>&1 || die "Required host tool not found: $tool"
+done
+
+AOSPLESS_IMAGE="registry.freedesktop.org/drm-hwcomposer/drm-hwcomposer/ubuntu/x86_64_aospless:20250815_a16--aec7a6ce7bb38902c70641526f6611e27141784a"
+
+CROSS_PREFIX="$WORK_DIR/cross-prefix"
+mkdir -p \
+	"$CROSS_PREFIX/bin" \
+	"$CROSS_PREFIX/include" \
+	"$CROSS_PREFIX/lib/pkgconfig" \
+	"$CROSS_PREFIX/lib64/pkgconfig" \
+	"$CROSS_PREFIX/share/pkgconfig" \
+	"$STAGE_DIR/bin/hw" \
+	"$STAGE_DIR/etc/init" \
+	"$STAGE_DIR/etc/vintf/manifest" \
+	"$STAGE_DIR/lib64/egl" \
+	"$STAGE_DIR/lib64/hw" \
+	"$STAGE_DIR/lib64/libcamera/ipa" \
+	"$STAGE_DIR/libexec/libcamera"
+
+printf '=== [components 0/6] Setting up isolated Meson/Python toolchain & cross-files ===\n'
+PYVENV="$WORK_DIR/pyvenv"
+python3 -m venv "$PYVENV"
+"$PYVENV/bin/pip" install --quiet --upgrade pip
+"$PYVENV/bin/pip" install --quiet "meson>=1.7" mako pyyaml jinja2 ply packaging
+export PATH="$PYVENV/bin:$PATH"
+printf 'Using Meson %s\n' "$(meson --version)"
+
+PKG_WRAPPER="$WORK_DIR/cross-pkg-config"
+cat >"$PKG_WRAPPER" <<EOF
+#!/bin/sh
+export PKG_CONFIG_LIBDIR="${CROSS_PREFIX}/lib/pkgconfig:${CROSS_PREFIX}/lib64/pkgconfig:${CROSS_PREFIX}/share/pkgconfig"
+unset PKG_CONFIG_PATH PKG_CONFIG_SYSROOT_DIR
+exec /usr/bin/pkg-config "\$@"
+EOF
+chmod 0755 "$PKG_WRAPPER"
+
+CROSS_FILE="$WORK_DIR/android-aarch64.ini"
+cat >"$CROSS_FILE" <<EOF
+[binaries]
+c = '$CC64'
+cpp = '$CXX64'
+ar = '$AR'
+ranlib = '$RANLIB'
+strip = '$STRIP'
+pkg-config = '$PKG_WRAPPER'
+c_ld = 'lld'
+cpp_ld = 'lld'
+
+[built-in options]
+c_args = ['-I${CROSS_PREFIX}/include']
+cpp_args = ['-I${CROSS_PREFIX}/include']
+c_link_args = ['-L${CROSS_PREFIX}/lib', '-L${CROSS_PREFIX}/lib64']
+cpp_link_args = ['-L${CROSS_PREFIX}/lib', '-L${CROSS_PREFIX}/lib64']
+
+[host_machine]
+system = 'android'
+cpu_family = 'aarch64'
+cpu = 'armv8-a'
+endian = 'little'
+EOF
+
+MESA_CROSS_FILE="$WORK_DIR/android-aarch64-mesa.ini"
+cat >"$MESA_CROSS_FILE" <<EOF
+[binaries]
+c = '$CC64'
+cpp = '$CXX64'
+ar = '$AR'
+ranlib = '$RANLIB'
+strip = '$STRIP'
+pkg-config = '$PKG_WRAPPER'
+c_ld = 'lld'
+cpp_ld = 'lld'
+
+[built-in options]
+c_args = ['-I${CROSS_PREFIX}/include']
+cpp_args = ['-I${CROSS_PREFIX}/include', '-fno-exceptions', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables']
+c_link_args = ['-L${CROSS_PREFIX}/lib', '-L${CROSS_PREFIX}/lib64']
+cpp_link_args = ['-L${CROSS_PREFIX}/lib', '-L${CROSS_PREFIX}/lib64', '-static-libstdc++']
+
+[host_machine]
+system = 'android'
+cpu_family = 'aarch64'
+cpu = 'armv8-a'
+endian = 'little'
+EOF
+
+strip_and_fix_soname() {
+	local file="$1"
+	local soname="${2:-}"
+	[ -f "$file" ] || die "Expected ELF file missing: $file"
+	chmod 0755 "$file" || true
+	"$STRIP" --strip-unneeded "$file" 2>/dev/null || "$STRIP" "$file" 2>/dev/null || true
+	if [ -n "$soname" ]; then
+		patchelf --set-soname "$soname" "$file"
+	fi
+}
+
+normalize_needed_versions() {
+	local elf="$1"
+	local needed base_so
+	[ -f "$elf" ] || return 0
+	while IFS= read -r needed; do
+		[ -n "$needed" ] || continue
+		case "$needed" in
+		libdrm.so.* | libdrm_freedreno.so.* | libgbm.so.* | libglapi.so.* | \
+			libcamera.so.* | libcamera-base.so.* | libqrtr.so.* | libhexagonrpc.so.*)
+			base_so="${needed%%.so.*}.so"
+			patchelf --replace-needed "$needed" "$base_so" "$elf"
+			;;
+		esac
+	done < <(patchelf --print-needed "$elf" 2>/dev/null || true)
+}
+
+extract_tar() {
+	local archive="$1"
+	local dest="$2"
+	rm -rf "$dest"
+	mkdir -p "$dest"
+	tar --no-same-owner -xf "$archive" -C "$dest" --strip-components=1
+}
+
+# ------------------------------------------------------------------------------
+# [1/6] libdrm 2.4.134
+# ------------------------------------------------------------------------------
+printf '=== [components 1/6] Cross-compiling libdrm 2.4.134 (freedreno) ===\n'
+SRC="$WORK_DIR/src-libdrm"
+BLD="$WORK_DIR/bld-libdrm"
+extract_tar "$SOURCES_DIR/libdrm-2.4.134.tar.xz" "$SRC"
+meson setup "$BLD" "$SRC" \
+	--cross-file "$CROSS_FILE" \
+	-Dbuildtype=release \
+	-Dfreedreno=enabled \
+	-Dfreedreno-kgsl=false \
+	-Dintel=disabled \
+	-Dradeon=disabled \
+	-Damdgpu=disabled \
+	-Dnouveau=disabled \
+	-Dvmwgfx=disabled \
+	-Dvc4=disabled \
+	-Detnaviv=disabled \
+	-Dvalgrind=disabled \
+	-Dman-pages=disabled \
+	-Dcairo-tests=disabled \
+	-Dtests=false \
+	-Dudev=false \
+	-Dprefix="$CROSS_PREFIX" \
+	-Dlibdir=lib
+meson compile -C "$BLD" -j"$NPROC"
+meson install -C "$BLD"
+
+# Normalize SONAMEs to unversioned .so for Android Bionic before Mesa links against them
+cp -L "$CROSS_PREFIX/lib/libdrm.so" "$CROSS_PREFIX/lib/libdrm.so.real"
+mv -f "$CROSS_PREFIX/lib/libdrm.so.real" "$CROSS_PREFIX/lib/libdrm.so"
+patchelf --set-soname libdrm.so "$CROSS_PREFIX/lib/libdrm.so"
+
+cp -L "$CROSS_PREFIX/lib/libdrm_freedreno.so" "$CROSS_PREFIX/lib/libdrm_freedreno.so.real"
+mv -f "$CROSS_PREFIX/lib/libdrm_freedreno.so.real" "$CROSS_PREFIX/lib/libdrm_freedreno.so"
+patchelf --set-soname libdrm_freedreno.so "$CROSS_PREFIX/lib/libdrm_freedreno.so"
+normalize_needed_versions "$CROSS_PREFIX/lib/libdrm_freedreno.so"
+
+install -m 0644 "$CROSS_PREFIX/lib/libdrm.so" "$STAGE_DIR/lib64/libdrm.so"
+install -m 0644 "$CROSS_PREFIX/lib/libdrm_freedreno.so" "$STAGE_DIR/lib64/libdrm_freedreno.so"
+strip_and_fix_soname "$STAGE_DIR/lib64/libdrm.so" libdrm.so
+strip_and_fix_soname "$STAGE_DIR/lib64/libdrm_freedreno.so" libdrm_freedreno.so
+rm -rf "$SRC" "$BLD"
+
+# ------------------------------------------------------------------------------
+# [2/6] Mesa 25.3.6 (freedreno GLES/EGL/GBM + turnip Vulkan)
+# ------------------------------------------------------------------------------
+printf '=== [components 2/6] Cross-compiling Mesa 25.3.6 (freedreno + turnip) ===\n'
+SRC="$WORK_DIR/src-mesa"
+BLD="$WORK_DIR/bld-mesa"
+INST="$WORK_DIR/inst-mesa"
+extract_tar "$SOURCES_DIR/mesa-25.3.6.tar.xz" "$SRC"
+meson setup "$BLD" "$SRC" \
+	--cross-file "$MESA_CROSS_FILE" \
+	-Dbuildtype=release \
+	-Dplatforms=android \
+	-Dplatform-sdk-version="$API_LEVEL" \
+	-Dandroid-stub=true \
+	-Dandroid-libbacktrace=disabled \
+	-Dgallium-drivers=freedreno \
+	-Dvulkan-drivers=freedreno \
+	-Dfreedreno-kmds=msm \
+	-Degl=enabled \
+	-Dgles1=enabled \
+	-Dgles2=enabled \
+	-Dgbm=enabled \
+	-Degl-lib-suffix=_mesa \
+	-Dglx=disabled \
+	-Dglvnd=disabled \
+	-Dllvm=disabled \
+	-Dzstd=disabled \
+	-Dxmlconfig=disabled \
+	-Dvalgrind=disabled \
+	-Dlibunwind=disabled \
+	-Dbuild-tests=false \
+	-Dprefix=/vendor \
+	-Dlibdir=lib64
+meson compile -C "$BLD" -j"$NPROC"
+rm -rf "$INST"
+DESTDIR="$INST" meson install -C "$BLD"
+
+printf 'Installed Mesa files:\n'
+find "$INST" -maxdepth 5 \( -type f -o -type l \) | sort
+
+stage_mesa_egl() {
+	local base="$1"
+	local found
+	found="$(find "$INST" \( -type f -o -type l \) -name "${base}.so*" | sort | head -n 1 || true)"
+	[ -n "$found" ] || die "Mesa output missing: ${base}.so"
+	cp -L "$found" "$STAGE_DIR/lib64/egl/${base}.so"
+	strip_and_fix_soname "$STAGE_DIR/lib64/egl/${base}.so" "${base}.so"
+	normalize_needed_versions "$STAGE_DIR/lib64/egl/${base}.so"
+}
+
+stage_mesa_egl "libEGL_mesa"
+stage_mesa_egl "libGLESv1_CM_mesa"
+stage_mesa_egl "libGLESv2_mesa"
+
+# Stage libgbm.so and optional libglapi.so / libgallium-*.so / dri/*
+GBM_FOUND="$(find "$INST" \( -type f -o -type l \) -name 'libgbm.so*' | sort | head -n 1 || true)"
+[ -n "$GBM_FOUND" ] || die "Mesa output missing: libgbm.so"
+cp -L "$GBM_FOUND" "$STAGE_DIR/lib64/libgbm.so"
+strip_and_fix_soname "$STAGE_DIR/lib64/libgbm.so" "libgbm.so"
+normalize_needed_versions "$STAGE_DIR/lib64/libgbm.so"
+
+GLAPI_FOUND="$(find "$INST" \( -type f -o -type l \) -name 'libglapi.so*' | sort | head -n 1 || true)"
+if [ -n "$GLAPI_FOUND" ]; then
+	cp -L "$GLAPI_FOUND" "$STAGE_DIR/lib64/libglapi.so"
+	strip_and_fix_soname "$STAGE_DIR/lib64/libglapi.so" "libglapi.so"
+	normalize_needed_versions "$STAGE_DIR/lib64/libglapi.so"
+fi
+
+while IFS= read -r gal; do
+	[ -n "$gal" ] || continue
+	gname="$(basename "$gal")"
+	cp -L "$gal" "$STAGE_DIR/lib64/$gname"
+	strip_and_fix_soname "$STAGE_DIR/lib64/$gname" "$gname"
+	normalize_needed_versions "$STAGE_DIR/lib64/$gname"
+done < <(find "$INST" \( -type f -o -type l \) -name 'libgallium-*.so*' | sort)
+
+if [ -d "$INST/vendor/lib64/dri" ]; then
+	mkdir -p "$STAGE_DIR/lib64/dri"
+	while IFS= read -r dri; do
+		[ -n "$dri" ] || continue
+		dname="$(basename "$dri")"
+		cp -L "$dri" "$STAGE_DIR/lib64/dri/$dname"
+		strip_and_fix_soname "$STAGE_DIR/lib64/dri/$dname"
+		normalize_needed_versions "$STAGE_DIR/lib64/dri/$dname"
+	done < <(find "$INST/vendor/lib64/dri" \( -type f -o -type l \) -name '*.so*' | sort)
+fi
+
+VULKAN_FD="$(find "$INST" \( -type f -o -type l \) -name 'libvulkan_freedreno.so*' | sort | head -n 1 || true)"
+[ -n "$VULKAN_FD" ] || die "Mesa Turnip output missing: libvulkan_freedreno.so"
+cp -L "$VULKAN_FD" "$STAGE_DIR/lib64/hw/vulkan.freedreno.so"
+strip_and_fix_soname "$STAGE_DIR/lib64/hw/vulkan.freedreno.so" "vulkan.freedreno.so"
+normalize_needed_versions "$STAGE_DIR/lib64/hw/vulkan.freedreno.so"
+
+# Re-normalize staged Mesa libs in case any EGL/GLES lib references libgbm/libglapi
+for f in "$STAGE_DIR"/lib64/egl/*.so; do
+	normalize_needed_versions "$f"
+done
+
+rm -rf "$SRC" "$BLD" "$INST"
+
+# ------------------------------------------------------------------------------
+# [3/6] drm_hwcomposer (Android 16 HWC3 AIDL V4 via Freedesktop aospless container)
+# ------------------------------------------------------------------------------
+printf '=== [components 3/6] Building drm_hwcomposer HWC3 (Android 16 aospless ARM64) ===\n'
+SRC="$WORK_DIR/src-drmhwc"
+OUT="$WORK_DIR/out-drmhwc"
+extract_tar "$SOURCES_DIR/drm-hwcomposer-3fc5c3d4bd.tar.gz" "$SRC"
+mkdir -p "$OUT"
+HOST_UID="$(id -u)"
+HOST_GID="$(id -g)"
+docker run --rm \
+	-v "$SRC:/work/src:ro" \
+	-v "$OUT:/work/out" \
+	"$AOSPLESS_IMAGE" \
+	bash -lc "set -euo pipefail; rm -rf /aospless_arm64/src; ln -s /work/src /aospless_arm64/src; make -C /aospless_arm64 install STD=gnu++23; cp -a /aospless_arm64/install/. /work/out/; chown -R ${HOST_UID}:${HOST_GID} /work/out"
+
+printf 'Installed drm_hwcomposer files:\n'
+find "$OUT" -type f | sort
+
+HWC_BIN="$(find "$OUT" -type f -name 'android.hardware.composer.hwc3-service.drm' | head -n 1 || true)"
+HWC_RC="$(find "$OUT" -type f -name 'hwc3-drm.rc' | head -n 1 || true)"
+HWC_XML="$(find "$OUT" -type f -name 'hwc3-drm.xml' | head -n 1 || true)"
+[ -n "$HWC_BIN" ] || die "drm_hwcomposer binary missing after aospless build"
+[ -n "$HWC_RC" ] || die "hwc3-drm.rc missing after aospless build"
+[ -n "$HWC_XML" ] || die "hwc3-drm.xml missing after aospless build"
+
+install -m 0755 "$HWC_BIN" "$STAGE_DIR/bin/hw/android.hardware.composer.hwc3-service.drm"
+install -m 0644 "$HWC_RC" "$STAGE_DIR/etc/init/hwc3-drm.rc"
+install -m 0644 "$HWC_XML" "$STAGE_DIR/etc/vintf/manifest/hwc3-drm.xml"
+printf 'drm_hwcomposer dynamic dependencies:\n'
+readelf -d "$STAGE_DIR/bin/hw/android.hardware.composer.hwc3-service.drm" | grep -E 'NEEDED|RUNPATH|RPATH' || true
+rm -rf "$SRC" "$OUT"
+
+# ------------------------------------------------------------------------------
+# [4/6] libcamera 0.7.2 Android Camera HAL v3 + static deps (yaml, exif, jpeg, yuv)
+# ------------------------------------------------------------------------------
+printf '=== [components 4/6] Cross-compiling libcamera 0.7.2 Android HAL v3 + static deps ===\n'
+
+# 4a. libyaml 0.2.5 (static -fPIC)
+SRC="$WORK_DIR/src-yaml"
+extract_tar "$SOURCES_DIR/yaml-0.2.5.tar.gz" "$SRC"
+(
+	cd "$SRC"
+	./configure \
+		--host=aarch64-linux-android \
+		--prefix="$CROSS_PREFIX" \
+		--disable-shared \
+		--enable-static \
+		CC="$CC64" \
+		AR="$AR" \
+		RANLIB="$RANLIB" \
+		CFLAGS="-O2 -fPIC"
+	make -j"$NPROC"
+	make install
+)
+rm -rf "$SRC"
+
+# 4b. libexif 0.6.26 (static -fPIC)
+SRC="$WORK_DIR/src-exif"
+extract_tar "$SOURCES_DIR/libexif-0.6.26.tar.xz" "$SRC"
+(
+	cd "$SRC"
+	./configure \
+		--host=aarch64-linux-android \
+		--prefix="$CROSS_PREFIX" \
+		--disable-shared \
+		--enable-static \
+		--disable-docs \
+		--disable-nls \
+		CC="$CC64" \
+		AR="$AR" \
+		RANLIB="$RANLIB" \
+		CFLAGS="-O2 -fPIC"
+	make -j"$NPROC"
+	make install
+)
+rm -rf "$SRC"
+
+# 4c. libjpeg-turbo 3.1.0 (static -fPIC)
+SRC="$WORK_DIR/src-jpeg"
+BLD="$WORK_DIR/bld-jpeg"
+extract_tar "$SOURCES_DIR/libjpeg-turbo-3.1.0.tar.gz" "$SRC"
+cmake -S "$SRC" -B "$BLD" -G Ninja \
+	-DCMAKE_TOOLCHAIN_FILE="$NDK_ROOT/build/cmake/android.toolchain.cmake" \
+	-DANDROID_ABI=arm64-v8a \
+	-DANDROID_PLATFORM="android-${API_LEVEL}" \
+	-DCMAKE_INSTALL_PREFIX="$CROSS_PREFIX" \
+	-DCMAKE_INSTALL_LIBDIR=lib \
+	-DENABLE_SHARED=OFF \
+	-DENABLE_STATIC=ON \
+	-DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+	-DWITH_TURBOJPEG=OFF
+cmake --build "$BLD" -j"$NPROC"
+cmake --install "$BLD"
+rm -rf "$SRC" "$BLD"
+
+# 4d. libyuv (static -fPIC + pkg-config)
+SRC="$WORK_DIR/src-yuv"
+BLD="$WORK_DIR/bld-yuv"
+extract_tar "$SOURCES_DIR/libyuv-500f45652c.tar.gz" "$SRC"
+cmake -S "$SRC" -B "$BLD" -G Ninja \
+	-DCMAKE_TOOLCHAIN_FILE="$NDK_ROOT/build/cmake/android.toolchain.cmake" \
+	-DANDROID_ABI=arm64-v8a \
+	-DANDROID_PLATFORM="android-${API_LEVEL}" \
+	-DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+	-DCMAKE_BUILD_TYPE=Release
+cmake --build "$BLD" --target yuv -j"$NPROC"
+cp -a "$SRC/include/." "$CROSS_PREFIX/include/"
+install -m 0644 "$BLD/libyuv.a" "$CROSS_PREFIX/lib/libyuv.a"
+cat >"$CROSS_PREFIX/lib/pkgconfig/libyuv.pc" <<EOF
+prefix=${CROSS_PREFIX}
+exec_prefix=\${prefix}
+libdir=\${prefix}/lib
+includedir=\${prefix}/include
+
+Name: libyuv
+Description: YUV scaling and conversion library
+Version: 1900
+Libs: -L\${libdir} -lyuv -ljpeg -lc++_shared
+Cflags: -I\${includedir}
+EOF
+rm -rf "$SRC" "$BLD"
+
+# 4e. libcamera 0.7.2 (Android HAL v3 + simple pipeline + softISP IPA)
+SRC="$WORK_DIR/src-libcamera"
+BLD="$WORK_DIR/bld-libcamera"
+INST="$WORK_DIR/inst-libcamera"
+extract_tar "$SOURCES_DIR/libcamera-0.7.2.tar.gz" "$SRC"
+meson setup "$BLD" "$SRC" \
+	--cross-file "$CROSS_FILE" \
+	-Dbuildtype=release \
+	-Dwerror=false \
+	-Dandroid=enabled \
+	-Dandroid_platform=generic \
+	-Dpipelines=simple \
+	-Dipas=simple \
+	-Dudev=disabled \
+	-Dv4l2=disabled \
+	-Dcam=disabled \
+	-Dqcam=disabled \
+	-Dgstreamer=disabled \
+	-Dpycamera=disabled \
+	-Ddocumentation=disabled \
+	-Dtest=false \
+	-Dtracing=disabled \
+	-Dlc-compliance=disabled \
+	-Dlibdw=disabled \
+	-Dlibunwind=disabled \
+	-Dsoftisp-gpu=disabled \
+	-Dprefix=/vendor \
+	-Dlibdir=lib64 \
+	-Dsysconfdir=/vendor/etc \
+	-Ddatadir=/vendor/share
+meson compile -C "$BLD" -j"$NPROC"
+rm -rf "$INST"
+DESTDIR="$INST" meson install -C "$BLD"
+
+printf 'Installed libcamera files:\n'
+find "$INST" -maxdepth 6 \( -type f -o -type l \) | sort
+
+LIBCAM_SO="$(find "$INST" \( -type f -o -type l \) -name 'libcamera.so*' | sort | head -n 1 || true)"
+LIBCAM_BASE_SO="$(find "$INST" \( -type f -o -type l \) -name 'libcamera-base.so*' | sort | head -n 1 || true)"
+LIBCAM_HAL_SO="$(find "$INST" \( -type f -o -type l \) -name 'libcamera-hal.so*' | sort | head -n 1 || true)"
+IPA_SOFT_SO="$(find "$INST" \( -type f -o -type l \) -name 'ipa_soft_simple.so*' | sort | head -n 1 || true)"
+IPA_PROXY_BIN="$(find "$INST" -type f -name 'simple_ipa_proxy' | sort | head -n 1 || true)"
+
+[ -n "$LIBCAM_SO" ] || die "libcamera.so missing"
+[ -n "$LIBCAM_BASE_SO" ] || die "libcamera-base.so missing"
+[ -n "$LIBCAM_HAL_SO" ] || die "libcamera-hal.so missing"
+[ -n "$IPA_SOFT_SO" ] || die "ipa_soft_simple.so missing"
+
+cp -L "$LIBCAM_BASE_SO" "$STAGE_DIR/lib64/libcamera-base.so"
+strip_and_fix_soname "$STAGE_DIR/lib64/libcamera-base.so" "libcamera-base.so"
+
+cp -L "$LIBCAM_SO" "$STAGE_DIR/lib64/libcamera.so"
+strip_and_fix_soname "$STAGE_DIR/lib64/libcamera.so" "libcamera.so"
+normalize_needed_versions "$STAGE_DIR/lib64/libcamera.so"
+
+cp -L "$LIBCAM_HAL_SO" "$STAGE_DIR/lib64/hw/camera.libcamera.so"
+strip_and_fix_soname "$STAGE_DIR/lib64/hw/camera.libcamera.so" "camera.libcamera.so"
+normalize_needed_versions "$STAGE_DIR/lib64/hw/camera.libcamera.so"
+ln -sf hw/camera.libcamera.so "$STAGE_DIR/lib64/libcamera-hal.so"
+
+cp -L "$IPA_SOFT_SO" "$STAGE_DIR/lib64/libcamera/ipa/ipa_soft_simple.so"
+strip_and_fix_soname "$STAGE_DIR/lib64/libcamera/ipa/ipa_soft_simple.so" "ipa_soft_simple.so"
+normalize_needed_versions "$STAGE_DIR/lib64/libcamera/ipa/ipa_soft_simple.so"
+
+if [ -n "$IPA_PROXY_BIN" ]; then
+	install -m 0755 "$IPA_PROXY_BIN" "$STAGE_DIR/libexec/libcamera/simple_ipa_proxy"
+	"$STRIP" --strip-unneeded "$STAGE_DIR/libexec/libcamera/simple_ipa_proxy" 2>/dev/null || true
+	normalize_needed_versions "$STAGE_DIR/libexec/libcamera/simple_ipa_proxy"
+fi
+
+# Bundle NDK libc++_shared.so for libcamera + libyuv C++ runtime
+install -m 0644 "$SYSROOT_LIB/libc++_shared.so" "$STAGE_DIR/lib64/libc++_shared.so"
+strip_and_fix_soname "$STAGE_DIR/lib64/libc++_shared.so" "libc++_shared.so"
+rm -rf "$SRC" "$BLD" "$INST"
+
+# ------------------------------------------------------------------------------
+# [5/6] qrtr 1.2 + tqftpserv 1.3 + rmtfs 1.3
+# ------------------------------------------------------------------------------
+printf '=== [components 5/6] Cross-compiling qrtr 1.2, tqftpserv 1.3, and rmtfs 1.3 ===\n'
+
+# 5a. qrtr 1.2
+SRC="$WORK_DIR/src-qrtr"
+BLD="$WORK_DIR/bld-qrtr"
+extract_tar "$SOURCES_DIR/qrtr-1.2.tar.gz" "$SRC"
+meson setup "$BLD" "$SRC" \
+	--cross-file "$CROSS_FILE" \
+	-Dbuildtype=release \
+	-Dsystemd-service=disabled \
+	-Dqrtr-ns=enabled \
+	-Dprefix="$CROSS_PREFIX" \
+	-Dlibdir=lib
+meson compile -C "$BLD" -j"$NPROC"
+meson install -C "$BLD"
+
+cp -L "$CROSS_PREFIX/lib/libqrtr.so" "$CROSS_PREFIX/lib/libqrtr.so.real"
+mv -f "$CROSS_PREFIX/lib/libqrtr.so.real" "$CROSS_PREFIX/lib/libqrtr.so"
+patchelf --set-soname libqrtr.so "$CROSS_PREFIX/lib/libqrtr.so"
+
+install -m 0644 "$CROSS_PREFIX/lib/libqrtr.so" "$STAGE_DIR/lib64/libqrtr.so"
+strip_and_fix_soname "$STAGE_DIR/lib64/libqrtr.so" "libqrtr.so"
+for qbin in qrtr-ns qrtr-lookup qrtr-cfg; do
+	if [ -x "$CROSS_PREFIX/bin/$qbin" ]; then
+		install -m 0755 "$CROSS_PREFIX/bin/$qbin" "$STAGE_DIR/bin/$qbin"
+		"$STRIP" --strip-unneeded "$STAGE_DIR/bin/$qbin" 2>/dev/null || true
+		normalize_needed_versions "$STAGE_DIR/bin/$qbin"
+	fi
+done
+rm -rf "$SRC" "$BLD"
+
+# 5b. tqftpserv 1.3
+SRC="$WORK_DIR/src-tqftpserv"
+BLD="$WORK_DIR/bld-tqftpserv"
+extract_tar "$SOURCES_DIR/tqftpserv-1.3.tar.gz" "$SRC"
+meson setup "$BLD" "$SRC" \
+	--cross-file "$CROSS_FILE" \
+	-Dbuildtype=release \
+	-Dprefix=/vendor
+meson compile -C "$BLD" -j"$NPROC"
+[ -x "$BLD/tqftpserv" ] || die "tqftpserv binary missing"
+install -m 0755 "$BLD/tqftpserv" "$STAGE_DIR/bin/tqftpserv"
+"$STRIP" --strip-unneeded "$STAGE_DIR/bin/tqftpserv" 2>/dev/null || true
+normalize_needed_versions "$STAGE_DIR/bin/tqftpserv"
+rm -rf "$SRC" "$BLD"
+
+# 5c. rmtfs 1.3 (compiled with -DANDROID matching upstream Android.bp, zero libudev)
+SRC="$WORK_DIR/src-rmtfs"
+extract_tar "$SOURCES_DIR/rmtfs-1.3.tar.gz" "$SRC"
+"$CC64" -DANDROID -O2 -Wall -Wextra -fPIE -pie \
+	-I"$CROSS_PREFIX/include" \
+	"$SRC/qmi_rmtfs.c" \
+	"$SRC/rmtfs.c" \
+	"$SRC/rproc.c" \
+	"$SRC/sharedmem.c" \
+	"$SRC/storage.c" \
+	"$SRC/util.c" \
+	-L"$CROSS_PREFIX/lib" -lqrtr \
+	-o "$STAGE_DIR/bin/rmtfs"
+"$STRIP" --strip-unneeded "$STAGE_DIR/bin/rmtfs" 2>/dev/null || true
+normalize_needed_versions "$STAGE_DIR/bin/rmtfs"
+rm -rf "$SRC"
+
+# ------------------------------------------------------------------------------
+# [6/6] hexagonrpc 0.5.0 (libhexagonrpc + hexagonrpcd)
+# ------------------------------------------------------------------------------
+printf '=== [components 6/6] Cross-compiling hexagonrpc 0.5.0 (libhexagonrpc + hexagonrpcd) ===\n'
+[ -f /usr/include/misc/fastrpc.h ] || die "Missing host Linux UAPI header /usr/include/misc/fastrpc.h"
+mkdir -p "$CROSS_PREFIX/include/misc"
+cp -f /usr/include/misc/fastrpc.h "$CROSS_PREFIX/include/misc/fastrpc.h"
+
+SRC="$WORK_DIR/src-hexagonrpc"
+BLD="$WORK_DIR/bld-hexagonrpc"
+extract_tar "$SOURCES_DIR/hexagonrpc-0.5.0.tar.gz" "$SRC"
+meson setup "$BLD" "$SRC" \
+	--cross-file "$CROSS_FILE" \
+	-Dbuildtype=release \
+	-Dprefix=/vendor \
+	-Dlibdir=lib64
+meson compile -C "$BLD" -j"$NPROC" libhexagonrpc/libhexagonrpc.so hexagonrpcd/hexagonrpcd
+
+HEX_SO="$(find "$BLD/libhexagonrpc" -maxdepth 1 \( -type f -o -type l \) -name 'libhexagonrpc.so*' | sort | head -n 1 || true)"
+[ -n "$HEX_SO" ] || die "libhexagonrpc.so missing"
+[ -x "$BLD/hexagonrpcd/hexagonrpcd" ] || die "hexagonrpcd binary missing"
+
+cp -L "$HEX_SO" "$STAGE_DIR/lib64/libhexagonrpc.so"
+strip_and_fix_soname "$STAGE_DIR/lib64/libhexagonrpc.so" "libhexagonrpc.so"
+
+install -m 0755 "$BLD/hexagonrpcd/hexagonrpcd" "$STAGE_DIR/bin/hexagonrpcd"
+"$STRIP" --strip-unneeded "$STAGE_DIR/bin/hexagonrpcd" 2>/dev/null || true
+normalize_needed_versions "$STAGE_DIR/bin/hexagonrpcd"
+rm -rf "$SRC" "$BLD"
+
+printf 'build-vendor-components: OK\n'

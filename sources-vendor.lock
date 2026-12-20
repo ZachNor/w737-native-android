@@ -1,0 +1,15 @@
+# External open-source vendor userspace inputs pinned by SHA-256 (never commit tarballs or binaries).
+# Format: <name> <sha256> <https-url>
+
+libdrm-2.4.134.tar.xz ac5e74d157830eb8bee44c6a6bf3ad49774ef0dd2a72bdad74a8f20308b52a95 https://dri.freedesktop.org/libdrm/libdrm-2.4.134.tar.xz
+mesa-25.3.6.tar.xz 59217efeac3b64e7ced958324b9db7494f1e0741aeb22d780276514cc1b8f206 https://archive.mesa3d.org/mesa-25.3.6.tar.xz
+drm-hwcomposer-3fc5c3d4bd.tar.gz 59b168e2a91c586a221777c4eea1479ae4eea3c0e5486f9d7c2d1811c13b20b8 https://gitlab.freedesktop.org/drm-hwcomposer/drm-hwcomposer/-/archive/3fc5c3d4bdbb5a50639304b2f9e96c3a42e5f5b0/drm-hwcomposer-3fc5c3d4bdbb5a50639304b2f9e96c3a42e5f5b0.tar.gz
+libcamera-0.7.2.tar.gz edc431e93c5a4030480a0784300486507662fa0bce910e203a5643861828528f https://github.com/libcamera-org/libcamera/archive/refs/tags/v0.7.2.tar.gz
+yaml-0.2.5.tar.gz c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4 https://pyyaml.org/download/libyaml/yaml-0.2.5.tar.gz
+libexif-0.6.26.tar.xz 4a055ed6575e61ca46c3172be3c753cc16c9becd0f99ec71d58dd0e471476c0c https://github.com/libexif/libexif/releases/download/v0.6.26/libexif-0.6.26.tar.xz
+libjpeg-turbo-3.1.0.tar.gz 9564c72b1dfd1d6fe6274c5f95a8d989b59854575d4bbee44ade7bc17aa9bc93 https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.1.0/libjpeg-turbo-3.1.0.tar.gz
+libyuv-500f45652c.tar.gz 78a865376b58515f3325b918ba35aecd4ff74714855ce0675c5092e3bc18f683 https://github.com/lemenkov/libyuv/archive/500f45652c459cfccd20f83f297eb66cb7b015cb.tar.gz
+qrtr-1.2.tar.gz 7a82bf80246fe71287b13c66c0466208822e8337fcd4aaf302eee6c5fcb48a52 https://github.com/linux-msm/qrtr/archive/refs/tags/v1.2.tar.gz
+rmtfs-1.3.tar.gz 4b6c398806a1046e2256a685d592833de0f37b7245b8adc4797e1791f0e117ee https://github.com/linux-msm/rmtfs/archive/refs/tags/v1.3.tar.gz
+tqftpserv-1.3.tar.gz 87a3845e8f47b42f31d8aaad04c5e0707e391b3954d096aeff6f0a03467dc33f https://github.com/linux-msm/tqftpserv/archive/refs/tags/v1.3.tar.gz
+hexagonrpc-0.5.0.tar.gz 2173985932ab68d8ac593f9954357123bdbbbe9ba5f1b17a098d9cbcec22c5d5 https://github.com/linux-msm/hexagonrpc/archive/refs/tags/v0.5.0.tar.gz

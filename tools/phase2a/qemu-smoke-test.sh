@@ -56,9 +56,15 @@ fi
 # Empty 4Kn userdata.img
 mke2fs -t ext4 -b 4096 -L userdata -O ^has_journal "$STORE_ROOT/android/userdata.img" 16M
 
-# Build 4Kn W737_ANDROID ext4 store image (128 MiB, 4096B blocks)
+# Build 4Kn W737_ANDROID ext4 store image (sized dynamically from vendor.img, 4096B blocks)
+VENDOR_MB="$(( ( $(stat -c '%s' "$STORE_ROOT/android/vendor.img") + 1048575 ) / 1048576 ))"
+SYS_MB="$(( ( $(stat -c '%s' "$STORE_ROOT/android/system.img") + 1048575 ) / 1048576 ))"
+DISK_IMG_MB="$(( VENDOR_MB + SYS_MB + 96 ))"
+if [ "$DISK_IMG_MB" -lt 256 ]; then
+	DISK_IMG_MB=256
+fi
 DISK_IMG="$WORK/w737-4kn-disk.img"
-mke2fs -t ext4 -b 4096 -L W737_ANDROID -O ^has_journal -d "$STORE_ROOT" "$DISK_IMG" 128M
+mke2fs -t ext4 -b 4096 -L W737_ANDROID -O ^has_journal -d "$STORE_ROOT" "$DISK_IMG" "${DISK_IMG_MB}M"
 
 printf '=== [3/4] Booting QEMU ARM64 (virt, 4Kn virtio-blk, 2 GiB RAM) ===\n'
 SERIAL_LOG="$OUT_DIR/qemu-serial.log"
