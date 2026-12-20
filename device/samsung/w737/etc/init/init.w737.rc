@@ -13,6 +13,8 @@ on init
     symlink /dev/block/platform/soc@0/1d84000.ufshc/by-name /dev/block/by-name
 
     # Channel 3 (Dev Alpha): Early USB-C Gadget ConfigFS + FunctionFS for adbd
+    setprop sys.usb.configfs 1
+    setprop sys.usb.controller a600000.usb
     mkdir /config/usb_gadget/g1 0770 shell shell
     write /config/usb_gadget/g1/idVendor 0x18d1
     write /config/usb_gadget/g1/idProduct 0x4ee7
@@ -79,6 +81,9 @@ on boot
 
     # Run globbed sysfs hardware tune (sound pmdown_time=-1, geni_se_qup/gi2c, MSS remoteproc)
     exec_background - root root -- /vendor/bin/w737-boot-tune.sh boot
+
+    # Stage-0 UEFI initramfs pre-mounts unencrypted /data without mount_all, so trigger nonencrypted explicitly
+    trigger nonencrypted
 
 on property:sys.usb.ffs.ready=1
     # Bind UDC (lower Port 0 dwc3 a600000.usb or first available UDC) for early adbd

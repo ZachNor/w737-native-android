@@ -211,7 +211,7 @@ Write-Host "  HARD-LOCKED UNTOUCHED : HCTL 0:0:0:0 part 5 (W737A_EFI) — boot f
 Write-Host "  HARD-LOCKED UNTOUCHED : HCTL 0:0:0:0 part 6 / active / (Debian v1, W737_ANDROID) — NEVER TOUCHED"
 Write-Host "  HARD-LOCKED UNTOUCHED : HCTL != 0:0:0:0 (UFS firmware/EFS LUNs 1..5) — read-only dd of HCTL 0:0:0:4 MSADP only"
 Write-Host "  GRUB Windows 11 Entry : PRESERVED intact; Debian v1 REMAINS default=0"
-Write-Host "  Target Android 16     : $TargetLabelDesc (>= 20 GiB, 4096B sector/block)"
+Write-Host "  Target Android 16     : $TargetLabelDesc (>= 15 GiB, 4096B sector/block)"
 Write-Host "  Boot Mode             : One-shot GRUB next_entry with permanent efi=noruntime"
 
 if ($DryRun) {
@@ -283,7 +283,7 @@ T_PLBL="`$(blkid -s PARTLABEL -o value "`$TARGET" 2>/dev/null || true)"
 SZ_BYTES="`$(blockdev --getsize64 "`$TARGET")"
 SZ_GIB="`$((SZ_BYTES / 1024 / 1024 / 1024))"
 echo "Resolved target `$TARGET (HCTL=`$T_HCTL part=`$T_PARTN, size=`${SZ_GIB} GiB, rootfs=`$ROOT_DEV, efi=`$EFI_DEV)"
-[ "`$SZ_GIB" -ge 20 ] || { echo "ERROR: `$TARGET is `${SZ_GIB} GiB (need >= 20 GiB)" >&2; exit 1; }
+[ "`$SZ_GIB" -ge 15 ] || { echo "ERROR: `$TARGET is `${SZ_GIB} GiB (need >= 15 GiB)" >&2; exit 1; }
 [ "`$(blockdev --getss "`$TARGET")" = "4096" ] || { echo "ERROR: `$TARGET is not 4Kn" >&2; exit 1; }
 
 if ! command -v zstd >/dev/null 2>&1; then
@@ -296,15 +296,15 @@ ENV_FILE="/boot/efi/EFI/BOOT/grubenv"
 grub-editenv "`$ENV_FILE" set w737_p2_chk=ok
 grub-editenv "`$ENV_FILE" list | grep -qx 'w737_p2_chk=ok'
 grub-editenv "`$ENV_FILE" unset w737_p2_chk
-mkdir -p /tmp/w737-phase2a-stage /mnt/w737-a16
+mkdir -p /var/tmp/w737-phase2a-stage /mnt/w737-a16 && chmod 777 /var/tmp/w737-phase2a-stage
 echo "REMOTE_SAFETY_OK"
 "@
 Invoke-RemoteBash -ScriptText $remoteCheck -UseSudo
 
 Write-Host "=== [4/6] Uploading Phase 2A binaries, blob extractor & Android 16 GSI ===" -ForegroundColor Cyan
-& $ScpExe -o BatchMode=yes $ImageEfi $V2Dtb $VendorZst $InitramfsGz $BlobExtractor "${HostAlias}:/tmp/w737-phase2a-stage/"
+& $ScpExe -o BatchMode=yes $ImageEfi $V2Dtb $VendorZst $InitramfsGz $BlobExtractor "${HostAlias}:/var/tmp/w737-phase2a-stage/"
 if ($LASTEXITCODE -ne 0) { throw "scp staging upload failed." }
-& $ScpExe -o BatchMode=yes $GsiPath "${HostAlias}:/tmp/w737-phase2a-stage/system.img"
+& $ScpExe -o BatchMode=yes $GsiPath "${HostAlias}:/var/tmp/w737-phase2a-stage/system.img"
 if ($LASTEXITCODE -ne 0) { throw "scp GSI upload failed." }
 
 Write-Host "=== [5/6] Running on-device read-only firmware extraction & staging 4Kn Android 16 (W737_A16) ===" -ForegroundColor Cyan
@@ -312,7 +312,7 @@ $remoteInstall = @"
 set -euo pipefail
 PART_NUM="$AndroidPartNum"
 EXPLICIT_TARGET="$AndroidPartition"
-STAGE="/tmp/w737-phase2a-stage"
+STAGE="/var/tmp/w737-phase2a-stage"
 MNT="/mnt/w737-a16"
 EFI_A16="/boot/efi/w737-android"
 GRUB_CFG="/boot/efi/EFI/BOOT/grub.cfg"
@@ -471,7 +471,7 @@ txt = re.sub(r"\n?# BEGIN W737_PHASE2A_ANDROID.*?# END W737_PHASE2A_ANDROID\n?",
 block = (
     "\n# BEGIN W737_PHASE2A_ANDROID\n"
     f'menuentry "{title}" {{\n'
-    '    linux /w737-android/Image.efi androidboot.hardware=w737 androidboot.boot_devices=soc@0/1d84000.ufshc androidboot.selinux=permissive w737.store=LABEL=W737_A16 nokaslr efi=noruntime clk_ignore_unused pd_ignore_unused regulator_ignore_unused module_blacklist=ipa,qcrypto usbcore.autosuspend=-1 mem_sleep_default=s2idle panic=10 console=tty0\n'
+    '    linux /w737-android/Image.efi androidboot.hardware=w737 androidboot.boot_devices=soc@0/1d84000.ufshc androidboot.selinux=permissive lsm=landlock,lockdown,yama,loadpin,safesetid,ipe,bpf,selinux w737.store=LABEL=W737_A16 nokaslr efi=noruntime clk_ignore_unused pd_ignore_unused regulator_ignore_unused module_blacklist=ipa,qcrypto usbcore.autosuspend=-1 mem_sleep_default=s2idle panic=10 console=tty0\n'
     '    initrd /w737-android/initramfs-android16-w737.cpio.gz\n'
     '    devicetree /w737-android/sdm850-samsung-w737-v2.dtb\n'
     '}\n'

@@ -35,6 +35,7 @@ mkdir -p \
 	"$STAGE/lib64/libcamera/ipa" \
 	"$STAGE/libexec/libcamera" \
 	"$STAGE/etc/init" \
+	"$STAGE/etc/selinux" \
 	"$STAGE/etc/vintf/manifest" \
 	"$STAGE/etc/wifi" \
 	"$STAGE/etc/camera" \
@@ -161,6 +162,19 @@ install -m 0644 "$DEV_DIR/etc/media_codecs_v4l2_c2_video.xml" "$STAGE/etc/media_
 install -m 0644 "$DEV_DIR/etc/mixer_paths_w737.xml" "$STAGE/etc/mixer_paths_w737.xml"
 install -m 0644 "$DEV_DIR/etc/audio_policy_configuration.xml" "$STAGE/etc/audio_policy_configuration.xml"
 install -m 0644 "$DEV_DIR/etc/audio_policy_volumes.xml" "$STAGE/etc/audio_policy_volumes.xml"
+install -m 0644 "$DEV_DIR/etc/usb_audio_policy_configuration.xml" "$STAGE/etc/usb_audio_policy_configuration.xml"
+for sef in \
+	plat_sepolicy_vers.txt \
+	plat_pub_versioned.cil \
+	vendor_sepolicy.cil \
+	vendor_file_contexts \
+	vendor_property_contexts \
+	vendor_hwservice_contexts \
+	vendor_service_contexts \
+	vendor_seapp_contexts \
+	vendor_mac_permissions.xml; do
+	install -m 0644 "$DEV_DIR/etc/selinux/$sef" "$STAGE/etc/selinux/$sef"
+done
 install -m 0644 "$DEV_DIR/etc/wifi/wpa_supplicant.conf" "$STAGE/etc/wifi/wpa_supplicant.conf"
 install -m 0644 "$DEV_DIR/etc/camera/camera_hal.yaml" "$STAGE/etc/camera/camera_hal.yaml"
 install -m 0644 "$DEV_DIR/etc/camera/camera_hal.yaml" "$STAGE/etc/libcamera/camera_hal.yaml"
@@ -202,10 +216,18 @@ xml_files = [
     stage / "etc/mixer_paths_w737.xml",
     stage / "etc/audio_policy_configuration.xml",
     stage / "etc/audio_policy_volumes.xml",
+    stage / "etc/usb_audio_policy_configuration.xml",
+    stage / "etc/selinux/vendor_mac_permissions.xml",
 ]
 for xf in xml_files:
     ET.parse(xf)
     print(f"  [XML OK] {xf.relative_to(stage)}")
+
+se_vers = (stage / "etc/selinux/plat_sepolicy_vers.txt").read_text(encoding="utf-8").strip()
+assert se_vers == "202504", f"Unexpected plat_sepolicy_vers.txt: {se_vers!r}"
+for se_req in ("plat_pub_versioned.cil", "vendor_sepolicy.cil", "vendor_file_contexts", "vendor_property_contexts", "vendor_hwservice_contexts", "vendor_service_contexts", "vendor_seapp_contexts"):
+    assert (stage / "etc/selinux" / se_req).is_file(), f"Missing /vendor/etc/selinux/{se_req}"
+print(f"  [SELINUX OK] Treble split-SELinux vendor policy files staged (plat_sepolicy_vers={se_vers})")
 
 v4l2_xml = (stage / "etc/media_codecs_v4l2_c2_video.xml").read_text(encoding="utf-8")
 assert "adaptive-playback" not in v4l2_xml, "adaptive-playback must NOT be in media_codecs_v4l2_c2_video.xml"

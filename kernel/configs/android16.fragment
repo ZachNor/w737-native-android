@@ -89,6 +89,9 @@ CONFIG_SECURITY_NETWORK=y
 CONFIG_SECURITY_NETWORK_XFRM=y
 CONFIG_NETWORK_SECMARK=y
 CONFIG_SECURITY_SELINUX=y
+CONFIG_SECURITY_SELINUX_BOOTPARAM=y
+CONFIG_DEFAULT_SECURITY_SELINUX=y
+CONFIG_LSM="landlock,lockdown,yama,loadpin,safesetid,ipe,bpf,selinux"
 
 # --- IPv4/IPv6 Policy Routing, Tunnels, XFRM/IPsec, Bridge, TC, eBPF, Netfilter / nftables (AOSP android-6.12 + netd) ---
 CONFIG_IP_ADVANCED_ROUTER=y

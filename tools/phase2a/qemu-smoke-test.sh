@@ -43,7 +43,7 @@ if [ -n "$GSI_IMG" ] && [ -f "$GSI_IMG" ]; then
 else
 	# Build a lightweight 4Kn system-as-root smoke image containing Android init layout
 	SYS_STAGE="$WORK/sys-stage"
-	mkdir -p "$SYS_STAGE/system/bin" "$SYS_STAGE/vendor" "$SYS_STAGE/data" "$SYS_STAGE/dev" "$SYS_STAGE/proc" "$SYS_STAGE/sys"
+	mkdir -p "$SYS_STAGE/system/bin" "$SYS_STAGE/vendor" "$SYS_STAGE/data" "$SYS_STAGE/dev" "$SYS_STAGE/proc" "$SYS_STAGE/sys" "$SYS_STAGE/mnt" "$SYS_STAGE/metadata" "$SYS_STAGE/cache" "$SYS_STAGE/debug_ramdisk" "$SYS_STAGE/second_stage_resources"
 	cat <<'STUBINIT' >"$SYS_STAGE/system/bin/init"
 #!/system/bin/sh
 exit 0
@@ -81,7 +81,7 @@ timeout --foreground 120 qemu-system-aarch64 \
 	-no-reboot \
 	-kernel "$IMAGE_EFI" \
 	-initrd "$INITRAMFS" \
-	-append "console=ttyAMA0 earlycon=pl011,0x09000000 rw rootwait efi=noruntime w737.smoke=1 w737.store=LABEL=W737_A16 panic=1" \
+	-append "console=ttyAMA0 earlycon=pl011,0x09000000 rw rootwait efi=noruntime lsm=landlock,lockdown,yama,loadpin,safesetid,ipe,bpf,selinux w737.smoke=1 w737.store=LABEL=W737_A16 panic=1" \
 	-drive "file=$DISK_IMG,format=raw,if=none,id=d0" \
 	-device "virtio-blk-pci,drive=d0,logical_block_size=4096,physical_block_size=4096" \
 	>"$SERIAL_LOG" 2>&1

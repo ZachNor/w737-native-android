@@ -14,13 +14,19 @@
 set -u
 export PATH="/bin:/sbin:/usr/bin:/usr/sbin"
 
+LOG_FILE=""
+
 log() {
 	printf '[W737-INITRAMFS] %s\n' "$*" >/dev/kmsg 2>/dev/null || true
 	printf '[W737-INITRAMFS] %s\n' "$*"
+	if [ -n "$LOG_FILE" ]; then
+		printf '[W737-INITRAMFS] %s\n' "$*" >>"$LOG_FILE" 2>/dev/null || true
+	fi
 }
 
 panic_shell() {
 	log "FATAL: $*"
+	sync
 	log "Dropping to emergency busybox shell (pstore preserved at /sys/fs/pstore)."
 	exec /bin/sh
 }
@@ -33,6 +39,13 @@ mkdir -p /dev/pts /dev/shm /sys/fs/pstore /sys/kernel/config
 mount -t devpts devpts /dev/pts 2>/dev/null || true
 mount -t pstore pstore /sys/fs/pstore 2>/dev/null || true
 mount -t configfs none /sys/kernel/config 2>/dev/null || true
+
+SELINUX_OK=0
+if [ -e /sys/fs/selinux/enforce ]; then
+	SELINUX_OK=1
+elif [ -d /sys/fs/selinux ] && mount -t selinuxfs selinuxfs /sys/fs/selinux 2>/dev/null; then
+	SELINUX_OK=1
+fi
 
 CMDLINE="$(cat /proc/cmdline 2>/dev/null || true)"
 log "Booting W737 Android 16 UEFI first-stage initramfs"
@@ -173,6 +186,16 @@ log "Resolved Android store: $DEV (disk=$BASE_BLK logical_block_size=${LOG_SEC}B
 
 mount -o rw,noatime "$DEV" /mnt/store || panic_shell "Failed to mount $DEV on /mnt/store"
 
+mkdir -p /mnt/store/android
+LOG_FILE="/mnt/store/android/initramfs.log"
+: >"$LOG_FILE" 2>/dev/null || LOG_FILE=""
+log "Booting W737 Android 16 UEFI first-stage initramfs (Kernel: $(uname -r))"
+log "Cmdline: $CMDLINE"
+log "Resolved Android store: $DEV (disk=$BASE_BLK logical_block_size=${LOG_SEC}B, selinuxfs=$SELINUX_OK)"
+if [ "$SELINUX_OK" -ne 1 ]; then
+	log "WARN: selinuxfs not mounted (ensure lsm=...,selinux is active in kernel cmdline)"
+fi
+
 # Mount system.img (erofs or ext4, read-only)
 SYS_IMG="/mnt/store/android/system.img"
 VND_IMG="/mnt/store/android/vendor.img"
@@ -207,15 +230,33 @@ mount_img() {
 mount_img "$SYS_IMG" /sysroot ro || panic_shell "Failed to mount $SYS_IMG"
 
 # Android 16 GSI uses system-as-root layout: /sysroot/system + /sysroot/vendor
-mkdir -p /sysroot/vendor /sysroot/data /sysroot/mnt/vendor/persist
 mount_img "$VND_IMG" /sysroot/vendor ro || panic_shell "Failed to mount $VND_IMG"
 
 if [ -f "$DATA_IMG" ]; then
 	mount_img "$DATA_IMG" /sysroot/data rw || log "WARN: failed to mount $DATA_IMG; continuing"
 fi
 
-if [ -d "$PERSIST_DIR" ]; then
-	mount --bind "$PERSIST_DIR" /sysroot/mnt/vendor/persist 2>/dev/null || true
+# Replicate AOSP FirstStageMain tmpfs & persistent mounts for /system/bin/init selinux_setup
+if [ -d /sysroot/mnt ]; then
+	mount -t tmpfs -o mode=0755,uid=0,gid=1000,noexec,nosuid,nodev tmpfs /sysroot/mnt 2>/dev/null || true
+	mkdir -p /sysroot/mnt/vendor /sysroot/mnt/product /sysroot/mnt/vendor/persist
+	if [ -d "$PERSIST_DIR" ]; then
+		mount --bind "$PERSIST_DIR" /sysroot/mnt/vendor/persist 2>/dev/null || true
+	fi
+fi
+if [ -d /sysroot/debug_ramdisk ]; then
+	mount -t tmpfs -o mode=0755,uid=0,gid=0,noexec,nosuid,nodev tmpfs /sysroot/debug_ramdisk 2>/dev/null || true
+fi
+if [ -d /sysroot/second_stage_resources ]; then
+	mount -t tmpfs -o mode=0755,uid=0,gid=0,nosuid,nodev tmpfs /sysroot/second_stage_resources 2>/dev/null || true
+fi
+if [ -d /sysroot/metadata ]; then
+	mkdir -p /mnt/store/android/metadata
+	mount --bind /mnt/store/android/metadata /sysroot/metadata 2>/dev/null || true
+fi
+if [ -d /sysroot/cache ]; then
+	mkdir -p /mnt/store/android/cache
+	mount --bind /mnt/store/android/cache /sysroot/cache 2>/dev/null || true
 fi
 
 # CRITICAL: Bind on-device extracted firmware onto /lib/firmware BEFORE loading any .ko
@@ -289,6 +330,10 @@ if [ "$SMOKE_MODE" -eq 1 ]; then
 	chk '[ -c /dev/binder ] || [ -d /sys/fs/binder ] || grep -q binder /proc/filesystems' "Android Binder IPC/BinderFS active in kernel"
 	chk '[ -r /proc/pressure/memory ]' "Kernel PSI active (/proc/pressure/memory)"
 	chk '[ -b /dev/zram0 ]' "ZRAM lz4 device ready"
+	chk "test '$SELINUX_OK' = '1' && [ -e /sys/fs/selinux/enforce ]" "SELinux LSM active and selinuxfs mounted"
+	chk '[ -f /mnt/store/android/initramfs.log ]' "Persistent initramfs.log written to W737_A16"
+	chk '[ -f /sysroot/vendor/etc/selinux/plat_sepolicy_vers.txt ] && [ -f /sysroot/vendor/etc/selinux/vendor_sepolicy.cil ] && [ -f /sysroot/vendor/etc/selinux/plat_pub_versioned.cil ] && [ -f /sysroot/vendor/etc/selinux/vendor_file_contexts ] && [ -f /sysroot/vendor/etc/selinux/vendor_property_contexts ] && [ -f /sysroot/vendor/etc/selinux/vendor_mac_permissions.xml ]' "Treble split-SELinux vendor policy files present"
+	chk 'grep -q "^ro.zygote=" /sysroot/vendor/build.prop' "Vendor build.prop sets ro.zygote"
 
 	# Execute --self-test on our compiled ARM64 native vendor binaries when GSI linker64 is present
 	if [ -x /sysroot/system/bin/linker64 ]; then
@@ -353,18 +398,32 @@ if [ "$SMOKE_MODE" -eq 1 ]; then
 	exit "$FAIL"
 fi
 
-# Hand off pseudo-filesystems and switch_root to Android init
-mount --move /dev /sysroot/dev 2>/dev/null || true
-mount --move /proc /sysroot/proc 2>/dev/null || true
-mount --move /sys /sysroot/sys 2>/dev/null || true
+# Prepare /dev, /proc, /sys and INIT_STARTED_AT matching AOSP FirstStageMain handoff to selinux_setup
+mkdir -p /dev/socket /dev/dm-user
+chmod 0755 /dev/socket /dev/dm-user 2>/dev/null || true
+[ -c /dev/kmsg ] || mknod -m 0600 /dev/kmsg c 1 11 2>/dev/null || true
+[ -c /dev/null ] || mknod -m 0666 /dev/null c 1 3 2>/dev/null || true
+[ -c /dev/random ] || mknod -m 0666 /dev/random c 1 8 2>/dev/null || true
+[ -c /dev/urandom ] || mknod -m 0666 /dev/urandom c 1 9 2>/dev/null || true
 
-INIT_BIN="/init"
-if [ ! -x "/sysroot$INIT_BIN" ] && [ -x /sysroot/system/bin/init ]; then
-	INIT_BIN="/system/bin/init"
+UP_MS="$(awk '{print int($1 * 1000)}' /proc/uptime 2>/dev/null || echo 1000)"
+export INIT_STARTED_AT="${UP_MS:-1000}"
+
+INIT_BIN="/system/bin/init"
+if [ ! -x "/sysroot$INIT_BIN" ]; then
+	INIT_BIN="/init"
 fi
 if [ ! -x "/sysroot$INIT_BIN" ] && [ ! -L "/sysroot$INIT_BIN" ]; then
 	panic_shell "No Android init found in /sysroot"
 fi
 
-log "Switching root to Android 16 ($INIT_BIN)..."
-exec switch_root /sysroot "$INIT_BIN"
+log "Switching root to Android 16 ($INIT_BIN selinux_setup, INIT_STARTED_AT=$INIT_STARTED_AT, selinuxfs=$SELINUX_OK)..."
+sync
+
+mount --move /dev /sysroot/dev 2>/dev/null || true
+mount --move /proc /sysroot/proc 2>/dev/null || true
+mount --move /sys /sysroot/sys 2>/dev/null || true
+mount -o remount,hidepid=2,gid=3009 /sysroot/proc 2>/dev/null || true
+chmod 0440 /sysroot/proc/cmdline 2>/dev/null || true
+
+exec switch_root /sysroot "$INIT_BIN" selinux_setup
