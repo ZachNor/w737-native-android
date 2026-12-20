@@ -4961,6 +4961,33 @@ index 0000000..f4f02f0
 +				vdd-l2-l8-l17-supply = <0xee>;
 +				vdd-l7-l12-l14-l15-supply = <0xef>;
 +
++				smps2 {
++				};
++
++				smps3 {
++					phandle = <0xee>;
++					regulator-initial-mode = <0x03>;
++					regulator-max-microvolt = <0x14a140>;
++					regulator-min-microvolt = <0x14a140>;
++				};
++
++				smps4 {
++					phandle = <0x53>;
++					regulator-initial-mode = <0x03>;
++					regulator-max-microvolt = <0x1b7740>;
++					regulator-min-microvolt = <0x1b7740>;
++				};
++
++				smps5 {
++					phandle = <0xef>;
++					regulator-initial-mode = <0x03>;
++					regulator-max-microvolt = <0x1f20c0>;
++					regulator-min-microvolt = <0x1f20c0>;
++				};
++
++				smps7 {
++				};
++
 +				ldo1 {
 +					phandle = <0x83>;
 +					regulator-initial-mode = <0x03>;
@@ -5119,33 +5146,6 @@ index 0000000..f4f02f0
 +
 +				lvs2 {
 +					phandle = <0x137>;
-+				};
-+
-+				smps2 {
-+				};
-+
-+				smps3 {
-+					phandle = <0xee>;
-+					regulator-initial-mode = <0x03>;
-+					regulator-max-microvolt = <0x14a140>;
-+					regulator-min-microvolt = <0x14a140>;
-+				};
-+
-+				smps4 {
-+					phandle = <0x53>;
-+					regulator-initial-mode = <0x03>;
-+					regulator-max-microvolt = <0x1b7740>;
-+					regulator-min-microvolt = <0x1b7740>;
-+				};
-+
-+				smps5 {
-+					phandle = <0xef>;
-+					regulator-initial-mode = <0x03>;
-+					regulator-max-microvolt = <0x1f20c0>;
-+					regulator-min-microvolt = <0x1f20c0>;
-+				};
-+
-+				smps7 {
 +				};
 +			};
 +		};

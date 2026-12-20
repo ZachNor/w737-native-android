@@ -67,6 +67,7 @@ CONFIG_EFI_STUB=y
 # CONFIG_EFI_ZBOOT is not set
 CONFIG_FB=y
 CONFIG_FB_EFI=y
+CONFIG_FB_SIMPLE=y
 CONFIG_FRAMEBUFFER_CONSOLE=y
 # CONFIG_DRM_SIMPLEDRM is not set
 
@@ -74,6 +75,16 @@ CONFIG_FRAMEBUFFER_CONSOLE=y
 # CONFIG_CRYPTO_DEV_QCE is not set
 # CONFIG_QCOM_IPA is not set
 # CONFIG_TYPEC_MUX_PTN36502 is not set
+
+# --- Qualcomm TrustZone Memory Pool (SM-W737PZ lacks SHM Bridge in firmware) ---
+CONFIG_QCOM_TZMEM=y
+CONFIG_QCOM_TZMEM_MODE_GENERIC=y
+# CONFIG_QCOM_TZMEM_MODE_SHMBRIDGE is not set
+
+# --- CPUFreq (use Qualcomm HW engine exclusively; avoid cpufreq-dt debugfs/opp collision) ---
+CONFIG_ARM_QCOM_CPUFREQ_HW=y
+# CONFIG_CPUFREQ_DT is not set
+# CONFIG_CPUFREQ_DT_PLATDEV is not set
 
 # --- Built-in (=y) early UFS 4Kn storage, pstore/ramoops, RTC, PD-mapper, input ---
 CONFIG_SCSI_UFSHCD=y
