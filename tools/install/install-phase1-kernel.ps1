@@ -296,6 +296,11 @@ AVAIL_MB="$(df -Pm /boot/efi | awk 'NR==2 {print $4}')"
 echo "W737A_EFI free: ${AVAIL_MB} MiB"
 [[ "$AVAIL_MB" -ge 128 ]] || { echo "ERROR: Need >= 128 MiB free on /boot/efi"; exit 1; }
 
+if ! command -v zstd >/dev/null 2>&1; then
+  echo "ERROR: 'zstd' is not installed on target (needed for tar --zstd). Install it with: sudo apt-get update && sudo apt-get install -y zstd" >&2
+  exit 1
+fi
+
 ENV_FILE="/boot/efi/EFI/BOOT/grubenv"
 if [[ ! -f "$ENV_FILE" ]]; then
   grub-editenv "$ENV_FILE" create
@@ -402,16 +407,34 @@ if ($SkipReboot) {
 }
 
 Write-Host "Rebooting $HostAlias into one-shot Phase 1 Kernel 6.12.107..." -ForegroundColor Yellow
-try { & $SshExe -o BatchMode=yes $HostAlias 'sudo reboot' 2>$null | Out-Null } catch { }
+$prevEap = $ErrorActionPreference
+try {
+    $ErrorActionPreference = 'Continue'
+    & $SshExe -o BatchMode=yes -o ConnectTimeout=5 $HostAlias 'sudo reboot' 2>&1 | Out-Null
+} finally {
+    $ErrorActionPreference = $prevEap
+}
 Start-Sleep -Seconds 15
 
 $connected = $false
-for ($i = 0; $i -lt 36; $i++) {
-    & $SshExe -o BatchMode=yes -o ConnectTimeout=5 $HostAlias 'true' 2>$null
-    if ($LASTEXITCODE -eq 0) {
+$deadline = (Get-Date).AddSeconds(180)
+$attempt = 0
+while ((Get-Date) -lt $deadline) {
+    $attempt++
+    $rc = 1
+    $prevEap = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $SshExe -o BatchMode=yes -o ConnectTimeout=5 $HostAlias 'true' 2>&1 | Out-Null
+        $rc = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+    if ($rc -eq 0) {
         $connected = $true
         break
     }
+    Write-Host ("  Waiting for SSH on $HostAlias (attempt $attempt)...") -ForegroundColor DarkGray
     Start-Sleep -Seconds 5
 }
 
