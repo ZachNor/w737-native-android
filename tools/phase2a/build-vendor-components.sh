@@ -968,29 +968,79 @@ docker run --rm \
 	"$AOSPLESS_IMAGE" \
 	bash -lc '
 		set -euo pipefail
-		LIBCPP_SRC="/aospless_arm64/objs/libc++.so"
-		[ -f "$LIBCPP_SRC" ] || { echo "ERROR: missing $LIBCPP_SRC" >&2; exit 1; }
-		TEXT_SZ="$(readelf -S -W "$LIBCPP_SRC" | awk "/\\.text / {print strtonum(\"0x\"\$7)}" || echo 0)"
-		echo "aospless libc++.so .text size = ${TEXT_SZ:-0}"
-		if [ "${TEXT_SZ:-0}" -le 0 ] || ! nm -D "$LIBCPP_SRC" | grep -q "_ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEED2Ev"; then
-			echo "ERROR: $LIBCPP_SRC appears to be a stub rather than a real AOSP libc++.so" >&2
-			exit 1
-		fi
-		cp -f "$LIBCPP_SRC" /work/out/libc++.so
+		echo "=== Inspecting /aospless_arm64 objects & link_args ==="
+		ls -la /aospless_arm64/objs /aospless_arm64/toolchain_wrapper || true
+
+		resolve_so() {
+			local want="$1"
+			local cand soname
+			# 1. Exact filename or versioned .so match (exclude .toc)
+			for cand in $(find /aospless_arm64 -xdev \( -name "$want" -o -name "${want}.*" \) ! -name "*.toc" \( -type f -o -type l \) 2>/dev/null | sort); do
+				echo "$cand"
+				return 0
+			done
+			# 2. DT_SONAME match across all ELF .so files in /aospless_arm64
+			while IFS= read -r cand; do
+				[ -n "$cand" ] || continue
+				soname="$(readelf -d "$cand" 2>/dev/null | sed -n "s/.*Library soname: \[\(.*\)\]/\1/p" | head -n1 || true)"
+				if [ "$soname" = "$want" ]; then
+					echo "$cand"
+					return 0
+				fi
+			done < <(find /aospless_arm64 -xdev \( -name "*.so" -o -name "*.so.*" \) ! -name "*.toc" \( -type f -o -type l \) 2>/dev/null | sort)
+			return 1
+		}
 
 		CXX="$(cat /aospless_arm64/toolchain_wrapper/sharedlib.cxx)"
+		if ! command -v "$CXX" >/dev/null 2>&1; then
+			CXX="$(command -v clang++ || command -v clang++-19 || true)"
+		fi
+		[ -n "$CXX" ] || { echo "ERROR: C++ compiler not found in aospless container" >&2; exit 1; }
+
 		CPPFLAGS="$(cat /aospless_arm64/toolchain_wrapper/sharedlib.cppflags)"
 		CPPFLAGS="${CPPFLAGS//\[BASE_DIR\]/\/aospless_arm64}"
 		RAW_LINK="$(cat /aospless_arm64/toolchain_wrapper/sharedlib.link_args)"
 		RAW_LINK="${RAW_LINK//\[BASE_DIR\]/\/aospless_arm64}"
 
+		echo "sharedlib.link_args tokens matching .so:"
+		for tok in $RAW_LINK; do
+			case "$tok" in
+			*.so | *.so.*) echo "  link_arg: $tok" ;;
+			esac
+		done
+
 		BASE_LINK=""
 		for tok in $RAW_LINK; do
 			case "$tok" in
-			/aospless_arm64/objs/*.so) ;;
+			*.so | *.so.*) ;;
 			*) BASE_LINK="$BASE_LINK $tok" ;;
 			esac
 		done
+
+		LIBCPP_SRC="$(resolve_so libc++.so || true)"
+		[ -n "$LIBCPP_SRC" ] && [ -f "$LIBCPP_SRC" ] || { echo "ERROR: libc++.so not found anywhere in /aospless_arm64" >&2; find /aospless_arm64 -maxdepth 3 >&2; exit 1; }
+		LIBC_SRC="$(resolve_so libc.so || true)"
+		LIBM_SRC="$(resolve_so libm.so || true)"
+		LIBDL_SRC="$(resolve_so libdl.so || true)"
+		LIBLOG_SRC="$(resolve_so liblog.so || true)"
+		LIBBINDER_NDK_SRC="$(resolve_so libbinder_ndk.so || true)"
+		echo "Resolved AOSP libs:"
+		echo "  libc++.so       = $LIBCPP_SRC"
+		echo "  libc.so         = ${LIBC_SRC:-MISSING}"
+		echo "  libm.so         = ${LIBM_SRC:-MISSING}"
+		echo "  libdl.so        = ${LIBDL_SRC:-none}"
+		echo "  liblog.so       = ${LIBLOG_SRC:-MISSING}"
+		echo "  libbinder_ndk   = ${LIBBINDER_NDK_SRC:-MISSING}"
+		[ -f "$LIBC_SRC" ] && [ -f "$LIBM_SRC" ] && [ -f "$LIBLOG_SRC" ] && [ -f "$LIBBINDER_NDK_SRC" ] || { echo "ERROR: missing required AOSP link lib" >&2; exit 1; }
+
+		TEXT_HEX="$(readelf -S -W "$LIBCPP_SRC" 2>/dev/null | awk "\$2 == \".text\" {print \$6}" | head -n1 || true)"
+		TEXT_SZ="$((16#${TEXT_HEX:-0}))"
+		echo "Resolved $LIBCPP_SRC .text size = $TEXT_SZ bytes"
+		if [ "$TEXT_SZ" -le 0 ] || ! nm -D "$LIBCPP_SRC" 2>/dev/null | grep -q "_ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEED2Ev"; then
+			echo "ERROR: $LIBCPP_SRC appears to be a stub rather than a real AOSP libc++.so" >&2
+			exit 1
+		fi
+		cp -f "$LIBCPP_SRC" /work/out/libc++.so
 
 		# shellcheck disable=SC2086
 		$CXX $CPPFLAGS -std=gnu++23 -O2 -Wall -Wextra -Werror -fPIC \
@@ -999,10 +1049,10 @@ docker run --rm \
 		$CXX -shared -fPIC -Wl,--as-needed -Wl,-soname,libbase.so \
 			/tmp/w737_hwc3_base.o \
 			$BASE_LINK \
-			/aospless_arm64/objs/libc++.so \
-			/aospless_arm64/objs/libc.so \
-			/aospless_arm64/objs/libm.so \
-			/aospless_arm64/objs/libdl.so \
+			"$LIBCPP_SRC" \
+			"$LIBC_SRC" \
+			"$LIBM_SRC" \
+			${LIBDL_SRC:+"$LIBDL_SRC"} \
 			-o /work/out/libbase.so
 
 		# shellcheck disable=SC2086
@@ -1017,11 +1067,11 @@ docker run --rm \
 			/tmp/w737_hwc3_ui.o /tmp/ColorSpace.o \
 			$BASE_LINK \
 			/work/libcutils.so \
-			/aospless_arm64/objs/liblog.so \
-			/aospless_arm64/objs/libc++.so \
-			/aospless_arm64/objs/libc.so \
-			/aospless_arm64/objs/libm.so \
-			/aospless_arm64/objs/libdl.so \
+			"$LIBLOG_SRC" \
+			"$LIBCPP_SRC" \
+			"$LIBC_SRC" \
+			"$LIBM_SRC" \
+			${LIBDL_SRC:+"$LIBDL_SRC"} \
 			-o /work/out/libui.so
 
 		mkdir -p /tmp/c3-objs
@@ -1040,11 +1090,11 @@ docker run --rm \
 		$CXX -shared -fPIC -Wl,--as-needed -Wl,-soname,android.hardware.graphics.composer3-V4-ndk.so \
 			"${C3_OBJS[@]}" \
 			$BASE_LINK \
-			/aospless_arm64/objs/libbinder_ndk.so \
-			/aospless_arm64/objs/libc++.so \
-			/aospless_arm64/objs/libc.so \
-			/aospless_arm64/objs/libm.so \
-			/aospless_arm64/objs/libdl.so \
+			"$LIBBINDER_NDK_SRC" \
+			"$LIBCPP_SRC" \
+			"$LIBC_SRC" \
+			"$LIBM_SRC" \
+			${LIBDL_SRC:+"$LIBDL_SRC"} \
 			-o /work/out/android.hardware.graphics.composer3-V4-ndk.so
 
 		for s in libc++.so libbase.so libui.so android.hardware.graphics.composer3-V4-ndk.so; do
