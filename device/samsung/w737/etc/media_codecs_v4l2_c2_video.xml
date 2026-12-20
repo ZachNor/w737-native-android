@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Qualcomm Venus SDM850 V4L2 Codec2 Video Codecs for SM-W737PZ -->
-<!-- adaptive-playback intentionally REMOVED on all decoders to avoid Venus DRC EBUSY -> 480p fallback -->
+<!-- Dynamic resolution change feature omitted on all decoders to avoid Venus DRC EBUSY -> 480p fallback -->
 <Included>
     <Encoders>
         <MediaCodec name="c2.v4l2.avc.encoder" type="video/avc">
