@@ -1,7 +1,7 @@
 ### TL;DR
 - **Hoàn tất nâng cấp toàn bộ `vendor.img` (4Kn) Chặng 2A lên đủ bộ binary mã nguồn mở cho Android 16 GSI mà TUYỆT ĐỐI không chạm vào tablet và giữ Git 100% sạch blob:** 12 gói mã nguồn mở được ghim SHA-256 trong [sources-vendor.lock](../sources-vendor.lock) và biên dịch chéo sang ARM64 Bionic trên GitHub Actions.
 - **Đóng gói đủ 28 ELF AArch64/ARM32 chuẩn Bionic vào `vendor.img` 4Kn mới (`128 MiB` ext4 / `43 MiB` payload / `11.34 MiB` `.zst`):** Bổ sung đầy đủ `libdrm 2.4.134`, `Mesa 25.3.6` (`freedreno` EGL/GLES/GBM + `turnip` Vulkan), `drm_hwcomposer` (`HWC3` AIDL V4), `libcamera 0.7.2` Android Camera HAL v3 (`simple` + `softISP`), `qrtr 1.2` + `rmtfs 1.3` + `tqftpserv 1.3`, và `hexagonrpc 0.5.0` (`hexagonrpcd`).
-- **Tất cả các luồng GitHub Actions đều chạy XANH 100% và cả 2 lệnh `-DryRun` cục bộ đều PASS:** `Kernel 6.12.107 ARM64` (`#50616989466` trên `main` @ `47b1d0b` đã vá dứt điểm 6 lỗi test máy thật), `Lint & Gate Checks` (`#50616989465` `main`, `#50617022149` `phase2a-alpha`), `Phase 2A Vendor Image (4Kn)` (`#50619367289`), `Phase 2A QEMU ARM64 4Kn Smoke-Test` (`#50619370440` — boot chính `Image.efi` mới nhất); đã tải sẵn `LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img` (`raw-ext4`, `4096 B`) + Rescue USB về `C:\Users\ASUS\Downloads\w737-gsi\` ngoài repo.
+- **Tất cả các luồng GitHub Actions đều chạy XANH 100% và cả 2 lệnh `-DryRun` cục bộ đều PASS:** `Kernel 6.12.107 ARM64` (`#50622024338` trên `main` @ `18b2406` đã khóa đủ bộ AOSP `android-6.12` `netd`/`xtables`/`TC eBPF`/`XFRM`/`DMABUF_HEAPS_CMA=y`), `Lint & Gate Checks` (`#50622024257` `main`, `#50622046995` `phase2a-alpha`), `Phase 2A Vendor Image (4Kn)` (`#50622047001`), `Phase 2A QEMU ARM64 4Kn Smoke-Test` (`#50625557840` — boot trực tiếp `Image.efi` mới `#50622024338`); đã tải sẵn `LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img` (`raw-ext4`, `4096 B`) + Rescue USB về `C:\Users\ASUS\Downloads\w737-gsi\` ngoài repo.
 - **Sẵn sàng kiểm chứng buổi sáng với 2 câu lệnh PowerShell 1 dòng đã điền sẵn đường dẫn & tham số HCTL mới ở Mục 5:** Lệnh 1 test one-shot Kernel Chặng 1 (dò `W737A_EFI` theo `HCTL 0:0:0:0 part 5`, `Debian v1` giữ nguyên `default=0`); Lệnh 2 rút firmware `ro` từ `HCTL 0:0:0:0 part 3` + `HCTL 0:0:0:4 MSADP` và cài thử Android 16 Alpha lên phân vùng riêng `W737_A16` (`-AndroidPartNum 7`).
 
 ---
@@ -43,7 +43,7 @@ Toàn bộ stack đồ họa, hiển thị, camera HAL v3 và dịch vụ Qualco
   5. **`hexagonrpc 0.5.0` (`hexagonrpcd` mã nguồn mở từ `linux-msm/hexagonrpc`):**
      - `/vendor/lib64/libhexagonrpc.so`, `/vendor/bin/hexagonrpcd` (gọi qua [w737-boot-tune.sh](../device/samsung/w737/bin/w737-boot-tune.sh) khi có `/dev/fastrpc-sdsp`)
 - **Thành phần W737 sẵn có giữ nguyên từ vòng kiểm toán `v1-harvest` ([V1_COMPLETE_FILE_AUDIT.md](V1_COMPLETE_FILE_AUDIT.md)):**
-  - 4 HAL/helper C++17 (`android.hardware.lights-service.w737`, `android.hardware.sensors-service.w737` giữ nguyên `+ax,+ay,+az`, `w737-camera-vcm-ctl`, `libminigbm_gralloc_w737_fix.so` 64/32-bit), `W737ApertureOverlay.apk`, toàn bộ cấu hình Media (`adaptive-playback` đã gỡ sạch), Audio UCM2 -> `mixer_paths_w737.xml`, Native S Pen Android 16 IDC (`device.internal = 1` trên cả `06CB:5810` và `2D1F:005D`), và `CONFIG_DMABUF_HEAPS_CMA=n` trong Kernel `6.12.107`.
+  - 4 HAL/helper C++17 (`android.hardware.lights-service.w737`, `android.hardware.sensors-service.w737` giữ nguyên `+ax,+ay,+az`, `w737-camera-vcm-ctl`, `libminigbm_gralloc_w737_fix.so` 64/32-bit), `W737ApertureOverlay.apk`, toàn bộ cấu hình Media (`adaptive-playback` đã gỡ sạch), Audio UCM2 -> `mixer_paths_w737.xml`, Native S Pen Android 16 IDC (`device.internal = 1` trên cả `06CB:5810` và `2D1F:005D`), và `CONFIG_DMABUF_HEAPS_CMA=y` (kèm `DMABUF_HEAPS_SYSTEM=y`) trong Kernel `6.12.107`.
 
 ---
 
@@ -51,32 +51,28 @@ Toàn bộ stack đồ họa, hiển thị, camera HAL v3 và dịch vụ Qualco
 
 | Workflow | Nhánh | Commit | Run ID & Link | Kết Quả | Thời Gian | Artifact Chính (Blob-Free) |
 |---|---|---|---|---|---:|---|
-| **Kernel 6.12.107 ARM64** | `main` | `47b1d0b` | [#50616989466](https://github.com/ZachNor/w737-native-android/actions/runs/50616989466) | **GREEN** | `24m25s` | `w737-kernel-6.12.107-47b1d0b...` (`24,204,582 B`, ID `17363815119`) |
+| **Kernel 6.12.107 ARM64** | `main` | `18b2406` | [#50622024338](https://github.com/ZachNor/w737-native-android/actions/runs/50622024338) | **GREEN** | `34m07s` | `w737-kernel-6.12.107-18b2406...` (`26,240,523 B`, ID `17366240379`) |
 | **Rescue USB ARM64 (`T0.7`)** | `main` | `0ddd62c` | [#50556903177](https://github.com/ZachNor/w737-native-android/actions/runs/50556903177) | **GREEN** | `1m29s` | `w737-rescue-usb-6.12.107-0ddd62c...` (`234.0 MB`, ID `17337257244`) |
-| **Lint & Gate Checks (`main`)** | `main` | `47b1d0b` | [#50616989465](https://github.com/ZachNor/w737-native-android/actions/runs/50616989465) | **GREEN** | `26s` | Gate DTB `regulators-0`, `check-config.sh`, PS 5.1 & `dt-compare.sh` |
-| **Lint & Gate Checks** | `phase2a-alpha` | `b306438` | [#50617022149](https://github.com/ZachNor/w737-native-android/actions/runs/50617022149) | **GREEN** | `27s` | ShellCheck, `check-no-blobs.sh`, `sources*.lock`, `dtc`, `pytest` 100% PASS |
-| **Phase 2A Vendor Image (4Kn)** | `phase2a-alpha` | `b306438` | [#50619367289](https://github.com/ZachNor/w737-native-android/actions/runs/50619367289) | **GREEN** | `5m13s` | `w737-vendor-phase2a-b306438...` (`11,887,744 B`, ID `17363626439`) |
-| **Phase 2A QEMU ARM64 4Kn Smoke-Test** | `phase2a-alpha` | `b306438` | [#50619370440](https://github.com/ZachNor/w737-native-android/actions/runs/50619370440) | **GREEN** | `6m08s` | `w737-phase2a-initramfs-and-smoke-b306438...` (`13,118,638 B`, ID `17363756817`) |
+| **Lint & Gate Checks (`main`)** | `main` | `18b2406` | [#50622024257](https://github.com/ZachNor/w737-native-android/actions/runs/50622024257) | **GREEN** | `24s` | Gate AOSP `android-6.12` `netd`/`xfrm`/`tc-bpf`, DTB `regulators-0`, PS 5.1 |
+| **Lint & Gate Checks** | `phase2a-alpha` | `19e259e` | [#50622046995](https://github.com/ZachNor/w737-native-android/actions/runs/50622046995) | **GREEN** | `25s` | ShellCheck, `check-no-blobs.sh`, `sources*.lock`, `dtc`, `pytest` 100% PASS |
+| **Phase 2A Vendor Image (4Kn)** | `phase2a-alpha` | `19e259e` | [#50622047001](https://github.com/ZachNor/w737-native-android/actions/runs/50622047001) | **GREEN** | `7m52s` | `w737-vendor-phase2a-19e259e...` (`11,888,652 B`, ID `17364747736`) |
+| **Phase 2A QEMU ARM64 4Kn Smoke-Test** | `phase2a-alpha` | `19e259e` | [#50625557840](https://github.com/ZachNor/w737-native-android/actions/runs/50625557840) | **GREEN** | `6m50s` | `w737-phase2a-initramfs-and-smoke-19e259e...` (`13,652,942 B`, ID `17365752947`) |
 
 ---
 
-## 3. Kết Quả Smoke-Test QEMU ARM64 4Kn (`#50619370440`) & 6 Lỗi Máy Thật Đã Vá Trong Nhân `47b1d0b`
+## 3. Kết Quả Smoke-Test QEMU ARM64 4Kn (`#50625557840`) & Toàn Bộ Bản Vá Kernel `18b2406`
 
-Chạy trên `ubuntu-24.04-arm` bằng `qemu-system-aarch64 -machine virt -cpu max -m 2048` với ổ ảo `virtio-blk-pci` (`logical_block_size=4096, physical_block_size=4096`), boot `Image.efi` mới nhất (`#50616989466`) + `initramfs-android16-w737.cpio.gz` + `vendor.img` (128 MiB 4Kn):
+Chạy trên `ubuntu-24.04-arm` bằng `qemu-system-aarch64 -machine virt -cpu max -m 2048` với ổ ảo `virtio-blk-pci` (`logical_block_size=4096, physical_block_size=4096`), boot `Image.efi` mới nhất (`#50622024338`) + `initramfs-android16-w737.cpio.gz` + `vendor.img` (128 MiB 4Kn):
 
-- **6 bản vá thực tế vừa khóa trong `Kernel 6.12.107` (`#50616989466`) & Bộ cài PS1:**
-  1. `regulators-0` (`0001-...-import-gb2-base-dts.patch`): đặt `smps2..smps7` trước `ldo*` để cắt livelock `-517` của `ldo14`, kèm gate `dtc` chưa sort (`[4/4]` trong `dt-compare.sh`).
-  2. Netfilter/`nftables` (`android16.fragment`): bật `CONFIG_IPV6=y`, `CONFIG_NF_TABLES=y`, `CONFIG_NFT_COMPAT=y`, `ip_tables`/`ip6_tables` built-in, `xt_match`/`xt_target`, `BRIDGE`/`VETH`.
-  3. TZMEM (`w737.fragment`): chuyển sang `CONFIG_QCOM_TZMEM_MODE_GENERIC=y` (tắt `SHMBRIDGE`).
-  4. Early console: bật `CONFIG_FB_SIMPLE=y` bên cạnh `CONFIG_FB_EFI=y`.
-  5. CPUFreq: giữ `CONFIG_ARM_QCOM_CPUFREQ_HW=y`, tắt `CONFIG_CPUFREQ_DT` & `CONFIG_CPUFREQ_DT_PLATDEV` để tránh xung đột `debugfs/opp/cpu0`.
-  6. PowerShell 5.1 (`install-phase1-kernel.ps1` & `install-phase2a-android.ps1`): bọc `ssh.exe` poll reboot với `$ErrorActionPreference = 'Continue'` + kiểm tra `command -v zstd` ở preflight.
+- **Bản vá AOSP `android-6.12` + `netd` & 6 lỗi thực tế trong `Kernel 6.12.107` (`#50622024338`):**
+  - **`netd` (`iptables-restore` / `RouteController` / `Clatd` / `Xfrm`):** bật `=y` built-in đầy đủ nhóm `IP_NF_MATCH_{RPFILTER,AH,ECN,TTL}` / `IP_NF_SECURITY` / `IP_NF_TARGET_*`, `IP6_NF_MATCH_{RPFILTER,AH,EUI64,FRAG,HL,IPV6HEADER,MH,OPTS,RT,SRH}` / `IP6_NF_SECURITY` / `IP6_NF_TARGET_HL`, Xtables matches/targets (`PKTTYPE`, `STATISTIC`, `ESP`, `HASHLIMIT`, `HELPER`, `PHYSDEV`, `RECENT`, `TIME`, `SECMARK`, `CONNSECMARK`, `DSCP`, `HL`, `AUDIT`, `NETMAP`, `TEE`), `NET_SCH_INGRESS=y`, `NET_CLS_BPF=y`, `NET_ACT_BPF=y`, `BPF_EVENTS=y`, `BPF_STREAM_PARSER=y`, `IP_ADVANCED_ROUTER=y`, `IP_MULTIPLE_TABLES=y`, `IPV6_MULTIPLE_TABLES=y`, `IPV6_ROUTER_PREF=y`, `IPV6_OPTIMISTIC_DAD=y`, `INET{,6}_{AH,ESP,IPCOMP,XFRM_TUNNEL}=y`, `XFRM_{SUB_POLICY,STATISTICS,MIGRATE,INTERFACE,ESPINTCP}=y`, `SECURITY_NETWORK_XFRM=y`, `IPV6_TUNNEL=y`, `INET6_TUNNEL=y`, `NET_UDP_TUNNEL=y`, `DUMMY=y`, `WIREGUARD=y`, toàn bộ helper `NF_CONNTRACK_*` + `NF_NAT_*`, và `CONFIG_DMABUF_HEAPS_CMA=y`.
+  - **Giữ nguyên toàn bộ 6 bản vá phần cứng trước đó:** thứ tự `regulators-0` (`smps3`/`smps5` trước `ldo14` + gate `[4/4]`), `nf_tables`/`iptables`, `QCOM_TZMEM_MODE_GENERIC=y`, `FB_SIMPLE=y`, `ARM_QCOM_CPUFREQ_HW=y` (tắt `CPUFREQ_DT`), và `ssh.exe` poll + `zstd` preflight trong hai bộ cài PS1.
 
-- **Thời gian boot & hoàn tất kiểm tra:** `5.28s` (**0** kernel panic/oops, poweroff sạch tại `5.32s`).
+- **Thời gian boot & hoàn tất kiểm tra:** `6.59s` (**0** kernel panic/oops, poweroff sạch tại `6.64s`).
 - **Toàn bộ cổng kiểm tra đạt PASS:**
   - `4Kn logical block size == 4096B`, mount sạch `system.img`, `vendor.img` (4Kn), `userdata.img`
   - Hợp lệ toàn bộ cấu hình: `fstab.w737`, `init.w737.rc`, `ueventd.rc`, `vintf/manifest.xml`, `hwc3-drm.rc`, `hwc3-drm.xml`, `mixer_paths_w737.xml`, `media_codecs.xml`, `media_codecs_v4l2_c2_video.xml` (đã loại bỏ `adaptive-playback`), và `device.internal = 1` trên cả 2 IDC cảm ứng & S Pen
-  - Xác nhận nhân có Android Binder/BinderFS, PSI (`/proc/pressure/memory`), ZRAM `lz4`, `/dev/dma_heap/system` tồn tại và `/dev/dma_heap/reserved` vắng mặt
+  - Xác nhận nhân có Android Binder/BinderFS, PSI (`/proc/pressure/memory`), ZRAM `lz4`, `/dev/dma_heap/system` sẵn sàng (CMA heap `CONFIG_DMABUF_HEAPS_CMA=y` bật)
   - Xác nhận ELF hợp lệ trên toàn bộ nhị phân mới trong `vendor.img` 4Kn: `libdrm.so`, `libdrm_freedreno.so`, `libEGL_mesa.so`, `libGLESv1_CM_mesa.so`, `libGLESv2_mesa.so`, `libgbm.so`, `vulkan.freedreno.so`, `android.hardware.composer.hwc3-service.drm`, `libcamera.so`, `libcamera-base.so`, `camera.libcamera.so`, `ipa_soft_simple.so`, `libc++_shared.so`, `libqrtr.so`, `qrtr-ns`, `rmtfs`, `tqftpserv`, `libhexagonrpc.so`, `hexagonrpcd`, cùng 4 HAL/helper W737
   - Kết quả cuối: **`W737_QEMU_SMOKE_RESULT=PASS`**
 
