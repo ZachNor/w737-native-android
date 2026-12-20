@@ -2,7 +2,7 @@
 - **Hoàn tất nâng cấp toàn bộ `vendor.img` (4Kn) Chặng 2A lên đủ bộ binary mã nguồn mở cho Android 16 GSI mà TUYỆT ĐỐI không chạm vào tablet và giữ Git 100% sạch blob:** 12 gói mã nguồn mở được ghim SHA-256 trong [sources-vendor.lock](../sources-vendor.lock) và biên dịch chéo sang ARM64 Bionic trên GitHub Actions.
 - **Đóng gói đủ 28 ELF AArch64/ARM32 chuẩn Bionic vào `vendor.img` 4Kn mới (`128 MiB` ext4 / `43 MiB` payload / `11.34 MiB` `.zst`):** Bổ sung đầy đủ `libdrm 2.4.134`, `Mesa 25.3.6` (`freedreno` EGL/GLES/GBM + `turnip` Vulkan), `drm_hwcomposer` (`HWC3` AIDL V4), `libcamera 0.7.2` Android Camera HAL v3 (`simple` + `softISP`), `qrtr 1.2` + `rmtfs 1.3` + `tqftpserv 1.3`, và `hexagonrpc 0.5.0` (`hexagonrpcd`).
 - **Tất cả các luồng GitHub Actions đều chạy XANH 100% và cả 2 lệnh `-DryRun` cục bộ đều PASS:** `Lint & Gate Checks` (`#50565946479`, `30s`), `Phase 2A Vendor Image (4Kn)` (`#50565946482`, `6m46s`), `Phase 2A QEMU ARM64 4Kn Smoke-Test` (`#50565946481`, `6m24s`); đã tải sẵn `LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img` (`raw-ext4`, `4096 B`) + Rescue USB về `C:\Users\ASUS\Downloads\w737-gsi\` ngoài repo.
-- **Sẵn sàng kiểm chứng buổi sáng với 2 câu lệnh PowerShell 1 dòng đã điền sẵn đường dẫn thật ở Mục 5:** Lệnh 1 test one-shot Kernel Chặng 1 (`Debian v1` giữ nguyên `default=0`); Lệnh 2 rút firmware tại chỗ (`sda3` mount `ro`) và cài thử Android 16 Alpha Chặng 2A.
+- **Sẵn sàng kiểm chứng buổi sáng với 2 câu lệnh PowerShell 1 dòng đã điền sẵn đường dẫn & tham số HCTL mới ở Mục 5:** Lệnh 1 test one-shot Kernel Chặng 1 (dò `W737A_EFI` theo `HCTL 0:0:0:0 part 5`, `Debian v1` giữ nguyên `default=0`); Lệnh 2 rút firmware `ro` từ `HCTL 0:0:0:0 part 3` + `HCTL 0:0:0:4 MSADP` và cài thử Android 16 Alpha lên phân vùng riêng `W737_A16` (`-AndroidPartNum 7`).
 
 ---
 
@@ -75,10 +75,10 @@ Chạy trên `ubuntu-24.04-arm` bằng `qemu-system-aarch64 -machine virt -cpu m
 
 ## 4. Các Điểm Cần Lưu Ý Khi Mang Lên Máy Thật (`SM-W737PZ`)
 
-- **Phân vùng `W737_ANDROID` (>= 20 GiB) & Bảo toàn Windows 11:** Trước khi chạy Lệnh 2, cần tạo sẵn 1 phân vùng trống tối thiểu 20 GiB ở cuối `/dev/sda` (ví dụ `/dev/sda7`, sau `sda6`). [install-phase2a-android.ps1](../tools/install/install-phase2a-android.ps1) từ chối tuyệt đối mọi thao tác ghi lên `sda1..sda4` (Windows 11) và `sdb..sdf` (5 LUN firmware/EFS).
-- **Trích xuất blob độc quyền tại chỗ (không có trong Git/CI):** Repo và `vendor.img` hoàn toàn sạch blob; Lệnh 2 chạy [extract-w737-blobs.sh](../tools/install/extract-w737-blobs.sh) trên thiết bị (mount `sda3` read-only) để lấy 11 blob Qualcomm (`wlanmdsp.mbn`, `qcdsp*.mbn`, `qcadsp850.mbn`, `qcslpi850.mbn`, `qcvss850.mbn`, `qcdxkmsuc850.mbn`, ...), `msadp`, và sensor registry cho `hexagonrpcd` (`/mnt/vendor/persist/sensors/`).
-- **An toàn Modem EFS & SELinux:** `vendor.rmtfs` được cấu hình cờ `-r` (chỉ đọc) tại `/dev/block/by-name` để không ghi đè `modemst1`/`modemst2` trên LUN 5 (`sdf`) trong giai đoạn Alpha; cấu hình `sepolicy` vendor và hoàn thiện bộ HAL phụ trợ còn lại (`minigbm_gbm_mesa` `allocator@4.0`/`mapper@4.0`, `v4l2_codec2`, Audio/BT/Wi-Fi HALs tùy chọn bên ngoài GSI) sẽ được tinh chỉnh dựa trên `adb logcat` / `dmesg` thực tế sau lần boot đầu tiên.
-- **Lưu ý nhỏ về dung lượng `vendor.img` (`128 MiB`):** Nếu test thử trực tiếp cùng script cài đặt cũ có bước tạo phân vùng/copy file, hoàn toàn dư sức vì `vendor.img` chỉ là 1 file ext4 `128 MiB` nằm trong `/mnt/store/android/vendor.img` trên phân vùng `W737_ANDROID` (>= 20 GiB).
+- **Dò đĩa theo SCSI HCTL (không gán cứng `/dev/sda*`/`/dev/sde6`) & Tách nhãn `W737_A16`:** Kiểm tra `lsblk` thực tế trên máy cho thấy thứ tự `/dev/sd*` của các LUN UFS có thể bị đảo (ví dụ LUN 0 `0:0:0:0` là `/dev/sdc`, còn `/dev/sda` là LUN 3 `0:0:0:3`), đồng thời phân vùng Debian v1 (part 6, `/`) đang mang sẵn `LABEL=W737_ANDROID` và `PARTLABEL=W737_ANDROID`. Toàn bộ bộ cài và `ramdisk/init` đã chuyển sang dò theo **`HCTL 0:0:0:0`**, bảo vệ tuyệt đối part `1..4` (Windows 11), part `5` (`W737A_EFI`, không format), part `6` (Debian v1 `/` mang nhãn `W737_ANDROID`) và toàn bộ LUN có `HCTL != 0:0:0:0`. Android 16 dùng nhãn riêng **`W737_A16`** (cả `LABEL` lẫn `PARTLABEL`) trên part `7`+ (>= 20 GiB).
+- **Trích xuất blob độc quyền tại chỗ (không có trong Git/CI):** Repo và `vendor.img` hoàn toàn sạch blob; Lệnh 2 chạy [extract-w737-blobs.sh](../tools/install/extract-w737-blobs.sh) trên thiết bị (dò Windows `HCTL 0:0:0:0 part 3` `ntfs` mount `ro`, đọc `MSADP` từ `HCTL 0:0:0:4 PARTLABEL=MSADP` không cần gán cứng `sde6`) để lấy 11 blob Qualcomm (`wlanmdsp.mbn`, `qcdsp*.mbn`, `qcadsp850.mbn`, `qcslpi850.mbn`, `qcvss850.mbn`, `qcdxkmsuc850.mbn`, ...), `msadp`, và sensor registry cho `hexagonrpcd` (`/mnt/vendor/persist/sensors/`).
+- **An toàn Modem EFS & SELinux:** `vendor.rmtfs` được cấu hình cờ `-r` (chỉ đọc) qua bộ dò `rmtfs-daemon` để không ghi đè `modemst1`/`modemst2` trên LUN 5 (`HCTL 0:0:0:5`) trong giai đoạn Alpha; cấu hình `sepolicy` vendor và hoàn thiện bộ HAL phụ trợ còn lại (`minigbm_gbm_mesa` `allocator@4.0`/`mapper@4.0`, `v4l2_codec2`, Audio/BT/Wi-Fi HALs tùy chọn bên ngoài GSI) sẽ được tinh chỉnh dựa trên `adb logcat` / `dmesg` thực tế sau lần boot đầu tiên.
+- **Lưu ý nhỏ về dung lượng `vendor.img` (`128 MiB`):** `vendor.img` chỉ là 1 file ext4 `128 MiB` nằm trong `/mnt/store/android/vendor.img` trên phân vùng `W737_A16` (>= 20 GiB).
 
 ---
 
@@ -88,12 +88,12 @@ Chạy trên `ubuntu-24.04-arm` bằng `qemu-system-aarch64 -machine virt -cpu m
 > - **Android 16 GSI (`LineageOS 23.2` `GAPPS-EXT4`):** `C:\Users\ASUS\Downloads\w737-gsi\LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img` (`3,446,353,920 bytes` / `3.210 GiB`, `raw-ext4`, `fs_block_size=4096`, `mod4096=0`, SHA-256 `321ff2fc3a498109bec94a38b515f3c709cc1534320c897cddb587f6aa4303d4` — khớp trực tiếp `fstab.w737` + `ramdisk/init`).
 > - **Rescue USB ARM64 (`T0.7`):** `C:\Users\ASUS\Downloads\w737-gsi\rescue-usb\w737-rescue-usb-arm64.img.zst` (`234,271,077 bytes`, đã kiểm `SHA256SUMS` khớp `ae2af93f539ba6d803895d37367ffff37bd49a03bc742fe71efec665eb1eaa72`).
 
-### Lệnh 1 — Test One-Shot Kernel `6.12.107` Chặng 1 (An Toàn Tuyệt Đối, Debian v1 Giữ Nguyên `default=0`)
+### Lệnh 1 — Test One-Shot Kernel `6.12.107` Chặng 1 (An Toàn Tuyệt Đối, Dò `W737A_EFI` Theo `HCTL 0:0:0:0 part 5`)
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\install\install-phase1-kernel.ps1
 ```
 
-### Lệnh 2 — Rút Firmware Tại Chỗ (Windows `sda3` Read-Only) & Cài Thử Android 16 Alpha Chặng 2A
+### Lệnh 2 — Rút Firmware Tại Chỗ (`HCTL 0:0:0:0 part 3` RO + `0:0:0:4 MSADP`) & Cài Thử Android 16 Alpha Lên `W737_A16` (`part 7`)
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\install\install-phase2a-android.ps1 -GsiPath "C:\Users\ASUS\Downloads\w737-gsi\LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img" -AndroidPartition /dev/sda7
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\install\install-phase2a-android.ps1 -GsiPath "C:\Users\ASUS\Downloads\w737-gsi\LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img" -AndroidPartNum 7
 ```

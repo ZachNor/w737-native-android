@@ -90,7 +90,8 @@ resolve_msadp_dev() {
 			fi
 		done
 	fi
-	[ -n "$MSADP_DEV" ] && [ -b "$MSADP_DEV" ] || die "cannot locate MSADP partition on UFS LUN 4 (HCTL 0:0:0:4)"
+	[ -n "$MSADP_DEV" ] || die "cannot locate MSADP partition on UFS LUN 4 (HCTL 0:0:0:4)"
+	[ -b "$MSADP_DEV" ] || die "MSADP partition is not a block device: $MSADP_DEV"
 	local hctl
 	hctl="$(parent_hctl_of_part "$MSADP_DEV" || true)"
 	[ "$hctl" = "0:0:0:4" ] || die "SAFETY ABORT: MSADP partition $MSADP_DEV has HCTL '$hctl' (expected 0:0:0:4)"
