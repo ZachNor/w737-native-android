@@ -29,7 +29,7 @@ trap 'rm -rf -- "$WORK"' EXIT
 STAGE="$WORK/vendor"
 mkdir -p \
 	"$STAGE/bin/hw" \
-	"$STAGE/lib" \
+	"$STAGE/lib/hw" \
 	"$STAGE/lib64/egl" \
 	"$STAGE/lib64/hw" \
 	"$STAGE/lib64/libcamera/ipa" \
@@ -107,7 +107,10 @@ printf '=== [5/8] Verifying ELF machine architectures & strict Bionic DT_NEEDED 
 for bin64 in \
 	"$STAGE/bin/hw/android.hardware.lights-service.w737" \
 	"$STAGE/bin/hw/android.hardware.sensors-service.w737" \
+	"$STAGE/bin/hw/android.hardware.security.keymint-service.w737" \
+	"$STAGE/bin/hw/android.hardware.graphics.allocator-service.w737" \
 	"$STAGE/bin/hw/w737-camera-vcm-ctl" \
+	"$STAGE/lib64/hw/mapper.w737.so" \
 	"$STAGE/lib64/libminigbm_gralloc_w737_fix.so" \
 	"$STAGE/lib64/libdrm.so" \
 	"$STAGE/lib64/libdrm_freedreno.so" \
@@ -132,6 +135,18 @@ for bin64 in \
 	readelf -h "$bin64" | grep -q 'AArch64' || die "expected AArch64 ELF: $bin64"
 done
 readelf -h "$STAGE/lib/libminigbm_gralloc_w737_fix.so" | grep -q 'ARM' || die "expected 32-bit ARM ELF: lib/libminigbm_gralloc_w737_fix.so"
+readelf -h "$STAGE/lib/hw/mapper.w737.so" | grep -q 'ARM' || die "expected 32-bit ARM ELF: lib/hw/mapper.w737.so"
+
+# Strict LL-NDK isolation + symbol export check on SP-HAL mapper.w737.so (64+32-bit)
+for mlib in "$STAGE/lib64/hw/mapper.w737.so" "$STAGE/lib/hw/mapper.w737.so"; do
+	readelf --dyn-syms "$mlib" | grep -q 'AIMapper_loadIMapper' || die "AIMapper_loadIMapper symbol missing from $mlib"
+	mneed="$(readelf -d "$mlib" 2>/dev/null | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | tr '\n' ' ' || true)"
+	for forbidden in libcutils.so libbinder_ndk.so libc++_shared.so; do
+		case " $mneed " in
+		*" $forbidden "*) die "forbidden SP-HAL DT_NEEDED '$forbidden' in $mlib" ;;
+		esac
+	done
+done
 
 ELF_COUNT=0
 while IFS= read -r -d '' elf; do
@@ -155,8 +170,11 @@ install -m 0644 "$DEV_DIR/build.prop" "$STAGE/build.prop"
 install -m 0644 "$DEV_DIR/ramdisk/first_stage_ramdisk/fstab.w737" "$STAGE/etc/fstab.w737"
 install -m 0644 "$DEV_DIR/etc/ueventd.rc" "$STAGE/etc/ueventd.rc"
 install -m 0644 "$DEV_DIR/etc/init/init.w737.rc" "$STAGE/etc/init/init.w737.rc"
+install -m 0644 "$DEV_DIR/etc/init/w737-keymint.rc" "$STAGE/etc/init/w737-keymint.rc"
+install -m 0644 "$DEV_DIR/etc/init/w737-allocator.rc" "$STAGE/etc/init/w737-allocator.rc"
 install -m 0755 "$DEV_DIR/bin/w737-boot-tune.sh" "$STAGE/bin/w737-boot-tune.sh"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest.xml" "$STAGE/etc/vintf/manifest.xml"
+install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-keymint.xml" "$STAGE/etc/vintf/manifest/w737-keymint.xml"
 install -m 0644 "$DEV_DIR/etc/media_codecs.xml" "$STAGE/etc/media_codecs.xml"
 install -m 0644 "$DEV_DIR/etc/media_codecs_v4l2_c2_video.xml" "$STAGE/etc/media_codecs_v4l2_c2_video.xml"
 install -m 0644 "$DEV_DIR/etc/mixer_paths_w737.xml" "$STAGE/etc/mixer_paths_w737.xml"
@@ -210,6 +228,7 @@ import xml.etree.ElementTree as ET
 stage = Path(sys.argv[1])
 xml_files = [
     stage / "etc/vintf/manifest.xml",
+    stage / "etc/vintf/manifest/w737-keymint.xml",
     stage / "etc/vintf/manifest/hwc3-drm.xml",
     stage / "etc/media_codecs.xml",
     stage / "etc/media_codecs_v4l2_c2_video.xml",

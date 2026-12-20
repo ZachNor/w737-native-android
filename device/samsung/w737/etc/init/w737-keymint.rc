@@ -1,0 +1,5 @@
+service vendor.w737-keymint /vendor/bin/hw/android.hardware.security.keymint-service.w737
+    class early_hal
+    user root
+    group root
+    seclabel u:r:vendor_init:s0

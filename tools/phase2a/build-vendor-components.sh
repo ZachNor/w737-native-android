@@ -13,6 +13,10 @@
 set -euo pipefail
 export LC_ALL=C
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd -P)"
+DEV_DIR="$REPO_ROOT/device/samsung/w737"
+
 NDK_ROOT="${1:-}"
 API_LEVEL="${2:-}"
 SOURCES_DIR="${3:-}"
@@ -34,6 +38,7 @@ NDK_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
 SYSROOT_LIB="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android"
 CC64="$NDK_BIN/aarch64-linux-android${API_LEVEL}-clang"
 CXX64="$NDK_BIN/aarch64-linux-android${API_LEVEL}-clang++"
+CXX32="$NDK_BIN/armv7a-linux-androideabi${API_LEVEL}-clang++"
 AR="$NDK_BIN/llvm-ar"
 RANLIB="$NDK_BIN/llvm-ranlib"
 STRIP="$NDK_BIN/llvm-strip"
@@ -41,6 +46,7 @@ NPROC="$(nproc)"
 
 [ -x "$CC64" ] || die "Missing NDK C compiler: $CC64"
 [ -x "$CXX64" ] || die "Missing NDK C++ compiler: $CXX64"
+[ -x "$CXX32" ] || die "Missing NDK 32-bit C++ compiler: $CXX32"
 [ -f "$SYSROOT_LIB/libc++_shared.so" ] || die "Missing NDK libc++_shared.so: $SYSROOT_LIB/libc++_shared.so"
 
 for tool in cmake docker make ninja patchelf python3 tar xz; do
@@ -59,12 +65,13 @@ mkdir -p \
 	"$STAGE_DIR/bin/hw" \
 	"$STAGE_DIR/etc/init" \
 	"$STAGE_DIR/etc/vintf/manifest" \
+	"$STAGE_DIR/lib/hw" \
 	"$STAGE_DIR/lib64/egl" \
 	"$STAGE_DIR/lib64/hw" \
 	"$STAGE_DIR/lib64/libcamera/ipa" \
 	"$STAGE_DIR/libexec/libcamera"
 
-printf '=== [components 0/6] Setting up isolated Meson/Python toolchain & cross-files ===\n'
+printf '=== [components 0/8] Setting up isolated Meson/Python toolchain & cross-files ===\n'
 PYVENV="$WORK_DIR/pyvenv"
 python3 -m venv "$PYVENV"
 "$PYVENV/bin/pip" install --quiet --upgrade pip
@@ -656,5 +663,176 @@ install -m 0755 "$BLD/hexagonrpcd/hexagonrpcd" "$STAGE_DIR/bin/hexagonrpcd"
 "$STRIP" --strip-unneeded "$STAGE_DIR/bin/hexagonrpcd" 2>/dev/null || true
 normalize_needed_versions "$STAGE_DIR/bin/hexagonrpcd"
 rm -rf "$SRC" "$BLD"
+
+# ------------------------------------------------------------------------------
+# [7/8] OpenSSL 3.5.0 static libcrypto.a (ARM64 Bionic for Software KeyMint)
+# ------------------------------------------------------------------------------
+printf '=== [components 7/8] Cross-compiling OpenSSL 3.5.0 static libcrypto.a (ARM64) ===\n'
+SRC="$WORK_DIR/src-openssl"
+extract_tar "$SOURCES_DIR/openssl-3.5.0.tar.gz" "$SRC"
+(
+	cd "$SRC"
+	export ANDROID_NDK_ROOT="$NDK_ROOT"
+	export PATH="$NDK_BIN:$PATH"
+	./Configure android-arm64 \
+		"-D__ANDROID_API__=${API_LEVEL}" \
+		no-shared no-apps no-docs no-tests no-ssl3 no-comp \
+		--prefix="$CROSS_PREFIX" \
+		--libdir=lib
+	make -j"$NPROC" build_libs
+	make install_dev
+)
+[ -f "$CROSS_PREFIX/lib/libcrypto.a" ] || die "OpenSSL libcrypto.a missing"
+[ -f "$CROSS_PREFIX/include/openssl/evp.h" ] || die "OpenSSL headers missing"
+rm -rf "$SRC"
+
+# ------------------------------------------------------------------------------
+# [8/8] AIDL NDK Codegen & Compilation (KeyMint/Gatekeeper + Allocator V2 + IMapper V5)
+# ------------------------------------------------------------------------------
+printf '=== [components 8/8] Generating AIDL NDK stubs & compiling W737 KeyMint + Gralloc HALs ===\n'
+AIDL_GEN="$WORK_DIR/aidl-gen"
+rm -rf "$AIDL_GEN"
+mkdir -p "$AIDL_GEN/include" "$AIDL_GEN/src"
+
+HOST_UID="$(id -u)"
+HOST_GID="$(id -g)"
+docker run --rm \
+	-v "$DEV_DIR/hardware/aidl:/work/aidl:ro" \
+	-v "$AIDL_GEN:/work/gen" \
+	"$AOSPLESS_IMAGE" \
+	bash -lc '
+		set -euo pipefail
+		AIDL_BIN="$(command -v aidl || find /usr /opt /aospless* -name aidl -type f -executable 2>/dev/null | head -n 1 || true)"
+		if [ -z "$AIDL_BIN" ]; then
+			echo "ERROR: aidl binary not found inside aospless container" >&2
+			exit 1
+		fi
+		echo "Using AIDL compiler: $AIDL_BIN ($("$AIDL_BIN" --version 2>&1 || true))"
+		MIN_SDK_FLAG=""
+		if "$AIDL_BIN" --help 2>&1 | grep -q -- "--min_sdk_version"; then
+			MIN_SDK_FLAG="--min_sdk_version=35"
+		fi
+		gen_pkg() {
+			local pkg="$1"
+			local ver="$2"
+			mapfile -t files < <(find "/work/aidl/$pkg" -maxdepth 1 -name "*.aidl" | sort)
+			[ "${#files[@]}" -gt 0 ] || { echo "No .aidl files in $pkg" >&2; exit 1; }
+			"$AIDL_BIN" \
+				--lang=ndk \
+				--structured \
+				--stability=vintf \
+				--version="$ver" \
+				${MIN_SDK_FLAG:+$MIN_SDK_FLAG} \
+				-I/work/aidl \
+				-h /work/gen/include \
+				-o /work/gen/src \
+				"${files[@]}"
+		}
+		gen_pkg android/hardware/common 2
+		gen_pkg android/hardware/graphics/common 5
+		gen_pkg android/hardware/graphics/allocator 2
+		gen_pkg android/hardware/security/secureclock 1
+		gen_pkg android/hardware/security/sharedsecret 1
+		gen_pkg android/hardware/security/keymint 4
+		gen_pkg android/hardware/gatekeeper 1
+		chown -R '"${HOST_UID}:${HOST_GID}"' /work/gen
+	'
+
+find "$AIDL_GEN/src" -name '*.cpp' | sort | wc -l | xargs -I{} printf 'Generated %s AIDL NDK .cpp translation units\n' "{}"
+
+# Build static LL-NDK binder shim archive (only resolves symbols missing from NDK stub)
+"$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE \
+	-I"$DEV_DIR/hardware/include" \
+	-c "$DEV_DIR/hardware/common/w737_binder_shim.cpp" \
+	-o "$WORK_DIR/w737_binder_shim.o"
+"$AR" rcs "$WORK_DIR/libw737_binder_shim.a" "$WORK_DIR/w737_binder_shim.o"
+
+# Precompile generated AIDL stubs into static archives (without -Werror on external codegen)
+build_aidl_lib() {
+	local out_a="$1"
+	local obj_dir="$2"
+	shift 2
+	mkdir -p "$obj_dir"
+	local objs=()
+	local src obj
+	for src in "$@"; do
+		obj="$obj_dir/$(basename "$src" .cpp)_$((${#objs[@]})).o"
+		"$CXX64" -std=c++20 -O2 -Wall -Wno-unused-parameter -fPIE \
+			-I"$DEV_DIR/hardware/include" \
+			-I"$AIDL_GEN/include" \
+			-c "$src" -o "$obj"
+		objs+=("$obj")
+	done
+	"$AR" rcs "$out_a" "${objs[@]}"
+}
+
+COMMON_AIDL_SRCS=()
+while IFS= read -r f; do COMMON_AIDL_SRCS+=("$f"); done < <(find "$AIDL_GEN/src/android/hardware/common" -name '*.cpp' | sort)
+KEYMINT_AIDL_SRCS=()
+while IFS= read -r f; do KEYMINT_AIDL_SRCS+=("$f"); done < <(find \
+	"$AIDL_GEN/src/android/hardware/security/secureclock" \
+	"$AIDL_GEN/src/android/hardware/security/sharedsecret" \
+	"$AIDL_GEN/src/android/hardware/security/keymint" \
+	"$AIDL_GEN/src/android/hardware/gatekeeper" \
+	-name '*.cpp' | sort)
+GRAPHICS_AIDL_SRCS=()
+while IFS= read -r f; do GRAPHICS_AIDL_SRCS+=("$f"); done < <(find \
+	"$AIDL_GEN/src/android/hardware/graphics/common" \
+	"$AIDL_GEN/src/android/hardware/graphics/allocator" \
+	-name '*.cpp' | sort)
+
+build_aidl_lib "$WORK_DIR/libw737_keymint_aidl.a" "$WORK_DIR/obj-km-aidl" "${KEYMINT_AIDL_SRCS[@]}"
+build_aidl_lib "$WORK_DIR/libw737_gfx_aidl.a" "$WORK_DIR/obj-gfx-aidl" "${COMMON_AIDL_SRCS[@]}" "${GRAPHICS_AIDL_SRCS[@]}"
+
+# 8a. Software AIDL KeyMint V4 + SecureClock V1 + SharedSecret V1 + Gatekeeper V1
+"$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
+	-I"$DEV_DIR/hardware/include" \
+	-I"$AIDL_GEN/include" \
+	-I"$CROSS_PREFIX/include" \
+	"$DEV_DIR/hardware/keymint/w737_keymint_service.cpp" \
+	"$WORK_DIR/libw737_keymint_aidl.a" \
+	"$CROSS_PREFIX/lib/libcrypto.a" \
+	-lbinder_ndk \
+	"$WORK_DIR/libw737_binder_shim.a" \
+	-llog -ldl \
+	-o "$STAGE_DIR/bin/hw/android.hardware.security.keymint-service.w737"
+"$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/android.hardware.security.keymint-service.w737" 2>/dev/null || true
+normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.security.keymint-service.w737"
+
+# 8b. Native AIDL Graphics Allocator V2 Service
+"$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
+	-I"$DEV_DIR/hardware/include" \
+	-I"$AIDL_GEN/include" \
+	"$DEV_DIR/hardware/gralloc/w737_allocator_service.cpp" \
+	"$WORK_DIR/libw737_gfx_aidl.a" \
+	-lbinder_ndk \
+	"$WORK_DIR/libw737_binder_shim.a" \
+	-llog -ldl \
+	-o "$STAGE_DIR/bin/hw/android.hardware.graphics.allocator-service.w737"
+"$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/android.hardware.graphics.allocator-service.w737" 2>/dev/null || true
+normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.graphics.allocator-service.w737"
+
+# 8c. Native Stable-C IMapper V5 SP-HAL (64-bit & 32-bit, zero binder/cutils deps)
+"$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIC -shared -static-libstdc++ \
+	-I"$DEV_DIR/hardware/include" \
+	-I"$AIDL_GEN/include" \
+	"$DEV_DIR/hardware/gralloc/w737_mapper_v5.cpp" \
+	-llog \
+	-o "$STAGE_DIR/lib64/hw/mapper.w737.so"
+strip_and_fix_soname "$STAGE_DIR/lib64/hw/mapper.w737.so" "mapper.w737.so"
+normalize_needed_versions "$STAGE_DIR/lib64/hw/mapper.w737.so"
+
+"$CXX32" -std=c++20 -O2 -Wall -Wextra -Werror -fPIC -shared -static-libstdc++ \
+	-I"$DEV_DIR/hardware/include" \
+	-I"$AIDL_GEN/include" \
+	"$DEV_DIR/hardware/gralloc/w737_mapper_v5.cpp" \
+	-llog \
+	-o "$STAGE_DIR/lib/hw/mapper.w737.so"
+strip_and_fix_soname "$STAGE_DIR/lib/hw/mapper.w737.so" "mapper.w737.so"
+normalize_needed_versions "$STAGE_DIR/lib/hw/mapper.w737.so"
+
+rm -rf "$AIDL_GEN" "$WORK_DIR/obj-km-aidl" "$WORK_DIR/obj-gfx-aidl" \
+	"$WORK_DIR/libw737_keymint_aidl.a" "$WORK_DIR/libw737_gfx_aidl.a" \
+	"$WORK_DIR/w737_binder_shim.o" "$WORK_DIR/libw737_binder_shim.a"
 
 printf 'build-vendor-components: OK\n'

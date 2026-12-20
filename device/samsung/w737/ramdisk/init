@@ -322,6 +322,9 @@ if [ "$SMOKE_MODE" -eq 1 ]; then
 	chk 'grep -q "device.internal = 1" /sysroot/vendor/usr/idc/Vendor_06cb_Product_5810.idc && grep -q "device.internal = 1" /sysroot/vendor/usr/idc/Vendor_2d1f_Product_005d.idc' "Native Android 16 Palm Rejection device.internal=1 on both IDCs"
 	chk '[ -x /sysroot/vendor/bin/hw/android.hardware.lights-service.w737 ]' "Native Light HAL executable present"
 	chk '[ -x /sysroot/vendor/bin/hw/android.hardware.sensors-service.w737 ]' "Native SLPI QRTR Sensors HAL executable present"
+	chk '[ -x /sysroot/vendor/bin/hw/android.hardware.security.keymint-service.w737 ] && [ -f /sysroot/vendor/etc/init/w737-keymint.rc ] && [ -f /sysroot/vendor/etc/vintf/manifest/w737-keymint.xml ]' "Native KeyMint/Gatekeeper HAL, init rc & VINTF manifest present"
+	chk '[ -x /sysroot/vendor/bin/hw/android.hardware.graphics.allocator-service.w737 ] && [ -f /sysroot/vendor/etc/init/w737-allocator.rc ]' "Native AIDL Graphics Allocator V2 HAL & init rc present"
+	chk '[ -f /sysroot/vendor/lib64/hw/mapper.w737.so ] && [ -f /sysroot/vendor/lib/hw/mapper.w737.so ]' "Native Stable-C IMapper V5 (64+32-bit) SP-HAL present"
 	chk '[ -x /sysroot/vendor/bin/hw/w737-camera-vcm-ctl ]' "Native Camera VCM soft-landing helper present"
 	chk '[ -f /sysroot/vendor/lib64/libminigbm_gralloc_w737_fix.so ]' "minigbm W737 gralloc fix library present"
 	chk '[ -f /sysroot/vendor/lib64/libdrm.so ] && [ -f /sysroot/vendor/lib64/libdrm_freedreno.so ]' "libdrm + libdrm_freedreno libraries present"
@@ -345,6 +348,8 @@ if [ "$SMOKE_MODE" -eq 1 ]; then
 		for hbin in \
 			/vendor/bin/hw/android.hardware.lights-service.w737 \
 			/vendor/bin/hw/android.hardware.sensors-service.w737 \
+			/vendor/bin/hw/android.hardware.security.keymint-service.w737 \
+			/vendor/bin/hw/android.hardware.graphics.allocator-service.w737 \
 			/vendor/bin/hw/w737-camera-vcm-ctl; do
 			if chroot /sysroot "$hbin" --self-test; then
 				log "[SMOKE PASS] Bionic ARM64 binary executed cleanly: $hbin --self-test"
@@ -358,7 +363,11 @@ if [ "$SMOKE_MODE" -eq 1 ]; then
 		for hbin in \
 			/sysroot/vendor/bin/hw/android.hardware.lights-service.w737 \
 			/sysroot/vendor/bin/hw/android.hardware.sensors-service.w737 \
+			/sysroot/vendor/bin/hw/android.hardware.security.keymint-service.w737 \
+			/sysroot/vendor/bin/hw/android.hardware.graphics.allocator-service.w737 \
 			/sysroot/vendor/bin/hw/w737-camera-vcm-ctl \
+			/sysroot/vendor/lib64/hw/mapper.w737.so \
+			/sysroot/vendor/lib/hw/mapper.w737.so \
 			/sysroot/vendor/lib64/libminigbm_gralloc_w737_fix.so \
 			/sysroot/vendor/lib64/libdrm.so \
 			/sysroot/vendor/lib64/libdrm_freedreno.so \
@@ -420,6 +429,11 @@ if [ ! -x "/sysroot$INIT_BIN" ]; then
 fi
 if [ ! -x "/sysroot$INIT_BIN" ] && [ ! -L "/sysroot$INIT_BIN" ]; then
 	panic_shell "No Android init found in /sysroot"
+fi
+
+if [ -d "$FW_DIR" ] && [ -w /sys/module/firmware_class/parameters/path ]; then
+	# After switch_root, /lib/firmware is detached; point firmware_class to /vendor/firmware
+	printf '/vendor/firmware' >/sys/module/firmware_class/parameters/path 2>/dev/null || true
 fi
 
 log "Switching root to Android 16 ($INIT_BIN selinux_setup, INIT_STARTED_AT=$INIT_STARTED_AT, selinuxfs=$SELINUX_OK)..."

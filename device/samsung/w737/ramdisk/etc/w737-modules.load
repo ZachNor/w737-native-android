@@ -1,7 +1,14 @@
 # Ordered kernel module load list for Samsung Galaxy Book2 (SM-W737PZ)
 # Loaded ONLY AFTER /vendor/firmware is bound onto /lib/firmware.
 
+# Stage 0: Core SoC resets, interconnects & camera clock controller
+reset-qcom-pdc
+icc-osm-l3
+icc-bwmon
+camcc-sdm845
+
 # Stage 1: Display, GPU & AUX backlight (needs qcdxkmsuc850.mbn / a630_zap.mbn)
+panel-simple
 panel-w737
 ti-sn65dsi86
 msm
@@ -32,8 +39,10 @@ slim-qcom-ngd-ctrl
 soundwire-bus
 soundwire-qcom
 wcd934x
+gpio-wcd934x
 snd-soc-wcd934x
 q6afe
+q6afe-dai
 q6asm-dai
 snd-soc-sdm845
 

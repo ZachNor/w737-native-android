@@ -17,16 +17,19 @@
 
     <!-- android.hardware.graphics.composer3 (IComposer/default v4) is declared by /vendor/etc/vintf/manifest/hwc3-drm.xml -->
 
-    <hal format="hidl">
+    <hal format="aidl">
         <name>android.hardware.graphics.allocator</name>
-        <transport>hwbinder</transport>
-        <fqname>@4.0::IAllocator/default</fqname>
+        <version>2</version>
+        <fqname>IAllocator/default</fqname>
     </hal>
 
-    <hal format="hidl">
-        <name>android.hardware.graphics.mapper</name>
-        <transport arch="32+64">passthrough</transport>
-        <fqname>@4.0::IMapper/minigbm_gbm_mesa</fqname>
+    <hal format="native">
+        <name>mapper</name>
+        <version>5.0</version>
+        <interface>
+            <name>mapper</name>
+            <instance>w737</instance>
+        </interface>
     </hal>
 
     <hal format="aidl">

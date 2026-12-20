@@ -1,0 +1,6 @@
+service vendor.w737-allocator /vendor/bin/hw/android.hardware.graphics.allocator-service.w737
+    class hal animation
+    user system
+    group graphics drmrpc
+    capabilities SYS_NICE
+    seclabel u:r:vendor_init:s0
