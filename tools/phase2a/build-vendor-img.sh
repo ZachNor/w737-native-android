@@ -139,9 +139,9 @@ readelf -h "$STAGE/lib/hw/mapper.w737.so" | grep -q 'ARM' || die "expected 32-bi
 
 # Strict LL-NDK isolation + symbol export check on SP-HAL mapper.w737.so (64+32-bit)
 for mlib in "$STAGE/lib64/hw/mapper.w737.so" "$STAGE/lib/hw/mapper.w737.so"; do
-	dyn_syms="$(readelf -W --dyn-syms "$mlib")"
-	printf '%s\n' "$dyn_syms" | grep -Eq '[[:space:]]AIMapper_loadIMapper([[:space:]]|$)' || die "AIMapper_loadIMapper symbol missing from $mlib"
-	printf '%s\n' "$dyn_syms" | grep -Eq '[[:space:]]ANDROID_HAL_STABLEC_VERSION([[:space:]]|$)' || die "ANDROID_HAL_STABLEC_VERSION symbol missing from $mlib"
+	readelf -W --dyn-syms "$mlib" >"$WORK/mapper-syms.txt"
+	grep -Eq '[[:space:]]AIMapper_loadIMapper([[:space:]]|$)' "$WORK/mapper-syms.txt" || die "AIMapper_loadIMapper symbol missing from $mlib"
+	grep -Eq '[[:space:]]ANDROID_HAL_STABLEC_VERSION([[:space:]]|$)' "$WORK/mapper-syms.txt" || die "ANDROID_HAL_STABLEC_VERSION symbol missing from $mlib"
 	mneed="$(readelf -d "$mlib" 2>/dev/null | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | tr '\n' ' ' || true)"
 	for forbidden in libcutils.so libbinder_ndk.so libc++_shared.so; do
 		case " $mneed " in
