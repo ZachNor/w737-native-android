@@ -161,12 +161,16 @@ int RunService() {
             if (std::sscanf(buf, "SET %x", &argb) == 1) {
                 const bool ok = ctrl.SetArgb(argb);
                 const char* resp = ok ? "OK\n" : "ERR\n";
-                (void)::write(cli, resp, std::strlen(resp));
+                if (::write(cli, resp, std::strlen(resp)) < 0) {
+                    // Best-effort client reply
+                }
             } else if (std::strncmp(buf, "GET", 3) == 0) {
                 char out[64];
                 const int len = std::snprintf(out, sizeof(out), "%d/%d\n",
                                               ctrl.GetCurrentRaw(), ctrl.max_brightness());
-                (void)::write(cli, out, static_cast<size_t>(len));
+                if (len > 0 && ::write(cli, out, static_cast<size_t>(len)) < 0) {
+                    // Best-effort client reply
+                }
             }
         }
         ::close(cli);

@@ -10,7 +10,9 @@ case "$MODE" in
 boot)
 	# Audio WCD934x anti-pop: disable DAPM power-down timeout across all sound DAI links
 	for f in /sys/devices/platform/sound/*/pmdown_time; do
-		[ -w "$f" ] && printf '%s' "-1" >"$f" 2>/dev/null || true
+		if [ -w "$f" ]; then
+			printf '%s' "-1" >"$f" 2>/dev/null || true
+		fi
 	done
 
 	# Keep GENI SE / I2C controllers and BT serial awake (zero touch/stylus/BT wakeup lag)
@@ -18,7 +20,9 @@ boot)
 		/sys/bus/platform/drivers/gi2c/*/power/control \
 		/sys/bus/platform/devices/898000.serial/serial*/power/control \
 		/sys/bus/usb/devices/*/power/control; do
-		[ -w "$d" ] && printf 'on' >"$d" 2>/dev/null || true
+		if [ -w "$d" ]; then
+			printf 'on' >"$d" 2>/dev/null || true
+		fi
 	done
 
 	# Start Qualcomm MSS remoteproc (4080000.remoteproc) for WCN3990 Wi-Fi if stopped

@@ -174,7 +174,8 @@ fi
 if [ -c /dev/dma_heap/system ] && [ ! -e /dev/dma_heap/reserved ]; then
 	log "DMA-BUF check OK: /dev/dma_heap/system present, /dev/dma_heap/reserved absent"
 else
-	log "DMA-BUF check note: $(ls -1 /dev/dma_heap 2>/dev/null | tr '\n' ' ' || echo none)"
+	DMA_LIST="$(find /dev/dma_heap -maxdepth 1 -mindepth 1 2>/dev/null | tr '\n' ' ' || true)"
+	log "DMA-BUF check note: ${DMA_LIST:-none}"
 fi
 
 # QEMU CI smoke-test mode: verify 4Kn mount, vendor artifacts, ELF ABI, rc/xml/idc/vintf, then power off cleanly
@@ -189,7 +190,7 @@ if [ "$SMOKE_MODE" -eq 1 ]; then
 			FAIL=$((FAIL + 1))
 		fi
 	}
-	chk '[ "$LOG_SEC" = "4096" ]' "4Kn logical block size == 4096B"
+	chk "test '$LOG_SEC' = '4096'" "4Kn logical block size == 4096B"
 	chk '[ -d /sysroot/vendor/etc ]' "/vendor mounted and readable"
 	chk '[ -f /sysroot/vendor/etc/fstab.w737 ]' "/vendor/etc/fstab.w737 present"
 	chk '[ -f /sysroot/vendor/etc/init/init.w737.rc ]' "/vendor/etc/init/init.w737.rc present"
@@ -273,4 +274,3 @@ fi
 
 log "Switching root to Android 16 ($INIT_BIN)..."
 exec switch_root /sysroot "$INIT_BIN"
-panic_shell "switch_root failed!"

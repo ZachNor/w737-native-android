@@ -50,8 +50,20 @@ for cand in \
 done
 
 if [ -n "$NDK_BIN" ]; then
-	CXX64="$(find "$NDK_BIN" -maxdepth 1 -name 'aarch64-linux-android*-clang++' | sort -V | tail -n 1 || true)"
-	CXX32="$(find "$NDK_BIN" -maxdepth 1 -name 'armv7a-linux-androideabi*-clang++' | sort -V | tail -n 1 || true)"
+	# Prefer Android 16 (API 36) / Android 15 (API 35) so ELFs stay 100% compatible with A16 QPR2 GSIs
+	CXX64=""
+	CXX32=""
+	for api in 36 35 34; do
+		if [ -x "$NDK_BIN/aarch64-linux-android${api}-clang++" ] && [ -x "$NDK_BIN/armv7a-linux-androideabi${api}-clang++" ]; then
+			CXX64="$NDK_BIN/aarch64-linux-android${api}-clang++"
+			CXX32="$NDK_BIN/armv7a-linux-androideabi${api}-clang++"
+			break
+		fi
+	done
+	if [ -z "$CXX64" ]; then
+		CXX64="$(find "$NDK_BIN" -maxdepth 1 -name 'aarch64-linux-android*-clang++' | sort -V | tail -n 1 || true)"
+		CXX32="$(find "$NDK_BIN" -maxdepth 1 -name 'armv7a-linux-androideabi*-clang++' | sort -V | tail -n 1 || true)"
+	fi
 	if [ ! -x "$CXX64" ] || [ ! -x "$CXX32" ]; then
 		die "NDK clang++ wrappers missing in $NDK_BIN"
 	fi
