@@ -74,6 +74,8 @@ jobs:
         with:
           path: build/vendor-sources
           key: w737-vendor-sources-${{ hashFiles('sources-vendor.lock') }}
+          restore-keys: |
+            w737-vendor-sources-
 
       - name: Fetch & SHA-256 verify pinned vendor open-source tarballs
         run: bash tools/fetch-sources.sh vendor
