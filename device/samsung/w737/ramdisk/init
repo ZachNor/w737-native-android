@@ -263,6 +263,10 @@ fi
 
 # CRITICAL: Bind on-device extracted firmware onto /lib/firmware BEFORE loading any .ko
 if [ -d "$FW_DIR" ]; then
+	if [ -f "$FW_DIR/qcom/sdm850/samsung/w737/qcdxkmsuc850.mbn" ] && [ ! -e "$FW_DIR/qcom/sdm845/a630_zap.mbn" ]; then
+		mkdir -p "$FW_DIR/qcom/sdm845"
+		ln -sf ../sdm850/samsung/w737/qcdxkmsuc850.mbn "$FW_DIR/qcom/sdm845/a630_zap.mbn" 2>/dev/null || true
+	fi
 	mount --bind "$FW_DIR" /lib/firmware 2>/dev/null || true
 	if [ -d /sysroot/vendor/firmware ]; then
 		mount --bind "$FW_DIR" /sysroot/vendor/firmware 2>/dev/null || true

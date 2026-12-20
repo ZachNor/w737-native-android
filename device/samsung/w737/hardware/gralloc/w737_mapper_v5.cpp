@@ -757,6 +757,9 @@ AIMapper g_w737_mapper = {
 extern "C" {
 
 __attribute__((visibility("default")))
+uint32_t ANDROID_HAL_STABLEC_VERSION = AIMAPPER_VERSION_5;
+
+__attribute__((visibility("default")))
 AIMapper_Error AIMapper_loadIMapper(AIMapper** outImplementation) {
     if (!outImplementation) return AIMAPPER_ERROR_BAD_VALUE;
     *outImplementation = &g_w737_mapper;

@@ -27,7 +27,6 @@
         <name>mapper</name>
         <version>5.0</version>
         <interface>
-            <name>mapper</name>
             <instance>w737</instance>
         </interface>
     </hal>

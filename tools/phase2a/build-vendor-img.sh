@@ -140,6 +140,7 @@ readelf -h "$STAGE/lib/hw/mapper.w737.so" | grep -q 'ARM' || die "expected 32-bi
 # Strict LL-NDK isolation + symbol export check on SP-HAL mapper.w737.so (64+32-bit)
 for mlib in "$STAGE/lib64/hw/mapper.w737.so" "$STAGE/lib/hw/mapper.w737.so"; do
 	readelf --dyn-syms "$mlib" | grep -q 'AIMapper_loadIMapper' || die "AIMapper_loadIMapper symbol missing from $mlib"
+	readelf --dyn-syms "$mlib" | grep -q 'ANDROID_HAL_STABLEC_VERSION' || die "ANDROID_HAL_STABLEC_VERSION symbol missing from $mlib"
 	mneed="$(readelf -d "$mlib" 2>/dev/null | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | tr '\n' ' ' || true)"
 	for forbidden in libcutils.so libbinder_ndk.so libc++_shared.so; do
 		case " $mneed " in
@@ -239,8 +240,21 @@ xml_files = [
     stage / "etc/selinux/vendor_mac_permissions.xml",
 ]
 for xf in xml_files:
-    ET.parse(xf)
+    tree = ET.parse(xf)
     print(f"  [XML OK] {xf.relative_to(stage)}")
+    if xf.name == "manifest.xml" and xf.parent.name == "vintf":
+        native_mappers = [
+            hal for hal in tree.getroot().findall("hal")
+            if hal.get("format") == "native" and hal.findtext("name") == "mapper"
+        ]
+        assert len(native_mappers) == 1, "manifest.xml must declare exactly one native mapper HAL"
+        mhal = native_mappers[0]
+        assert mhal.findtext("version") == "5.0", "native mapper HAL must be version 5.0"
+        ifaces = mhal.findall("interface")
+        assert len(ifaces) == 1, "native mapper HAL must have one <interface>"
+        assert ifaces[0].find("name") is None, "native mapper <interface> must NOT contain <name>"
+        instances = [el.text for el in ifaces[0].findall("instance")]
+        assert "w737" in instances, "native mapper <interface> must declare <instance>w737</instance>"
 
 se_vers = (stage / "etc/selinux/plat_sepolicy_vers.txt").read_text(encoding="utf-8").strip()
 assert se_vers == "202504", f"Unexpected plat_sepolicy_vers.txt: {se_vers!r}"

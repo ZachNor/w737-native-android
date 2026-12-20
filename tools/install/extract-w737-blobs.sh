@@ -173,6 +173,8 @@ fi
 chmod 0644 "$W737_FW/msadp"
 ln -sf msadp "$W737_FW/msadp.mdt"
 ln -sf qcdxkmsuc850.mbn "$W737_FW/a630_zap.mbn"
+mkdir -p "$FW_ROOT/qcom/sdm845"
+ln -sf ../sdm850/samsung/w737/qcdxkmsuc850.mbn "$FW_ROOT/qcom/sdm845/a630_zap.mbn"
 printf '  [OK] %-18s %s (from %s)\n' "msadp" "$got_msadp" "$MSADP_DEV"
 
 # Also copy linux-firmware open/redistributable Wi-Fi/BT/GPU files from host Debian if present
