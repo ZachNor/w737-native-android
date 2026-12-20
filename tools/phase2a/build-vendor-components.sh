@@ -781,9 +781,33 @@ fi
 
 find "$AIDL_GEN/src" -name '*.cpp' | sort | wc -l | xargs -I{} printf 'Generated %s AIDL NDK .cpp translation units\n' "{}"
 
+# Extract header-only C++ libbinder_ndk headers (binder_interface_utils.h, etc.) from aospless A16 container
+HOST_UID="${HOST_UID:-$(id -u)}"
+HOST_GID="${HOST_GID:-$(id -g)}"
+AOSPLESS_INC="$WORK_DIR/aospless-inc"
+rm -rf "$AOSPLESS_INC"
+mkdir -p "$AOSPLESS_INC/android"
+docker run --rm \
+	-v "$AOSPLESS_INC:/work/inc" \
+	"$AOSPLESS_IMAGE" \
+	bash -lc '
+		set -euo pipefail
+		found_any=0
+		while IFS= read -r hf; do
+			[ -n "$hf" ] || continue
+			cp -f "$hf" /work/inc/android/
+			found_any=1
+		done < <(find /aospless* /usr -xdev -name "binder_*.h" -type f 2>/dev/null | sort)
+		[ "$found_any" -eq 1 ] || { echo "ERROR: binder_*.h headers not found in aospless container" >&2; exit 1; }
+		echo "Staged C++ libbinder_ndk headers:"
+		ls -1 /work/inc/android/
+		chown -R '"${HOST_UID}:${HOST_GID}"' /work/inc
+	'
+
 # Build static LL-NDK binder shim archive (only resolves symbols missing from NDK stub)
 "$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE \
 	-I"$DEV_DIR/hardware/include" \
+	-I"$AOSPLESS_INC" \
 	-c "$DEV_DIR/hardware/common/w737_binder_shim.cpp" \
 	-o "$WORK_DIR/w737_binder_shim.o"
 "$AR" rcs "$WORK_DIR/libw737_binder_shim.a" "$WORK_DIR/w737_binder_shim.o"
@@ -800,6 +824,7 @@ build_aidl_lib() {
 		obj="$obj_dir/$(basename "$src" .cpp)_$((${#objs[@]})).o"
 		"$CXX64" -std=c++20 -O2 -Wall -Wno-unused-parameter -fPIE \
 			-I"$DEV_DIR/hardware/include" \
+			-I"$AOSPLESS_INC" \
 			-I"$AIDL_GEN/include" \
 			-c "$src" -o "$obj"
 		objs+=("$obj")
@@ -828,6 +853,7 @@ build_aidl_lib "$WORK_DIR/libw737_gfx_aidl.a" "$WORK_DIR/obj-gfx-aidl" "${COMMON
 # 8a. Software AIDL KeyMint V4 + SecureClock V1 + SharedSecret V1 + Gatekeeper V1
 "$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
 	-I"$DEV_DIR/hardware/include" \
+	-I"$AOSPLESS_INC" \
 	-I"$AIDL_GEN/include" \
 	-I"$CROSS_PREFIX/include" \
 	"$DEV_DIR/hardware/keymint/w737_keymint_service.cpp" \
@@ -843,6 +869,7 @@ normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.security.keymint-s
 # 8b. Native AIDL Graphics Allocator V2 Service
 "$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
 	-I"$DEV_DIR/hardware/include" \
+	-I"$AOSPLESS_INC" \
 	-I"$AIDL_GEN/include" \
 	"$DEV_DIR/hardware/gralloc/w737_allocator_service.cpp" \
 	"$WORK_DIR/libw737_gfx_aidl.a" \
@@ -856,6 +883,7 @@ normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.graphics.allocator
 # 8c. Native Stable-C IMapper V5 SP-HAL (64-bit & 32-bit, zero binder/cutils deps)
 "$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIC -shared -static-libstdc++ \
 	-I"$DEV_DIR/hardware/include" \
+	-I"$AOSPLESS_INC" \
 	-I"$AIDL_GEN/include" \
 	"$DEV_DIR/hardware/gralloc/w737_mapper_v5.cpp" \
 	-llog \
@@ -865,6 +893,7 @@ normalize_needed_versions "$STAGE_DIR/lib64/hw/mapper.w737.so"
 
 "$CXX32" -std=c++20 -O2 -Wall -Wextra -Werror -fPIC -shared -static-libstdc++ \
 	-I"$DEV_DIR/hardware/include" \
+	-I"$AOSPLESS_INC" \
 	-I"$AIDL_GEN/include" \
 	"$DEV_DIR/hardware/gralloc/w737_mapper_v5.cpp" \
 	-llog \
@@ -872,7 +901,7 @@ normalize_needed_versions "$STAGE_DIR/lib64/hw/mapper.w737.so"
 strip_and_fix_soname "$STAGE_DIR/lib/hw/mapper.w737.so" "mapper.w737.so"
 normalize_needed_versions "$STAGE_DIR/lib/hw/mapper.w737.so"
 
-rm -rf "$AIDL_GEN" "$WORK_DIR/obj-km-aidl" "$WORK_DIR/obj-gfx-aidl" \
+rm -rf "$AIDL_GEN" "$AOSPLESS_INC" "$WORK_DIR/obj-km-aidl" "$WORK_DIR/obj-gfx-aidl" \
 	"$WORK_DIR/libw737_keymint_aidl.a" "$WORK_DIR/libw737_gfx_aidl.a" \
 	"$WORK_DIR/w737_binder_shim.o" "$WORK_DIR/libw737_binder_shim.a"
 
