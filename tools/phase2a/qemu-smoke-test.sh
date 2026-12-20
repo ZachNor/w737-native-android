@@ -70,6 +70,7 @@ timeout --foreground 120 qemu-system-aarch64 \
 	-cpu max \
 	-smp 2 \
 	-m 2048 \
+	-nic none \
 	-nographic \
 	-no-reboot \
 	-kernel "$IMAGE_EFI" \
