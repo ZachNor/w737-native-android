@@ -694,49 +694,90 @@ AIDL_GEN="$WORK_DIR/aidl-gen"
 rm -rf "$AIDL_GEN"
 mkdir -p "$AIDL_GEN/include" "$AIDL_GEN/src"
 
-HOST_UID="$(id -u)"
-HOST_GID="$(id -g)"
-docker run --rm \
-	-v "$DEV_DIR/hardware/aidl:/work/aidl:ro" \
-	-v "$AIDL_GEN:/work/gen" \
-	"$AOSPLESS_IMAGE" \
-	bash -lc '
-		set -euo pipefail
-		AIDL_BIN="$(command -v aidl || find /usr /opt /aospless* -name aidl -type f -executable 2>/dev/null | head -n 1 || true)"
-		if [ -z "$AIDL_BIN" ]; then
-			echo "ERROR: aidl binary not found inside aospless container" >&2
-			exit 1
-		fi
-		echo "Using AIDL compiler: $AIDL_BIN ($("$AIDL_BIN" --version 2>&1 || true))"
-		MIN_SDK_FLAG=""
-		if "$AIDL_BIN" --help 2>&1 | grep -q -- "--min_sdk_version"; then
-			MIN_SDK_FLAG="--min_sdk_version=35"
-		fi
-		gen_pkg() {
-			local pkg="$1"
-			local ver="$2"
-			mapfile -t files < <(find "/work/aidl/$pkg" -maxdepth 1 -name "*.aidl" | sort)
-			[ "${#files[@]}" -gt 0 ] || { echo "No .aidl files in $pkg" >&2; exit 1; }
-			"$AIDL_BIN" \
-				--lang=ndk \
-				--structured \
-				--stability=vintf \
-				--version="$ver" \
-				${MIN_SDK_FLAG:+$MIN_SDK_FLAG} \
-				-I/work/aidl \
-				-h /work/gen/include \
-				-o /work/gen/src \
-				"${files[@]}"
-		}
-		gen_pkg android/hardware/common 2
-		gen_pkg android/hardware/graphics/common 5
-		gen_pkg android/hardware/graphics/allocator 2
-		gen_pkg android/hardware/security/secureclock 1
-		gen_pkg android/hardware/security/sharedsecret 1
-		gen_pkg android/hardware/security/keymint 4
-		gen_pkg android/hardware/gatekeeper 1
-		chown -R '"${HOST_UID}:${HOST_GID}"' /work/gen
-	'
+HOST_AIDL="$(find /usr/local/lib/android/sdk/build-tools -maxdepth 2 -name aidl -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+if [ -x "$HOST_AIDL" ] && "$HOST_AIDL" --help 2>&1 | grep -q 'ndk'; then
+	printf 'Using host Android SDK AIDL compiler: %s\n' "$HOST_AIDL"
+	HELP_TXT="$("$HOST_AIDL" --help 2>&1 || true)"
+	MIN_SDK_FLAG=""
+	if printf '%s\n' "$HELP_TXT" | grep -q -- '--min_sdk_version'; then
+		MIN_SDK_FLAG="--min_sdk_version=35"
+	fi
+	HDR_FLAG="-h"
+	if printf '%s\n' "$HELP_TXT" | grep -q -- '--header_out'; then
+		HDR_FLAG="--header_out"
+	fi
+	gen_pkg_host() {
+		local pkg="$1"
+		local ver="$2"
+		local files=()
+		while IFS= read -r f; do files+=("$f"); done < <(find "$DEV_DIR/hardware/aidl/$pkg" -maxdepth 1 -name '*.aidl' | sort)
+		[ "${#files[@]}" -gt 0 ] || die "No .aidl files in $pkg"
+		"$HOST_AIDL" \
+			--lang=ndk \
+			--structured \
+			--stability=vintf \
+			--version="$ver" \
+			${MIN_SDK_FLAG:+$MIN_SDK_FLAG} \
+			-I"$DEV_DIR/hardware/aidl" \
+			"$HDR_FLAG" "$AIDL_GEN/include" \
+			-o "$AIDL_GEN/src" \
+			"${files[@]}"
+	}
+	gen_pkg_host android/hardware/common 2
+	gen_pkg_host android/hardware/graphics/common 5
+	gen_pkg_host android/hardware/graphics/allocator 2
+	gen_pkg_host android/hardware/security/secureclock 1
+	gen_pkg_host android/hardware/security/sharedsecret 1
+	gen_pkg_host android/hardware/security/keymint 4
+	gen_pkg_host android/hardware/gatekeeper 1
+else
+	printf 'Host SDK aidl (%s) lacks --lang=ndk; probing aospless container...\n' "${HOST_AIDL:-none}"
+	HOST_UID="$(id -u)"
+	HOST_GID="$(id -g)"
+	docker run --rm \
+		-v "$DEV_DIR/hardware/aidl:/work/aidl:ro" \
+		-v "$AIDL_GEN:/work/gen" \
+		"$AOSPLESS_IMAGE" \
+		bash -lc '
+			set -euo pipefail
+			AIDL_BIN="$(command -v aidl || find / -xdev \( -name aidl -o -name aidl-cpp \) -type f -executable 2>/dev/null | head -n 1 || true)"
+			if [ -z "$AIDL_BIN" ]; then
+				echo "ERROR: aidl binary not found inside aospless container or host SDK (--lang=ndk)" >&2
+				echo "Container /aospless_arm64 contents:" >&2
+				find /aospless_arm64 -maxdepth 3 >&2 || true
+				exit 1
+			fi
+			echo "Using container AIDL compiler: $AIDL_BIN"
+			MIN_SDK_FLAG=""
+			if "$AIDL_BIN" --help 2>&1 | grep -q -- "--min_sdk_version"; then
+				MIN_SDK_FLAG="--min_sdk_version=35"
+			fi
+			gen_pkg() {
+				local pkg="$1"
+				local ver="$2"
+				mapfile -t files < <(find "/work/aidl/$pkg" -maxdepth 1 -name "*.aidl" | sort)
+				[ "${#files[@]}" -gt 0 ] || { echo "No .aidl files in $pkg" >&2; exit 1; }
+				"$AIDL_BIN" \
+					--lang=ndk \
+					--structured \
+					--stability=vintf \
+					--version="$ver" \
+					${MIN_SDK_FLAG:+$MIN_SDK_FLAG} \
+					-I/work/aidl \
+					-h /work/gen/include \
+					-o /work/gen/src \
+					"${files[@]}"
+			}
+			gen_pkg android/hardware/common 2
+			gen_pkg android/hardware/graphics/common 5
+			gen_pkg android/hardware/graphics/allocator 2
+			gen_pkg android/hardware/security/secureclock 1
+			gen_pkg android/hardware/security/sharedsecret 1
+			gen_pkg android/hardware/security/keymint 4
+			gen_pkg android/hardware/gatekeeper 1
+			chown -R '"${HOST_UID}:${HOST_GID}"' /work/gen
+		'
+fi
 
 find "$AIDL_GEN/src" -name '*.cpp' | sort | wc -l | xargs -I{} printf 'Generated %s AIDL NDK .cpp translation units\n' "{}"
 
