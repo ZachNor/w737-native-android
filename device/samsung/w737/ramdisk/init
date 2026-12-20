@@ -3,7 +3,7 @@
 #
 # Responsibilities:
 #   1. Mount early pseudo-filesystems (/proc, /sys, /dev, /sys/fs/pstore, configfs).
-#   2. Locate the 4Kn W737_ANDROID store partition (or QEMU 4Kn virtio disk).
+#   2. Locate the dedicated 4Kn W737_A16 store partition (or QEMU 4Kn virtio disk).
 #   3. Mount system.img (ro), vendor.img (ro), userdata.img (rw), and bind-mount
 #      on-device extracted /vendor/firmware onto /lib/firmware BEFORE probing drivers.
 #   4. Load Phase 1 kernel modules in strict firmware-safe order (display -> rproc ->
@@ -50,15 +50,46 @@ for tok in $CMDLINE; do
 	esac
 done
 
+find_by_label() {
+	want="$1"
+	blkid 2>/dev/null | sed -n "s/^\([^:]*\):.*LABEL=\"${want}\".*/\1/p" | head -n 1
+}
+
+find_by_uuid() {
+	want="$1"
+	blkid 2>/dev/null | sed -n "s/^\([^:]*\):.*UUID=\"${want}\".*/\1/p" | head -n 1
+}
+
+find_by_partlabel() {
+	want="$1"
+	for uev in /sys/class/block/*/uevent; do
+		[ -r "$uev" ] || continue
+		pname="$(sed -n 's/^PARTNAME=//p' "$uev" | head -n 1)"
+		if [ "$pname" = "$want" ]; then
+			bdev="${uev%/uevent}"
+			bname="${bdev##*/}"
+			if [ -b "/dev/$bname" ]; then
+				printf '/dev/%s\n' "$bname"
+				return 0
+			fi
+		fi
+	done
+	blkid 2>/dev/null | sed -n "s/^\([^:]*\):.*PARTLABEL=\"${want}\".*/\1/p" | head -n 1
+}
+
 resolve_store_dev() {
 	if [ -n "$STORE_DEV" ]; then
 		case "$STORE_DEV" in
 		LABEL=*)
-			blkid -L "${STORE_DEV#LABEL=}" 2>/dev/null || true
+			find_by_label "${STORE_DEV#LABEL=}"
+			return
+			;;
+		PARTLABEL=*)
+			find_by_partlabel "${STORE_DEV#PARTLABEL=}"
 			return
 			;;
 		UUID=*)
-			blkid -U "${STORE_DEV#UUID=}" 2>/dev/null || true
+			find_by_uuid "${STORE_DEV#UUID=}"
 			return
 			;;
 		/dev/*)
@@ -67,18 +98,25 @@ resolve_store_dev() {
 			;;
 		esac
 	fi
-	# Default discovery: W737_ANDROID label first, then QEMU /dev/vda1 / /dev/vda
-	found="$(blkid -L W737_ANDROID 2>/dev/null || true)"
+	# Default discovery: strictly W737_A16 (never W737_ANDROID, which belongs to Debian v1)
+	found="$(find_by_label W737_A16)"
 	if [ -n "$found" ] && [ -b "$found" ]; then
 		printf '%s\n' "$found"
 		return
 	fi
-	for cand in /dev/vda1 /dev/vda; do
-		if [ -b "$cand" ]; then
-			printf '%s\n' "$cand"
-			return
-		fi
-	done
+	found="$(find_by_partlabel W737_A16)"
+	if [ -n "$found" ] && [ -b "$found" ]; then
+		printf '%s\n' "$found"
+		return
+	fi
+	if [ "$SMOKE_MODE" -eq 1 ]; then
+		for cand in /dev/vda1 /dev/vda; do
+			if [ -b "$cand" ]; then
+				printf '%s\n' "$cand"
+				return
+			fi
+		done
+	fi
 }
 
 # Wait up to 15s for UFS / virtio-blk 4Kn storage to settle
@@ -93,7 +131,7 @@ while [ "$i" -lt 30 ]; do
 	sleep 0.5
 done
 
-[ -n "$DEV" ] || panic_shell "Could not locate W737_ANDROID block device!"
+[ -n "$DEV" ] || panic_shell "Could not locate W737_A16 block device!"
 
 # Verify 4Kn logical sector size
 BASE_BLK="$(basename "$DEV" | sed 's/p*[0-9]*$//')"

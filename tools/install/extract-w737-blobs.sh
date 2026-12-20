@@ -4,8 +4,8 @@
 #
 # SAFETY INVARIANTS:
 #   - Runs ONLY on the tablet during installation (never in CI; zero blobs in Git).
-#   - Mounts Windows 11 C: (/dev/sda3, unencrypted NTFS) STRICTLY READ-ONLY (-o ro).
-#   - Reads msadp (262,144 B) from /dev/sde6 STRICTLY READ-ONLY (never writes sdb..sdf).
+#   - Mounts Windows 11 C: (HCTL 0:0:0:0 part 3, unencrypted NTFS) STRICTLY READ-ONLY (-o ro).
+#   - Reads msadp (262,144 B) from HCTL 0:0:0:4 PARTLABEL=MSADP STRICTLY READ-ONLY.
 #   - Verifies EVERY extracted firmware file against the pinned SHA-256 hashes
 #     recorded in docs/PHASE05_LIVE_REPORT.md.
 #
@@ -14,10 +14,10 @@
 set -euo pipefail
 export LC_ALL=C
 
-OUT_BASE="${1:-/mnt/w737-android/android}"
+OUT_BASE="${1:-/mnt/w737-a16/android}"
 HARVEST_TAR="${2:-}"
-WIN_DEV="${W737_WIN_DEV:-/dev/sda3}"
-MSADP_DEV="${W737_MSADP_DEV:-/dev/sde6}"
+WIN_DEV="${W737_WIN_DEV:-}"
+MSADP_DEV="${W737_MSADP_DEV:-}"
 LEGACY_ROOT="${W737_LEGACY_ROOT:-/}"
 
 die() {
@@ -25,9 +25,80 @@ die() {
 	exit 1
 }
 
+find_lun_disk() {
+	local target_hctl="$1"
+	local d
+	for d in /sys/block/sd*; do
+		[ -e "$d/device" ] || continue
+		if [ "$(basename "$(readlink -f "$d/device")")" = "$target_hctl" ]; then
+			printf '/dev/%s\n' "$(basename "$d")"
+			return 0
+		fi
+	done
+	return 1
+}
+
+parent_hctl_of_part() {
+	local part_dev="$1"
+	local base="${part_dev#/dev/}"
+	local pkname
+	[ -r "/sys/class/block/$base/partition" ] || return 1
+	pkname="$(basename "$(readlink -f "/sys/class/block/$base/..")")"
+	basename "$(readlink -f "/sys/block/$pkname/device")"
+}
+
+resolve_win_dev() {
+	if [ -n "$WIN_DEV" ]; then
+		WIN_DEV="$(readlink -f "$WIN_DEV")"
+	else
+		local lun0
+		lun0="$(find_lun_disk "0:0:0:0" || true)"
+		[ -n "$lun0" ] || die "cannot locate UFS LUN 0 (SCSI HCTL 0:0:0:0)"
+		WIN_DEV="${lun0}3"
+	fi
+	[ -b "$WIN_DEV" ] || die "Windows partition not found: $WIN_DEV"
+	local base hctl partn fstype
+	base="${WIN_DEV#/dev/}"
+	partn="$(cat "/sys/class/block/$base/partition" 2>/dev/null || true)"
+	hctl="$(parent_hctl_of_part "$WIN_DEV" || true)"
+	fstype="$(blkid -s TYPE -o value "$WIN_DEV" 2>/dev/null || true)"
+	[ "$hctl" = "0:0:0:0" ] || die "SAFETY ABORT: Windows partition $WIN_DEV has HCTL '$hctl' (expected 0:0:0:0)"
+	[ "$partn" = "3" ] || die "SAFETY ABORT: Windows partition $WIN_DEV is partition '$partn' (expected 3)"
+	[ "$fstype" = "ntfs" ] || die "SAFETY ABORT: Windows partition $WIN_DEV filesystem is '$fstype' (expected ntfs)"
+}
+
+resolve_msadp_dev() {
+	if [ -n "$MSADP_DEV" ]; then
+		MSADP_DEV="$(readlink -f "$MSADP_DEV")"
+	else
+		local lun4 lun4_base uev pname pbase plbl
+		lun4="$(find_lun_disk "0:0:0:4" || true)"
+		[ -n "$lun4" ] || die "cannot locate UFS LUN 4 (SCSI HCTL 0:0:0:4)"
+		lun4_base="${lun4#/dev/}"
+		for uev in "/sys/block/$lun4_base/$lun4_base"*/uevent; do
+			[ -r "$uev" ] || continue
+			pname="$(sed -n 's/^PARTNAME=//p' "$uev" | head -n 1 | tr '[:upper:]' '[:lower:]')"
+			pbase="$(basename "${uev%/uevent}")"
+			if [ "$pname" = "msadp" ]; then
+				MSADP_DEV="/dev/$pbase"
+				break
+			fi
+			plbl="$(blkid -s PARTLABEL -o value "/dev/$pbase" 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)"
+			if [ "$plbl" = "msadp" ]; then
+				MSADP_DEV="/dev/$pbase"
+				break
+			fi
+		done
+	fi
+	[ -n "$MSADP_DEV" ] && [ -b "$MSADP_DEV" ] || die "cannot locate MSADP partition on UFS LUN 4 (HCTL 0:0:0:4)"
+	local hctl
+	hctl="$(parent_hctl_of_part "$MSADP_DEV" || true)"
+	[ "$hctl" = "0:0:0:4" ] || die "SAFETY ABORT: MSADP partition $MSADP_DEV has HCTL '$hctl' (expected 0:0:0:4)"
+}
+
 [ "$(id -u)" -eq 0 ] || die "must run as root on the Galaxy Book2 tablet"
-[ -b "$WIN_DEV" ] || die "Windows partition not found: $WIN_DEV"
-[ -b "$MSADP_DEV" ] || die "msadp partition not found: $MSADP_DEV"
+resolve_win_dev
+resolve_msadp_dev
 
 FW_ROOT="$OUT_BASE/firmware"
 W737_FW="$FW_ROOT/qcom/sdm850/samsung/w737"
@@ -64,7 +135,7 @@ esac
 DRIVER_REPO="$WIN_MNT/Windows/System32/DriverStore/FileRepository"
 [ -d "$DRIVER_REPO" ] || die "Windows DriverStore not found at $DRIVER_REPO"
 
-printf '=== [2/4] Extracting 11 DriverStore blobs + sde6 msadp & verifying SHA-256 ===\n'
+printf '=== [2/4] Extracting 11 DriverStore blobs + LUN 4 MSADP (%s) & verifying SHA-256 ===\n' "$MSADP_DEV"
 declare -A EXPECTED_SHA=(
 	["ipa_fws.elf"]="c3ebf4d6191a09d661ad3ea7c0dde823f13765c93d9d22f5d6d56f1ef670a39a"
 	["qcadsp850.mbn"]="852a27951da525bb5988551bdcb35558750f3ef3d251d217b3a8d336d58a8254"
@@ -92,7 +163,7 @@ for fname in "${!EXPECTED_SHA[@]}"; do
 	printf '  [OK] %-18s %s\n' "$fname" "$got"
 done
 
-# Extract msadp (262,144 bytes) read-only from /dev/sde6
+# Extract msadp (262,144 bytes) read-only from HCTL 0:0:0:4 PARTLABEL=MSADP
 dd if="$MSADP_DEV" of="$W737_FW/msadp" bs=4096 count=64 status=none
 got_msadp="$(sha256sum "$W737_FW/msadp" | awk '{print $1}')"
 if [ "$got_msadp" != "$MSADP_SHA" ]; then

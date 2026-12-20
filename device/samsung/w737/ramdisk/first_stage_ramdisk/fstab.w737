@@ -2,7 +2,7 @@
 # Target UFS KLUDG4U1EA uses 4096-byte native logical/physical sectors (4Kn).
 #
 # In Phase 2A UEFI boot, /init in the first-stage ramdisk mounts the 4Kn images
-# (system.img, vendor.img, userdata.img) from W737_ANDROID and bind-mounts the
+# (system.img, vendor.img, userdata.img) from W737_A16 and bind-mounts the
 # on-device extracted firmware before switching root to /system/bin/init.
 # Entries below are consumed by Android init (fs_mgr) for post-fs-data & zram.
 

@@ -4,24 +4,28 @@
 
 .DESCRIPTION
     Hard-locked by code to REFUSE any write/format/partition operation on:
-      - /dev/sda1 .. /dev/sda4 (Windows 11 ESP, MSR, C:, WinRE)
-      - /dev/sdb .. /dev/sdf   (5 UFS Firmware / TZ / XBL / Modem EFS LUNs)
+      - Any UFS LUN with SCSI HCTL != 0:0:0:0 (all firmware / TZ / XBL / Modem EFS LUNs 1..5)
+      - HCTL 0:0:0:0 partitions 1..4 (Windows 11 ESP, MSR, C:, WinRE)
+      - HCTL 0:0:0:0 partition 5 (W737A_EFI — boot file staging only, never formatted)
+      - HCTL 0:0:0:0 partition 6 / active '/' rootfs (Debian v1 labeled W737_ANDROID)
     Preserves the Windows 11 GRUB entry and keeps Debian v1 as GRUB default=0.
-    Runs tools/install/extract-w737-blobs.sh on-device (mounting Windows sda3 read-only),
-    stages Kernel 6.12.107 (PE64-verified) + Android 16 initramfs + 4Kn vendor.img +
-    user-selected Android 16 ARM64 GSI (LineageOS 23.2 / Google AOSP 16 QPR2) onto
-    W737_ANDROID (>= 20 GiB, 4Kn), and arms a safe one-shot GRUB next_entry.
+    Runs tools/install/extract-w737-blobs.sh on-device (mounting Windows HCTL 0:0:0:0
+    part 3 read-only and reading MSADP from HCTL 0:0:0:4), stages Kernel 6.12.107
+    (PE64-verified) + Android 16 initramfs + 4Kn vendor.img + Android 16 ARM64 GSI
+    onto dedicated partition W737_A16 (part >= 7, >= 20 GiB, 4Kn), and arms a safe
+    one-shot GRUB next_entry.
 
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File tools\install\install-phase2a-android.ps1 -GsiPath C:\path\to\lineage-23.2-arm64-ab.img
-    powershell -ExecutionPolicy Bypass -File tools\install\install-phase2a-android.ps1 -DryRun
+    powershell -ExecutionPolicy Bypass -File tools\install\install-phase2a-android.ps1 -GsiPath C:\Users\ASUS\Downloads\w737-gsi\LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img -AndroidPartNum 7
+    powershell -ExecutionPolicy Bypass -File tools\install\install-phase2a-android.ps1 -DryRun -AndroidPartNum 7
 #>
 
 [CmdletBinding()]
 param(
     [string]$HostAlias = 'w737',
     [string]$Repo = 'ZachNor/w737-native-android',
-    [string]$AndroidPartition = '/dev/sda7',
+    [int]$AndroidPartNum = 7,
+    [string]$AndroidPartition = '',
     [string]$GsiPath = '',
     [string]$GsiSha256 = '',
     [switch]$DryRun,
@@ -32,10 +36,14 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# --- HARD-CODED WINDOWS 11 & UFS FIRMWARE SAFETY GUARDRAIL (CANNOT BE BYPASSED) ---
-$ForbiddenPartitionPattern = '^/dev/(sda[1-4]|sd[b-f][0-9]*)$'
-if ($AndroidPartition -match $ForbiddenPartitionPattern -or $AndroidPartition -notmatch '^/dev/sda([6-9]|[1-9][0-9])$') {
-    throw "SAFETY REFUSAL: Target '$AndroidPartition' is forbidden! Windows 11 (sda1..sda4) and UFS firmware LUNs (sdb..sdf) are hard-locked protected. Target must be /dev/sda6 or higher (e.g. /dev/sda7 labeled W737_ANDROID)."
+# --- HARD-CODED WINDOWS 11, DEBIAN V1 & UFS FIRMWARE SAFETY GUARDRAILS (CANNOT BE BYPASSED) ---
+if ($AndroidPartNum -lt 7) {
+    throw "SAFETY REFUSAL: -AndroidPartNum '$AndroidPartNum' is forbidden! Partitions 1..4 are Windows 11/WinRE, 5 is W737A_EFI, and 6 is active Debian v1 (W737_ANDROID). Target must be partition 7 or higher on HCTL 0:0:0:0."
+}
+if (-not [string]::IsNullOrWhiteSpace($AndroidPartition)) {
+    if ($AndroidPartition -notmatch '^/dev/sd[a-z]+([7-9]|[1-9][0-9])$') {
+        throw "SAFETY REFUSAL: Target '$AndroidPartition' is forbidden! Partitions 1..6 (Windows, W737A_EFI, Debian v1 W737_ANDROID) and non-partition LUNs are hard-locked protected. Target must be partition 7 or higher on HCTL 0:0:0:0 (prefer -AndroidPartNum 7)."
+    }
 }
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -194,12 +202,16 @@ print(" ".join(parts))
     throw "Pass -GsiPath <path-to-Android16-ARM64-GSI.img> (e.g. MisterZtr/LineageOS_gsi 23.2 or Google AOSP 16 QPR2 GSI)."
 }
 
+$TargetLabelDesc = if ([string]::IsNullOrWhiteSpace($AndroidPartition)) { "HCTL 0:0:0:0 part $AndroidPartNum (auto-mapped, label W737_A16)" } else { "$AndroidPartition (verified HCTL 0:0:0:0 part >= 7, label W737_A16)" }
+
 Write-Host ""
-Write-Host "=== WINDOWS 11 & UFS FIRMWARE PROTECTION SUMMARY ===" -ForegroundColor Yellow
-Write-Host "  HARD-LOCKED UNTOUCHED : /dev/sda1..sda4 (Windows 11) — mounted READ-ONLY only for blob copy"
-Write-Host "  HARD-LOCKED UNTOUCHED : /dev/sdb..sdf (5 UFS firmware/EFS LUNs) — read-only dd of sde6 msadp only"
+Write-Host "=== WINDOWS 11, DEBIAN V1 & UFS FIRMWARE PROTECTION SUMMARY ===" -ForegroundColor Yellow
+Write-Host "  HARD-LOCKED UNTOUCHED : HCTL 0:0:0:0 part 1..4 (Windows 11) — mounted READ-ONLY only for blob copy"
+Write-Host "  HARD-LOCKED UNTOUCHED : HCTL 0:0:0:0 part 5 (W737A_EFI) — boot file staging only (never formatted)"
+Write-Host "  HARD-LOCKED UNTOUCHED : HCTL 0:0:0:0 part 6 / active / (Debian v1, W737_ANDROID) — NEVER TOUCHED"
+Write-Host "  HARD-LOCKED UNTOUCHED : HCTL != 0:0:0:0 (UFS firmware/EFS LUNs 1..5) — read-only dd of HCTL 0:0:0:4 MSADP only"
 Write-Host "  GRUB Windows 11 Entry : PRESERVED intact; Debian v1 REMAINS default=0"
-Write-Host "  Target Android Store  : $AndroidPartition (must be >= 20 GiB, 4096B sector/block)"
+Write-Host "  Target Android 16     : $TargetLabelDesc (>= 20 GiB, 4096B sector/block)"
 Write-Host "  Boot Mode             : One-shot GRUB next_entry with permanent efi=noruntime"
 
 if ($DryRun) {
@@ -209,36 +221,77 @@ if ($DryRun) {
 }
 
 if (-not $Yes) {
-    $ans = Read-Host "Proceed to extract blobs on-device and install Phase 2A Android 16 Alpha onto $AndroidPartition (type YES)"
+    $ans = Read-Host "Proceed to extract blobs on-device and install Phase 2A Android 16 Alpha onto $TargetLabelDesc (type YES)"
     if ($ans -ne 'YES') {
         Write-Host "Aborted by user." -ForegroundColor Yellow
         exit 0
     }
 }
 
-Write-Host "=== [3/6] Verifying target partition safety & 4Kn FAT32 grubenv on $HostAlias ===" -ForegroundColor Cyan
+Write-Host "=== [3/6] Verifying HCTL 0:0:0:0 target safety & 4Kn FAT32 grubenv on $HostAlias ===" -ForegroundColor Cyan
 $remoteCheck = @"
 set -euo pipefail
-TARGET="$AndroidPartition"
-case "`$TARGET" in
-  /dev/sda[1-4]|/dev/sd[b-f]*)
-    echo "SAFETY ABORT: forbidden device `$TARGET" >&2; exit 1 ;;
-  /dev/sda[6-9]|/dev/sda[1-9][0-9]) ;;
-  *)
-    echo "SAFETY ABORT: unexpected device `$TARGET" >&2; exit 1 ;;
-esac
-[ -b "`$TARGET" ] || { echo "ERROR: `$TARGET does not exist. Create >=20GiB W737_ANDROID partition on free space after sda6 first." >&2; exit 1; }
+PART_NUM="$AndroidPartNum"
+EXPLICIT_TARGET="$AndroidPartition"
+
+LUN0_DISK=""
+for d in /sys/block/sd*; do
+  [ -e "`$d/device" ] || continue
+  if [ "`$(basename "`$(readlink -f "`$d/device")")" = "0:0:0:0" ]; then
+    LUN0_DISK="/dev/`$(basename "`$d")"
+    break
+  fi
+done
+[ -n "`$LUN0_DISK" ] && [ -b "`$LUN0_DISK" ] || { echo "ERROR: Could not locate UFS LUN 0 (SCSI HCTL 0:0:0:0)" >&2; exit 1; }
+
+ROOT_DEV="`$(readlink -f "`$(findmnt -no SOURCE /)")"
+EFI_DEV="`$(readlink -f "`$(findmnt -no SOURCE /boot/efi)")"
+EFI_BASE="`${EFI_DEV#/dev/}"
+EFI_PARTN="`$(cat "/sys/class/block/`$EFI_BASE/partition" 2>/dev/null || true)"
+EFI_PKNAME="`$(basename "`$(readlink -f "/sys/class/block/`$EFI_BASE/..")")"
+EFI_HCTL="`$(basename "`$(readlink -f "/sys/block/`$EFI_PKNAME/device")")"
+EFI_LABEL="`$(blkid -s LABEL -o value "`$EFI_DEV" 2>/dev/null || true)"
+[ "`$EFI_HCTL" = "0:0:0:0" ] || { echo "SAFETY ABORT: /boot/efi HCTL=`$EFI_HCTL (expected 0:0:0:0)" >&2; exit 1; }
+[ "`$EFI_PARTN" = "5" ] || { echo "SAFETY ABORT: /boot/efi partition=`$EFI_PARTN (expected 5)" >&2; exit 1; }
+[ "`$EFI_LABEL" = "W737A_EFI" ] || { echo "SAFETY ABORT: /boot/efi LABEL='`$EFI_LABEL' (expected W737A_EFI)" >&2; exit 1; }
+[ -f /boot/efi/w737-android-ufs.marker ] || { echo "SAFETY ABORT: /boot/efi/w737-android-ufs.marker missing" >&2; exit 1; }
+[ "`$(blockdev --getss "`$EFI_DEV")" = "4096" ] || { echo "ERROR: `$EFI_DEV is not 4Kn" >&2; exit 1; }
+
+if [ -n "`$EXPLICIT_TARGET" ]; then
+  TARGET="`$(readlink -f "`$EXPLICIT_TARGET")"
+else
+  TARGET="`${LUN0_DISK}`${PART_NUM}"
+fi
+[ -b "`$TARGET" ] || { echo "ERROR: `$TARGET does not exist. Create >=20GiB partition `$PART_NUM on `$LUN0_DISK (HCTL 0:0:0:0) after part 6 first." >&2; exit 1; }
+
+T_BASE="`${TARGET#/dev/}"
+[ -r "/sys/class/block/`$T_BASE/partition" ] || { echo "SAFETY ABORT: `$TARGET is not a partition" >&2; exit 1; }
+T_PARTN="`$(cat "/sys/class/block/`$T_BASE/partition")"
+T_PKNAME="`$(basename "`$(readlink -f "/sys/class/block/`$T_BASE/..")")"
+T_HCTL="`$(basename "`$(readlink -f "/sys/block/`$T_PKNAME/device")")"
+T_MNT="`$(findmnt -no TARGET "`$TARGET" 2>/dev/null || true)"
+T_LBL="`$(blkid -s LABEL -o value "`$TARGET" 2>/dev/null || true)"
+T_PLBL="`$(blkid -s PARTLABEL -o value "`$TARGET" 2>/dev/null || true)"
+
+[ "`$T_HCTL" = "0:0:0:0" ] || { echo "SAFETY ABORT: `$TARGET is on HCTL=`$T_HCTL (expected 0:0:0:0)" >&2; exit 1; }
+[ "`$T_PARTN" -ge 7 ] || { echo "SAFETY ABORT: `$TARGET is partition `$T_PARTN (parts 1..6 protected: Windows, W737A_EFI, Debian v1)" >&2; exit 1; }
+[ "`$TARGET" != "`$ROOT_DEV" ] && [ "`$TARGET" != "`$EFI_DEV" ] || { echo "SAFETY ABORT: `$TARGET is active `/` or `/boot/efi`" >&2; exit 1; }
+[ "`$T_MNT" != "/" ] && [ "`$T_MNT" != "/boot/efi" ] || { echo "SAFETY ABORT: `$TARGET is mounted on `$T_MNT" >&2; exit 1; }
+[ "`$T_LBL" != "W737_ANDROID" ] && [ "`$T_PLBL" != "W737_ANDROID" ] || { echo "SAFETY ABORT: `$TARGET carries Debian v1 label W737_ANDROID" >&2; exit 1; }
+[ "`$T_LBL" != "W737A_EFI" ] && [ "`$T_PLBL" != "W737A_EFI" ] || { echo "SAFETY ABORT: `$TARGET carries EFI label W737A_EFI" >&2; exit 1; }
+
 SZ_BYTES="`$(blockdev --getsize64 "`$TARGET")"
 SZ_GIB="`$((SZ_BYTES / 1024 / 1024 / 1024))"
-echo "Target `$TARGET size: `${SZ_GIB} GiB"
+echo "Resolved target `$TARGET (HCTL=`$T_HCTL part=`$T_PARTN, size=`${SZ_GIB} GiB, rootfs=`$ROOT_DEV, efi=`$EFI_DEV)"
 [ "`$SZ_GIB" -ge 20 ] || { echo "ERROR: `$TARGET is `${SZ_GIB} GiB (need >= 20 GiB)" >&2; exit 1; }
-[ "`$(blockdev --getss /dev/sda5)" = "4096" ] || { echo "ERROR: sda5 is not 4Kn" >&2; exit 1; }
+[ "`$(blockdev --getss "`$TARGET")" = "4096" ] || { echo "ERROR: `$TARGET is not 4Kn" >&2; exit 1; }
+
 ENV_FILE="/boot/efi/EFI/BOOT/grubenv"
 [ -f "`$ENV_FILE" ] || grub-editenv "`$ENV_FILE" create
 grub-editenv "`$ENV_FILE" set w737_p2_chk=ok
 grub-editenv "`$ENV_FILE" list | grep -qx 'w737_p2_chk=ok'
 grub-editenv "`$ENV_FILE" unset w737_p2_chk
-mkdir -p /tmp/w737-phase2a-stage /mnt/w737-android
+mkdir -p /tmp/w737-phase2a-stage /mnt/w737-a16
 echo "REMOTE_SAFETY_OK"
 "@
 Invoke-RemoteBash -ScriptText $remoteCheck -UseSudo
@@ -249,26 +302,67 @@ if ($LASTEXITCODE -ne 0) { throw "scp staging upload failed." }
 & $ScpExe -o BatchMode=yes $GsiPath "${HostAlias}:/tmp/w737-phase2a-stage/system.img"
 if ($LASTEXITCODE -ne 0) { throw "scp GSI upload failed." }
 
-Write-Host "=== [5/6] Running on-device read-only firmware extraction & staging 4Kn Android 16 ===" -ForegroundColor Cyan
+Write-Host "=== [5/6] Running on-device read-only firmware extraction & staging 4Kn Android 16 (W737_A16) ===" -ForegroundColor Cyan
 $remoteInstall = @"
 set -euo pipefail
-TARGET="$AndroidPartition"
+PART_NUM="$AndroidPartNum"
+EXPLICIT_TARGET="$AndroidPartition"
 STAGE="/tmp/w737-phase2a-stage"
-MNT="/mnt/w737-android"
+MNT="/mnt/w737-a16"
 EFI_A16="/boot/efi/w737-android"
 GRUB_CFG="/boot/efi/EFI/BOOT/grub.cfg"
 ENV_FILE="/boot/efi/EFI/BOOT/grubenv"
 ENTRY_TITLE="W737 Native Android 16 Alpha (Phase 2A One-Shot)"
 
-# Format target ONLY if it is not already W737_ANDROID ext4 4Kn
-CUR_LBL="`$(blkid -s LABEL -o value "`$TARGET" 2>/dev/null || true)"
-if [ "`$CUR_LBL" != "W737_ANDROID" ]; then
-  mkfs.ext4 -F -b 4096 -L W737_ANDROID "`$TARGET"
+LUN0_DISK=""
+for d in /sys/block/sd*; do
+  [ -e "`$d/device" ] || continue
+  if [ "`$(basename "`$(readlink -f "`$d/device")")" = "0:0:0:0" ]; then
+    LUN0_DISK="/dev/`$(basename "`$d")"
+    break
+  fi
+done
+[ -n "`$LUN0_DISK" ] && [ -b "`$LUN0_DISK" ] || { echo "ERROR: Could not locate UFS LUN 0 (0:0:0:0)" >&2; exit 1; }
+ROOT_DEV="`$(readlink -f "`$(findmnt -no SOURCE /)")"
+EFI_DEV="`$(readlink -f "`$(findmnt -no SOURCE /boot/efi)")"
+
+if [ -n "`$EXPLICIT_TARGET" ]; then
+  TARGET="`$(readlink -f "`$EXPLICIT_TARGET")"
+else
+  TARGET="`${LUN0_DISK}`${PART_NUM}"
 fi
+T_BASE="`${TARGET#/dev/}"
+T_PARTN="`$(cat "/sys/class/block/`$T_BASE/partition")"
+T_PKNAME="`$(basename "`$(readlink -f "/sys/class/block/`$T_BASE/..")")"
+T_HCTL="`$(basename "`$(readlink -f "/sys/block/`$T_PKNAME/device")")"
+T_LBL="`$(blkid -s LABEL -o value "`$TARGET" 2>/dev/null || true)"
+T_PLBL="`$(blkid -s PARTLABEL -o value "`$TARGET" 2>/dev/null || true)"
+
+# Re-assert all hard-lock safety gates immediately before any format/mount
+[ "`$T_HCTL" = "0:0:0:0" ] || { echo "SAFETY ABORT: HCTL=`$T_HCTL" >&2; exit 1; }
+[ "`$T_PARTN" -ge 7 ] || { echo "SAFETY ABORT: part=`$T_PARTN" >&2; exit 1; }
+[ "`$TARGET" != "`$ROOT_DEV" ] && [ "`$TARGET" != "`$EFI_DEV" ] || { echo "SAFETY ABORT: target matches `/` or `/boot/efi`" >&2; exit 1; }
+[ "`$T_LBL" != "W737_ANDROID" ] && [ "`$T_PLBL" != "W737_ANDROID" ] || { echo "SAFETY ABORT: target is Debian W737_ANDROID" >&2; exit 1; }
+[ "`$T_LBL" != "W737A_EFI" ] && [ "`$T_PLBL" != "W737A_EFI" ] || { echo "SAFETY ABORT: target is W737A_EFI" >&2; exit 1; }
+
+# Format target ONLY if it is not already W737_A16 ext4 4Kn, and set GPT PARTLABEL=W737_A16
+if [ "`$T_LBL" != "W737_A16" ]; then
+  mkfs.ext4 -F -b 4096 -L W737_A16 "`$TARGET"
+fi
+if [ "`$T_PLBL" != "W737_A16" ]; then
+  if command -v sgdisk >/dev/null 2>&1; then
+    sgdisk --change-name="`${T_PARTN}:W737_A16" "`$LUN0_DISK"
+  elif command -v parted >/dev/null 2>&1; then
+    parted -s "`$LUN0_DISK" name "`$T_PARTN" W737_A16
+  else
+    echo "WARN: neither sgdisk nor parted installed; LABEL=W737_A16 set, PARTLABEL unchanged" >&2
+  fi
+fi
+
 mountpoint -q "`$MNT" || mount "`$TARGET" "`$MNT"
 mkdir -p "`$MNT/android"
 
-# Extract 11 Windows DriverStore blobs (sda3 RO) + sde6 msadp + SLPI registry on-device
+# Extract 11 Windows DriverStore blobs (LUN0 part 3 RO) + LUN4 MSADP + SLPI registry on-device
 bash "`$STAGE/extract-w737-blobs.sh" "`$MNT/android"
 
 # Decompress 4Kn vendor.img, verify 4096B block size, stage raw/sparse system.img, and create 8 GiB 4Kn userdata.img if absent
@@ -349,7 +443,7 @@ if [ ! -f "`$MNT/android/userdata.img" ]; then
     mke2fs -t ext4 -F -b 4096 -L userdata "`$MNT/android/userdata.img"
 fi
 
-# Stage boot files onto W737A_EFI (/dev/sda5) keeping Debian v1 & Windows 11 intact
+# Stage boot files onto W737A_EFI (HCTL 0:0:0:0 part 5) keeping Debian v1 & Windows 11 intact
 mkdir -p "`$EFI_A16"
 install -m 0644 "`$STAGE/Image.efi" "`$EFI_A16/Image.efi"
 install -m 0644 "`$STAGE/sdm850-samsung-w737-v2.dtb" "`$EFI_A16/sdm850-samsung-w737-v2.dtb"
@@ -372,7 +466,7 @@ txt = re.sub(r"\n?# BEGIN W737_PHASE2A_ANDROID.*?# END W737_PHASE2A_ANDROID\n?",
 block = (
     "\n# BEGIN W737_PHASE2A_ANDROID\n"
     f'menuentry "{title}" {{\n'
-    '    linux /w737-android/Image.efi androidboot.hardware=w737 androidboot.boot_devices=soc@0/1d84000.ufshc androidboot.selinux=permissive w737.store=LABEL=W737_ANDROID nokaslr efi=noruntime clk_ignore_unused pd_ignore_unused regulator_ignore_unused module_blacklist=ipa,qcrypto usbcore.autosuspend=-1 mem_sleep_default=s2idle panic=10 console=tty0\n'
+    '    linux /w737-android/Image.efi androidboot.hardware=w737 androidboot.boot_devices=soc@0/1d84000.ufshc androidboot.selinux=permissive w737.store=LABEL=W737_A16 nokaslr efi=noruntime clk_ignore_unused pd_ignore_unused regulator_ignore_unused module_blacklist=ipa,qcrypto usbcore.autosuspend=-1 mem_sleep_default=s2idle panic=10 console=tty0\n'
     '    initrd /w737-android/initramfs-android16-w737.cpio.gz\n'
     '    devicetree /w737-android/sdm850-samsung-w737-v2.dtb\n'
     '}\n'

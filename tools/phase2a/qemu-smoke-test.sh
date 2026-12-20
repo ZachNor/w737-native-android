@@ -32,7 +32,7 @@ trap 'rm -rf -- "$WORK"' EXIT
 printf '=== [1/4] Verifying PE64 header on %s ===\n' "$IMAGE_EFI"
 python3 "$REPO_ROOT/tools/pe/w737-pe-patch.py" check "$IMAGE_EFI"
 
-printf '=== [2/4] Preparing 4Kn W737_ANDROID virtual disk (vendor.img + system.img + userdata.img) ===\n'
+printf '=== [2/4] Preparing 4Kn W737_A16 virtual disk (vendor.img + system.img + userdata.img) ===\n'
 STORE_ROOT="$WORK/store"
 mkdir -p "$STORE_ROOT/android"
 
@@ -56,7 +56,7 @@ fi
 # Empty 4Kn userdata.img
 mke2fs -t ext4 -b 4096 -L userdata -O ^has_journal "$STORE_ROOT/android/userdata.img" 16M
 
-# Build 4Kn W737_ANDROID ext4 store image (sized dynamically from vendor.img, 4096B blocks)
+# Build 4Kn W737_A16 ext4 store image (sized dynamically from vendor.img, 4096B blocks)
 VENDOR_MB="$(( ( $(stat -c '%s' "$STORE_ROOT/android/vendor.img") + 1048575 ) / 1048576 ))"
 SYS_MB="$(( ( $(stat -c '%s' "$STORE_ROOT/android/system.img") + 1048575 ) / 1048576 ))"
 DISK_IMG_MB="$(( VENDOR_MB + SYS_MB + 96 ))"
@@ -64,7 +64,7 @@ if [ "$DISK_IMG_MB" -lt 256 ]; then
 	DISK_IMG_MB=256
 fi
 DISK_IMG="$WORK/w737-4kn-disk.img"
-mke2fs -t ext4 -b 4096 -L W737_ANDROID -O ^has_journal -d "$STORE_ROOT" "$DISK_IMG" "${DISK_IMG_MB}M"
+mke2fs -t ext4 -b 4096 -L W737_A16 -O ^has_journal -d "$STORE_ROOT" "$DISK_IMG" "${DISK_IMG_MB}M"
 
 printf '=== [3/4] Booting QEMU ARM64 (virt, 4Kn virtio-blk, 2 GiB RAM) ===\n'
 SERIAL_LOG="$OUT_DIR/qemu-serial.log"
@@ -81,7 +81,7 @@ timeout --foreground 120 qemu-system-aarch64 \
 	-no-reboot \
 	-kernel "$IMAGE_EFI" \
 	-initrd "$INITRAMFS" \
-	-append "console=ttyAMA0 earlycon=pl011,0x09000000 rw rootwait efi=noruntime w737.smoke=1 w737.store=/dev/vda panic=1" \
+	-append "console=ttyAMA0 earlycon=pl011,0x09000000 rw rootwait efi=noruntime w737.smoke=1 w737.store=LABEL=W737_A16 panic=1" \
 	-drive "file=$DISK_IMG,format=raw,if=none,id=d0" \
 	-device "virtio-blk-pci,drive=d0,logical_block_size=4096,physical_block_size=4096" \
 	>"$SERIAL_LOG" 2>&1

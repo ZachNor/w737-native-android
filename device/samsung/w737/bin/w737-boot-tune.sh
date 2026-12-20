@@ -66,7 +66,7 @@ slpi-daemon)
 	;;
 
 rmtfs-daemon)
-	# Resolve UFS modem EFS by-name directory (modemst1/2, fsg, fsc on LUN 5 sdf)
+	# Resolve UFS modem EFS by-name directory (modemst1/2, fsg, fsc on UFS LUN 5 / HCTL 0:0:0:5)
 	RMTFS_DIR=""
 	i=0
 	while [ "$i" -lt 10 ]; do
