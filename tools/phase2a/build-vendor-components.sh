@@ -935,6 +935,7 @@ normalize_needed_versions "$STAGE_DIR/lib/libcutils.so"
 
 "$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIC -shared -static-libstdc++ \
 	-I"$DEV_DIR/hardware/include" \
+	-I"$AOSPLESS_INC" \
 	-I"$AIDL_GEN/include" \
 	-Wl,-soname,libhardware.so -Wl,--as-needed \
 	"$DEV_DIR/hardware/compat/w737_hardware.cpp" \
@@ -945,6 +946,7 @@ normalize_needed_versions "$STAGE_DIR/lib64/libhardware.so"
 
 "$CXX32" -std=c++20 -O2 -Wall -Wextra -Werror -fPIC -shared -static-libstdc++ \
 	-I"$DEV_DIR/hardware/include" \
+	-I"$AOSPLESS_INC" \
 	-I"$AIDL_GEN/include" \
 	-Wl,-soname,libhardware.so -Wl,--as-needed \
 	"$DEV_DIR/hardware/compat/w737_hardware.cpp" \
