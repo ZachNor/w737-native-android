@@ -120,6 +120,12 @@ for bin64 in \
 	"$STAGE/lib64/libgbm.so" \
 	"$STAGE/lib64/hw/vulkan.freedreno.so" \
 	"$STAGE/bin/hw/android.hardware.composer.hwc3-service.drm" \
+	"$STAGE/lib64/libcutils.so" \
+	"$STAGE/lib64/libhardware.so" \
+	"$STAGE/lib64/libbase.so" \
+	"$STAGE/lib64/libui.so" \
+	"$STAGE/lib64/libc++.so" \
+	"$STAGE/lib64/android.hardware.graphics.composer3-V4-ndk.so" \
 	"$STAGE/lib64/libcamera.so" \
 	"$STAGE/lib64/libcamera-base.so" \
 	"$STAGE/lib64/libc++_shared.so" \
@@ -136,6 +142,8 @@ for bin64 in \
 done
 readelf -h "$STAGE/lib/libminigbm_gralloc_w737_fix.so" | grep -q 'ARM' || die "expected 32-bit ARM ELF: lib/libminigbm_gralloc_w737_fix.so"
 readelf -h "$STAGE/lib/hw/mapper.w737.so" | grep -q 'ARM' || die "expected 32-bit ARM ELF: lib/hw/mapper.w737.so"
+readelf -h "$STAGE/lib/libcutils.so" | grep -q 'ARM' || die "expected 32-bit ARM ELF: lib/libcutils.so"
+readelf -h "$STAGE/lib/libhardware.so" | grep -q 'ARM' || die "expected 32-bit ARM ELF: lib/libhardware.so"
 
 # Strict LL-NDK isolation + symbol export check on SP-HAL mapper.w737.so (64+32-bit)
 for mlib in "$STAGE/lib64/hw/mapper.w737.so" "$STAGE/lib/hw/mapper.w737.so"; do
@@ -166,6 +174,121 @@ while IFS= read -r -d '' elf; do
 	done
 done < <(find "$STAGE" -type f -print0 | sort -z)
 printf 'Verified %d staged ELFs pass AArch64/ARM32 and strict Bionic DT_NEEDED checks.\n' "$ELF_COUNT"
+
+# Strict Android 16 Treble DT_NEEDED transitive closure + symbol-resolution gate
+python3 - "$STAGE" <<'PYDEPS'
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+stage = Path(sys.argv[1])
+allowed_system_llndk = {
+    "libc.so",
+    "libm.so",
+    "libdl.so",
+    "liblog.so",
+    "libnativewindow.so",
+    "libsync.so",
+    "libbinder_ndk.so",
+    "libz.so",
+    "libEGL.so",
+    "libGLESv1_CM.so",
+    "libGLESv2.so",
+    "libGLESv3.so",
+    "libvulkan.so",
+    "libselinux.so",
+    "libvndksupport.so",
+    "libvendorsupport.so",
+    "libcgrouprc.so",
+}
+
+lib64_set = {p.name for p in stage.joinpath("lib64").rglob("*.so")}
+lib32_set = {p.name for p in stage.joinpath("lib").rglob("*.so")}
+
+missing_deps = []
+for p in sorted(stage.rglob("*")):
+    if not p.is_file():
+        continue
+    if p.read_bytes()[:4] != b"\x7fELF":
+        continue
+    hdr = subprocess.check_output(["readelf", "-h", str(p)], text=True)
+    is_64 = "ELF64" in hdr
+    dyn = subprocess.check_output(["readelf", "-d", str(p)], text=True, stderr=subprocess.DEVNULL)
+    needed = re.findall(r"Shared library:\s+\[([^\]]+)\]", dyn)
+    rel = p.relative_to(stage)
+    pool = lib64_set if is_64 else lib32_set
+    for lib in needed:
+        if lib in allowed_system_llndk:
+            continue
+        if lib not in pool:
+            missing_deps.append(f"{rel} -> missing {lib} (64bit={is_64})")
+
+if missing_deps:
+    for line in missing_deps:
+        print(f"MISSING DT_NEEDED: {line}", file=sys.stderr)
+    raise SystemExit(1)
+print("[DEPS OK] Strict Android 16 Treble DT_NEEDED transitive closure verified for all ELFs")
+
+# Verify undefined symbols in HWC3 & Mesa libs whose DT_NEEDED lives in /vendor/lib64 are exported
+def dyn_exports(so_path: Path) -> set[str]:
+    out = subprocess.check_output(["nm", "-D", "--defined-only", str(so_path)], text=True)
+    syms = set()
+    for ln in out.splitlines():
+        parts = ln.split()
+        if parts:
+            syms.add(parts[-1].split("@")[0])
+    return syms
+
+vendor_libs_by_name = {p.name: p for p in stage.joinpath("lib64").rglob("*.so")}
+export_cache = {}
+check_targets = [
+    stage / "bin/hw/android.hardware.composer.hwc3-service.drm",
+    stage / "lib64/egl/libEGL_mesa.so",
+    stage / "lib64/libgallium_dri.so",
+    stage / "lib64/libgbm_mesa.so",
+    stage / "lib64/hw/vulkan.freedreno.so",
+    stage / "lib64/libui.so",
+    stage / "lib64/libbase.so",
+    stage / "lib64/android.hardware.graphics.composer3-V4-ndk.so",
+]
+unres_errors = []
+for tgt in check_targets:
+    dyn = subprocess.check_output(["readelf", "-d", str(tgt)], text=True, stderr=subprocess.DEVNULL)
+    needed = re.findall(r"Shared library:\s+\[([^\]]+)\]", dyn)
+    # Only run strict symbol audit when all non-system deps are vendor-provided (ignore symbols from LL-NDK)
+    vendor_deps = [n for n in needed if n in vendor_libs_by_name]
+    all_needed_in_vendor = all(n in vendor_libs_by_name or n in allowed_system_llndk for n in needed)
+    assert all_needed_in_vendor, f"{tgt} has disallowed dep in {needed}"
+    # If binary ONLY depends on LL-NDK + vendor libs, verify libcutils/libhardware/libbase/libui/composer3/libc++ symbols
+    exported_vendor = set()
+    for vd in vendor_deps:
+        if vd not in export_cache:
+            export_cache[vd] = dyn_exports(vendor_libs_by_name[vd])
+        exported_vendor |= export_cache[vd]
+    # Check key vendor namespace symbol prefixes explicitly against vendor_deps exports
+    undef_out = subprocess.check_output(["nm", "-D", "--undefined-only", str(tgt)], text=True)
+    for ln in undef_out.splitlines():
+        sym = ln.split()[-1].split("@")[0] if ln.split() else ""
+        if not sym:
+            continue
+        must_resolve_vendor = sym.startswith((
+            "property_", "native_handle_", "atrace_", "hw_get_module",
+            "_ZN7android4base", "_ZN7android19GraphicBufferMapper", "_ZN7android9Singleton",
+            "_ZN7android10ColorSpace", "_ZN7android19ColorSpaceConnector",
+            "_ZN4aidl7android8hardware8graphics9composer3",
+            "drmMode", "drmIoctl", "drmOpen", "drmClose", "drmGet", "drmSet", "drmFree", "drmPrime",
+            "mesa_", "dri",
+        ))
+        if must_resolve_vendor and sym not in exported_vendor:
+            unres_errors.append(f"{tgt.relative_to(stage)} missing symbol from vendor libs: {sym}")
+
+if unres_errors:
+    for e in unres_errors:
+        print(f"SYMBOL ERROR: {e}", file=sys.stderr)
+    raise SystemExit(1)
+print("[SYMS OK] HWC3 + Mesa + libui + libbase + composer3 vendor symbol resolution verified")
+PYDEPS
 
 printf '=== [6/8] Staging configs, IDCs, VINTF, init.w737.rc & building W737ApertureOverlay RRO ===\n'
 install -m 0644 "$DEV_DIR/build.prop" "$STAGE/build.prop"

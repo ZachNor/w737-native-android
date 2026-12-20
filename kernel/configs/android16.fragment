@@ -6,7 +6,8 @@ CONFIG_ANDROID_BINDERFS=y
 CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"
 # CONFIG_ANDROID_BINDER_IPC_SELFTEST is not set
 
-# --- Pressure Stall Information (lmkd) & Memory / ZRAM LZ4 (4 GB RAM) ---
+# --- Pressure Stall Information (lmkd), Userfaultfd (ART CMC GC) & Memory / ZRAM LZ4 (4 GB RAM) ---
+CONFIG_USERFAULTFD=y
 CONFIG_PSI=y
 # CONFIG_PSI_DEFAULT_DISABLED is not set
 CONFIG_SWAP=y

@@ -691,8 +691,9 @@ rm -rf "$SRC"
 # ------------------------------------------------------------------------------
 printf '=== [components 8/8] Generating AIDL NDK stubs & compiling W737 KeyMint + Gralloc HALs ===\n'
 AIDL_GEN="$WORK_DIR/aidl-gen"
-rm -rf "$AIDL_GEN"
-mkdir -p "$AIDL_GEN/include" "$AIDL_GEN/src"
+AIDL_HWC3="$WORK_DIR/aidl-gen-hwc3"
+rm -rf "$AIDL_GEN" "$AIDL_HWC3"
+mkdir -p "$AIDL_GEN/include" "$AIDL_GEN/src" "$AIDL_HWC3/include" "$AIDL_HWC3/src"
 
 HOST_AIDL="$(find /usr/local/lib/android/sdk/build-tools -maxdepth 2 -name aidl -type f 2>/dev/null | sort -V | tail -n 1 || true)"
 if [ -x "$HOST_AIDL" ] && "$HOST_AIDL" --help 2>&1 | grep -q 'ndk'; then
@@ -706,9 +707,19 @@ if [ -x "$HOST_AIDL" ] && "$HOST_AIDL" --help 2>&1 | grep -q 'ndk'; then
 	if printf '%s\n' "$HELP_TXT" | grep -q -- '--header_out'; then
 		HDR_FLAG="--header_out"
 	fi
+	HAS_HASH_FLAG=0
+	if printf '%s\n' "$HELP_TXT" | grep -q -- '--hash'; then
+		HAS_HASH_FLAG=1
+	fi
 	gen_pkg_host() {
-		local pkg="$1"
-		local ver="$2"
+		local out_root="$1"
+		local pkg="$2"
+		local ver="$3"
+		local hash_val="${4:-}"
+		local hash_arg=""
+		if [ -n "$hash_val" ] && [ "$HAS_HASH_FLAG" -eq 1 ]; then
+			hash_arg="--hash=$hash_val"
+		fi
 		local files=()
 		while IFS= read -r f; do files+=("$f"); done < <(find "$DEV_DIR/hardware/aidl/$pkg" -maxdepth 1 -name '*.aidl' | sort)
 		[ "${#files[@]}" -gt 0 ] || die "No .aidl files in $pkg"
@@ -717,19 +728,25 @@ if [ -x "$HOST_AIDL" ] && "$HOST_AIDL" --help 2>&1 | grep -q 'ndk'; then
 			--structured \
 			--stability=vintf \
 			--version="$ver" \
+			${hash_arg:+$hash_arg} \
 			${MIN_SDK_FLAG:+$MIN_SDK_FLAG} \
 			-I"$DEV_DIR/hardware/aidl" \
-			"$HDR_FLAG" "$AIDL_GEN/include" \
-			-o "$AIDL_GEN/src" \
+			"$HDR_FLAG" "$out_root/include" \
+			-o "$out_root/src" \
 			"${files[@]}"
 	}
-	gen_pkg_host android/hardware/common 2
-	gen_pkg_host android/hardware/graphics/common 5
-	gen_pkg_host android/hardware/graphics/allocator 2
-	gen_pkg_host android/hardware/security/secureclock 1
-	gen_pkg_host android/hardware/security/sharedsecret 1
-	gen_pkg_host android/hardware/security/keymint 4
-	gen_pkg_host android/hardware/gatekeeper 1
+	gen_pkg_host "$AIDL_GEN" android/hardware/common 2
+	gen_pkg_host "$AIDL_GEN" android/hardware/graphics/common 5
+	gen_pkg_host "$AIDL_GEN" android/hardware/graphics/allocator 2
+	gen_pkg_host "$AIDL_GEN" android/hardware/security/secureclock 1
+	gen_pkg_host "$AIDL_GEN" android/hardware/security/sharedsecret 1
+	gen_pkg_host "$AIDL_GEN" android/hardware/security/keymint 4
+	gen_pkg_host "$AIDL_GEN" android/hardware/gatekeeper 1
+
+	gen_pkg_host "$AIDL_HWC3" android/hardware/common 2 c32ddfdeb69c6e4a8a45519e6f9a39c4b66fd99f
+	gen_pkg_host "$AIDL_HWC3" android/hardware/drm 1
+	gen_pkg_host "$AIDL_HWC3" android/hardware/graphics/common 7
+	gen_pkg_host "$AIDL_HWC3" android/hardware/graphics/composer3 4 aba56b3f763c2762a7929fe39b8c6b386b0ccb94
 else
 	printf 'Host SDK aidl (%s) lacks --lang=ndk; probing aospless container...\n' "${HOST_AIDL:-none}"
 	HOST_UID="$(id -u)"
@@ -901,7 +918,148 @@ normalize_needed_versions "$STAGE_DIR/lib64/hw/mapper.w737.so"
 strip_and_fix_soname "$STAGE_DIR/lib/hw/mapper.w737.so" "mapper.w737.so"
 normalize_needed_versions "$STAGE_DIR/lib/hw/mapper.w737.so"
 
-rm -rf "$AIDL_GEN" "$AOSPLESS_INC" "$WORK_DIR/obj-km-aidl" "$WORK_DIR/obj-gfx-aidl" \
+# 8d. Vendor runtime shims for Mesa 25.3.6 (sphal) & drm_hwcomposer HWC3 (AOSP std::__1 ABI)
+"$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIC -shared -static-libstdc++ \
+	-Wl,-soname,libcutils.so -Wl,--as-needed \
+	"$DEV_DIR/hardware/compat/w737_cutils.cpp" \
+	-o "$STAGE_DIR/lib64/libcutils.so"
+strip_and_fix_soname "$STAGE_DIR/lib64/libcutils.so" "libcutils.so"
+normalize_needed_versions "$STAGE_DIR/lib64/libcutils.so"
+
+"$CXX32" -std=c++20 -O2 -Wall -Wextra -Werror -fPIC -shared -static-libstdc++ \
+	-Wl,-soname,libcutils.so -Wl,--as-needed \
+	"$DEV_DIR/hardware/compat/w737_cutils.cpp" \
+	-o "$STAGE_DIR/lib/libcutils.so"
+strip_and_fix_soname "$STAGE_DIR/lib/libcutils.so" "libcutils.so"
+normalize_needed_versions "$STAGE_DIR/lib/libcutils.so"
+
+"$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIC -shared -static-libstdc++ \
+	-I"$DEV_DIR/hardware/include" \
+	-I"$AIDL_GEN/include" \
+	-Wl,-soname,libhardware.so -Wl,--as-needed \
+	"$DEV_DIR/hardware/compat/w737_hardware.cpp" \
+	-ldl \
+	-o "$STAGE_DIR/lib64/libhardware.so"
+strip_and_fix_soname "$STAGE_DIR/lib64/libhardware.so" "libhardware.so"
+normalize_needed_versions "$STAGE_DIR/lib64/libhardware.so"
+
+"$CXX32" -std=c++20 -O2 -Wall -Wextra -Werror -fPIC -shared -static-libstdc++ \
+	-I"$DEV_DIR/hardware/include" \
+	-I"$AIDL_GEN/include" \
+	-Wl,-soname,libhardware.so -Wl,--as-needed \
+	"$DEV_DIR/hardware/compat/w737_hardware.cpp" \
+	-ldl \
+	-o "$STAGE_DIR/lib/libhardware.so"
+strip_and_fix_soname "$STAGE_DIR/lib/libhardware.so" "libhardware.so"
+normalize_needed_versions "$STAGE_DIR/lib/libhardware.so"
+
+HWC3_COMPAT_OUT="$WORK_DIR/hwc3-compat-out"
+rm -rf "$HWC3_COMPAT_OUT"
+mkdir -p "$HWC3_COMPAT_OUT"
+HOST_UID="${HOST_UID:-$(id -u)}"
+HOST_GID="${HOST_GID:-$(id -g)}"
+docker run --rm \
+	-v "$DEV_DIR/hardware:/work/hw:ro" \
+	-v "$AIDL_HWC3:/work/hwc3-aidl:ro" \
+	-v "$STAGE_DIR/lib64/libcutils.so:/work/libcutils.so:ro" \
+	-v "$HWC3_COMPAT_OUT:/work/out" \
+	"$AOSPLESS_IMAGE" \
+	bash -lc '
+		set -euo pipefail
+		LIBCPP_SRC="/aospless_arm64/objs/libc++.so"
+		[ -f "$LIBCPP_SRC" ] || { echo "ERROR: missing $LIBCPP_SRC" >&2; exit 1; }
+		TEXT_SZ="$(readelf -S -W "$LIBCPP_SRC" | awk "/\\.text / {print strtonum(\"0x\"\$7)}" || echo 0)"
+		echo "aospless libc++.so .text size = ${TEXT_SZ:-0}"
+		if [ "${TEXT_SZ:-0}" -le 0 ] || ! nm -D "$LIBCPP_SRC" | grep -q "_ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEED2Ev"; then
+			echo "ERROR: $LIBCPP_SRC appears to be a stub rather than a real AOSP libc++.so" >&2
+			exit 1
+		fi
+		cp -f "$LIBCPP_SRC" /work/out/libc++.so
+
+		CXX="$(cat /aospless_arm64/toolchain_wrapper/sharedlib.cxx)"
+		CPPFLAGS="$(cat /aospless_arm64/toolchain_wrapper/sharedlib.cppflags)"
+		CPPFLAGS="${CPPFLAGS//\[BASE_DIR\]/\/aospless_arm64}"
+		RAW_LINK="$(cat /aospless_arm64/toolchain_wrapper/sharedlib.link_args)"
+		RAW_LINK="${RAW_LINK//\[BASE_DIR\]/\/aospless_arm64}"
+
+		BASE_LINK=""
+		for tok in $RAW_LINK; do
+			case "$tok" in
+			/aospless_arm64/objs/*.so) ;;
+			*) BASE_LINK="$BASE_LINK $tok" ;;
+			esac
+		done
+
+		# shellcheck disable=SC2086
+		$CXX $CPPFLAGS -std=gnu++23 -O2 -Wall -Wextra -Werror -fPIC \
+			-c /work/hw/compat/w737_hwc3_base.cpp -o /tmp/w737_hwc3_base.o
+		# shellcheck disable=SC2086
+		$CXX -shared -fPIC -Wl,--as-needed -Wl,-soname,libbase.so \
+			/tmp/w737_hwc3_base.o \
+			$BASE_LINK \
+			/aospless_arm64/objs/libc++.so \
+			/aospless_arm64/objs/libc.so \
+			/aospless_arm64/objs/libm.so \
+			/aospless_arm64/objs/libdl.so \
+			-o /work/out/libbase.so
+
+		# shellcheck disable=SC2086
+		$CXX $CPPFLAGS -I/work/hw/gralloc -I/work/hwc3-aidl/include \
+			-std=gnu++23 -O2 -Wall -Wextra -Werror -fPIC \
+			-c /work/hw/compat/w737_hwc3_ui.cpp -o /tmp/w737_hwc3_ui.o
+		# shellcheck disable=SC2086
+		$CXX $CPPFLAGS -std=gnu++23 -O2 -fPIC \
+			-c /work/hw/compat/ColorSpace.cpp -o /tmp/ColorSpace.o
+		# shellcheck disable=SC2086
+		$CXX -shared -fPIC -Wl,--as-needed -Wl,-soname,libui.so \
+			/tmp/w737_hwc3_ui.o /tmp/ColorSpace.o \
+			$BASE_LINK \
+			/work/libcutils.so \
+			/aospless_arm64/objs/liblog.so \
+			/aospless_arm64/objs/libc++.so \
+			/aospless_arm64/objs/libc.so \
+			/aospless_arm64/objs/libm.so \
+			/aospless_arm64/objs/libdl.so \
+			-o /work/out/libui.so
+
+		mkdir -p /tmp/c3-objs
+		C3_OBJS=()
+		idx=0
+		while IFS= read -r src; do
+			obj="/tmp/c3-objs/u_${idx}.o"
+			# shellcheck disable=SC2086
+			$CXX $CPPFLAGS -I/work/hwc3-aidl/include -std=gnu++23 -O2 -Wall -Wno-unused-parameter -fPIC \
+				-c "$src" -o "$obj"
+			C3_OBJS+=("$obj")
+			idx=$((idx + 1))
+		done < <(find /work/hwc3-aidl/src -name "*.cpp" | sort)
+		echo "Compiled ${#C3_OBJS[@]} composer3-V4-ndk translation units"
+		# shellcheck disable=SC2086
+		$CXX -shared -fPIC -Wl,--as-needed -Wl,-soname,android.hardware.graphics.composer3-V4-ndk.so \
+			"${C3_OBJS[@]}" \
+			$BASE_LINK \
+			/aospless_arm64/objs/libbinder_ndk.so \
+			/aospless_arm64/objs/libc++.so \
+			/aospless_arm64/objs/libc.so \
+			/aospless_arm64/objs/libm.so \
+			/aospless_arm64/objs/libdl.so \
+			-o /work/out/android.hardware.graphics.composer3-V4-ndk.so
+
+		for s in libc++.so libbase.so libui.so android.hardware.graphics.composer3-V4-ndk.so; do
+			echo "=== /work/out/$s DT_NEEDED ==="
+			readelf -d "/work/out/$s" | grep -E "NEEDED|SONAME" || true
+		done
+		chown -R '"${HOST_UID}:${HOST_GID}"' /work/out
+	'
+
+for clib in libc++.so libbase.so libui.so android.hardware.graphics.composer3-V4-ndk.so; do
+	[ -f "$HWC3_COMPAT_OUT/$clib" ] || die "Missing built HWC3 compat library: $clib"
+	install -m 0644 "$HWC3_COMPAT_OUT/$clib" "$STAGE_DIR/lib64/$clib"
+	strip_and_fix_soname "$STAGE_DIR/lib64/$clib" "$clib"
+	normalize_needed_versions "$STAGE_DIR/lib64/$clib"
+done
+
+rm -rf "$AIDL_GEN" "$AIDL_HWC3" "$HWC3_COMPAT_OUT" "$AOSPLESS_INC" "$WORK_DIR/obj-km-aidl" "$WORK_DIR/obj-gfx-aidl" \
 	"$WORK_DIR/libw737_keymint_aidl.a" "$WORK_DIR/libw737_gfx_aidl.a" \
 	"$WORK_DIR/w737_binder_shim.o" "$WORK_DIR/libw737_binder_shim.a"
 

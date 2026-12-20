@@ -119,6 +119,7 @@ service vendor.w737-lights /vendor/bin/hw/android.hardware.lights-service.w737
     class hal
     user system
     group system
+    socket w737_light_hal stream 0660 system system
     shutdown critical
     seclabel u:r:vendor_init:s0
 

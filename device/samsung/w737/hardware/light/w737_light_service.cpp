@@ -127,23 +127,35 @@ int RunService() {
     std::printf("w737-light-hal: initialized (%s, max_brightness=%d)\n",
                 kBacklightDir, ctrl.max_brightness());
 
-    ::unlink(kControlSock);
-    const int srv = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (srv < 0) {
-        std::fprintf(stderr, "w737-light-hal: socket failed: %s\n", std::strerror(errno));
-        return 1;
+    int srv = -1;
+    if (const char* env_fd = std::getenv("ANDROID_SOCKET_w737_light_hal")) {
+        char* end = nullptr;
+        const long parsed = std::strtol(env_fd, &end, 10);
+        if (end != env_fd && *end == '\0' && parsed >= 0) {
+            srv = static_cast<int>(parsed);
+        }
     }
+    const bool owns_socket = (srv < 0);
+    if (owns_socket) {
+        ::unlink(kControlSock);
+        srv = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        if (srv < 0) {
+            std::fprintf(stderr, "w737-light-hal: socket failed: %s\n", std::strerror(errno));
+            return 1;
+        }
 
-    sockaddr_un addr{};
-    addr.sun_family = AF_UNIX;
-    std::strncpy(addr.sun_path, kControlSock, sizeof(addr.sun_path) - 1);
-    if (::bind(srv, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
-        std::fprintf(stderr, "w737-light-hal: bind %s failed: %s\n", kControlSock, std::strerror(errno));
-        ::close(srv);
-        return 1;
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        std::strncpy(addr.sun_path, kControlSock, sizeof(addr.sun_path) - 1);
+        if (::bind(srv, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+            std::fprintf(stderr, "w737-light-hal: bind %s failed: %s\n", kControlSock, std::strerror(errno));
+            ::close(srv);
+            return 1;
+        }
+        ::chmod(kControlSock, 0660);
     }
-    ::chmod(kControlSock, 0660);
     if (::listen(srv, 8) < 0) {
+        std::fprintf(stderr, "w737-light-hal: listen failed: %s\n", std::strerror(errno));
         ::close(srv);
         return 1;
     }
@@ -177,7 +189,9 @@ int RunService() {
     }
 
     ::close(srv);
-    ::unlink(kControlSock);
+    if (owns_socket) {
+        ::unlink(kControlSock);
+    }
     return 0;
 }
 

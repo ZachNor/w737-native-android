@@ -43,11 +43,14 @@
         <fqname>IComponentStore/v4l2</fqname>
     </hal>
 
+    <!-- audio.core disabled until W737 Audio AIDL IModule + IFactory HALs are implemented (IModule alone triggers audioserver SIGSEGV) -->
+    <!--
     <hal format="aidl">
         <name>android.hardware.audio.core</name>
         <version>2</version>
         <fqname>IModule/default</fqname>
     </hal>
+    -->
 
     <hal format="aidl">
         <name>android.hardware.bluetooth</name>
