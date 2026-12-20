@@ -1,0 +1,12 @@
+# libcamera Android Camera HAL v3 configuration for Samsung Galaxy Book2 (SM-W737PZ)
+# Hardware invariants:
+#   - Rear:  s5k4h5yc (16-0037) + dw9807-vcm (16-000c), drop 12 warmup frames,
+#            open dw9807 only after first real frame, park VCM to 0 before power-down.
+#   - Front: s5k5e3yx (17-0010), drop 12 warmup frames.
+cameras:
+  "/base/soc@0/cci@ac4a000/i2c-bus@0/camera@37":
+    location: back
+    rotation: 0
+  "/base/soc@0/cci@ac4a000/i2c-bus@1/camera@10":
+    location: front
+    rotation: 0

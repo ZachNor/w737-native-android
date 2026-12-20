@@ -1,0 +1,60 @@
+# Ordered kernel module load list for Samsung Galaxy Book2 (SM-W737PZ)
+# Loaded ONLY AFTER /vendor/firmware is bound onto /lib/firmware.
+
+# Stage 1: Display, GPU & AUX backlight (needs qcdxkmsuc850.mbn / a630_zap.mbn)
+panel-w737
+ti-sn65dsi86
+msm
+
+# Stage 2: Qualcomm remoteproc, FastRPC & RMTFS (needs ADSP/CDSP/SLPI/MSS firmware)
+qcom_rmtfs_mem
+qcom_sysmon
+qcom_apr
+fastrpc
+qcom_q6v5_adsp
+qcom_q6v5_pas
+qcom_q6v5_mss
+
+# Stage 3: Dual USB-C PD/Mux, Charger & Smart Battery
+phy-qcom-qmp-combo
+sbs-battery
+gb2_usbc
+gb2-charger
+
+# Stage 4: Qualcomm Venus Hardware Video Codec
+venus-core
+venus-dec
+venus-enc
+
+# Stage 5: Audio (SLIMbus, SoundWire, WCD934x, QDSP6, SDM845 machine)
+slimbus
+slim-qcom-ngd-ctrl
+soundwire-bus
+soundwire-qcom
+wcd934x
+snd-soc-wcd934x
+snd-soc-q6afe
+snd-soc-q6asm-dai
+snd-soc-sdm845
+
+# Stage 6: Wi-Fi (WCN3990 ath10k_snoc) & Bluetooth (btqca / hci_uart)
+ath10k_core
+ath10k_snoc
+bluetooth
+btqca
+hci_uart
+hidp
+
+# Stage 7: Dual Camera (CAMSS + CCI + s5k4h5yc + s5k5e3yx + dw9807-vcm)
+i2c-qcom-cci
+qcom-camss
+s5k4h5yc
+s5k5e3yx
+dw9807-vcm
+
+# Stage 8: External Bluetooth / USB Gamepads
+joydev
+hid-playstation
+hid-sony
+hid-nintendo
+hid-microsoft

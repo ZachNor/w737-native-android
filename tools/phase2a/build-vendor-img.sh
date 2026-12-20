@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# build-vendor-img.sh - Cross-compile W737 Native Android 16 ARM64/ARM32 HALs & package
+# a 4096-byte block-aligned blob-free vendor.img on ubuntu-24.04 (x86_64).
+#
+# Usage: bash tools/phase2a/build-vendor-img.sh [OUT_DIR]
+
+set -euo pipefail
+export LC_ALL=C
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd -P)"
+
+DEV_DIR="$REPO_ROOT/device/samsung/w737"
+OUT_DIR="${1:-$REPO_ROOT/out/phase2a-vendor}"
+VENDOR_IMG_SIZE_MB="${VENDOR_IMG_SIZE_MB:-64}"
+
+die() {
+	printf 'build-vendor-img: ERROR: %s\n' "$*" >&2
+	exit 1
+}
+
+mkdir -p "$OUT_DIR"
+WORK="$(mktemp -d "${RUNNER_TEMP:-/tmp}/w737-vendor.XXXXXX")"
+trap 'rm -rf -- "$WORK"' EXIT
+
+STAGE="$WORK/vendor"
+mkdir -p \
+	"$STAGE/bin/hw" \
+	"$STAGE/lib" \
+	"$STAGE/lib64" \
+	"$STAGE/etc/init" \
+	"$STAGE/etc/vintf" \
+	"$STAGE/etc/wifi" \
+	"$STAGE/etc/camera" \
+	"$STAGE/etc/libcamera/ipa/simple" \
+	"$STAGE/usr/idc" \
+	"$STAGE/overlay" \
+	"$STAGE/firmware"
+
+printf '=== [1/6] Locating Android NDK toolchain (x86_64 -> aarch64/arm32 Bionic) ===\n'
+NDK_BIN=""
+for cand in \
+	"${ANDROID_NDK_LATEST_HOME:-}" \
+	"${ANDROID_NDK_HOME:-}" \
+	"${ANDROID_NDK_ROOT:-}" \
+	/usr/local/lib/android/sdk/ndk/*; do
+	if [ -n "$cand" ] && [ -d "$cand/toolchains/llvm/prebuilt/linux-x86_64/bin" ]; then
+		NDK_BIN="$cand/toolchains/llvm/prebuilt/linux-x86_64/bin"
+	fi
+done
+
+if [ -n "$NDK_BIN" ]; then
+	CXX64="$(find "$NDK_BIN" -maxdepth 1 -name 'aarch64-linux-android*-clang++' | sort -V | tail -n 1 || true)"
+	CXX32="$(find "$NDK_BIN" -maxdepth 1 -name 'armv7a-linux-androideabi*-clang++' | sort -V | tail -n 1 || true)"
+	if [ ! -x "$CXX64" ] || [ ! -x "$CXX32" ]; then
+		die "NDK clang++ wrappers missing in $NDK_BIN"
+	fi
+	printf 'Using Android NDK toolchains:\n  64-bit: %s\n  32-bit: %s\n' "$CXX64" "$CXX32"
+else
+	die "Android NDK not found on runner (expected under /usr/local/lib/android/sdk/ndk/*)"
+fi
+
+printf '=== [2/6] Running host x86_64 C++17 --self-test unit suite on HAL sources ===\n'
+g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/light/w737_light_service.cpp" -o "$WORK/host-light-test"
+g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/sensors/w737_sensors_service.cpp" -o "$WORK/host-sensors-test"
+g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/camera/w737_camera_vcm_ctl.cpp" -o "$WORK/host-vcm-test"
+"$WORK/host-light-test" --self-test
+"$WORK/host-sensors-test" --self-test
+"$WORK/host-vcm-test" --self-test
+
+printf '=== [3/6] Cross-compiling native ARM64/ARM32 Android Bionic vendor binaries ===\n'
+make -C "$DEV_DIR/hardware" \
+	CXX64="$CXX64" \
+	CXX32="$CXX32" \
+	OUT_DIR="$STAGE" \
+	all
+
+# Verify exact ELF machine architecture on every compiled output
+for bin64 in \
+	"$STAGE/bin/hw/android.hardware.lights-service.w737" \
+	"$STAGE/bin/hw/android.hardware.sensors-service.w737" \
+	"$STAGE/bin/hw/w737-camera-vcm-ctl" \
+	"$STAGE/lib64/libminigbm_gralloc_w737_fix.so"; do
+	readelf -h "$bin64" | grep -q 'AArch64' || die "expected AArch64 ELF: $bin64"
+done
+readelf -h "$STAGE/lib/libminigbm_gralloc_w737_fix.so" | grep -q 'ARM' || die "expected 32-bit ARM ELF: lib/libminigbm_gralloc_w737_fix.so"
+printf 'Verified all 5 cross-compiled Bionic ELFs (4x AArch64 + 1x ARM32).\n'
+
+printf '=== [4/6] Staging configs, IDCs, VINTF, init.w737.rc & building W737ApertureOverlay RRO ===\n'
+install -m 0644 "$DEV_DIR/build.prop" "$STAGE/build.prop"
+install -m 0644 "$DEV_DIR/ramdisk/first_stage_ramdisk/fstab.w737" "$STAGE/etc/fstab.w737"
+install -m 0644 "$DEV_DIR/etc/ueventd.rc" "$STAGE/etc/ueventd.rc"
+install -m 0644 "$DEV_DIR/etc/init/init.w737.rc" "$STAGE/etc/init/init.w737.rc"
+install -m 0755 "$DEV_DIR/bin/w737-boot-tune.sh" "$STAGE/bin/w737-boot-tune.sh"
+install -m 0644 "$DEV_DIR/etc/vintf/manifest.xml" "$STAGE/etc/vintf/manifest.xml"
+install -m 0644 "$DEV_DIR/etc/media_codecs.xml" "$STAGE/etc/media_codecs.xml"
+install -m 0644 "$DEV_DIR/etc/media_codecs_v4l2_c2_video.xml" "$STAGE/etc/media_codecs_v4l2_c2_video.xml"
+install -m 0644 "$DEV_DIR/etc/mixer_paths_w737.xml" "$STAGE/etc/mixer_paths_w737.xml"
+install -m 0644 "$DEV_DIR/etc/audio_policy_configuration.xml" "$STAGE/etc/audio_policy_configuration.xml"
+install -m 0644 "$DEV_DIR/etc/audio_policy_volumes.xml" "$STAGE/etc/audio_policy_volumes.xml"
+install -m 0644 "$DEV_DIR/etc/wifi/wpa_supplicant.conf" "$STAGE/etc/wifi/wpa_supplicant.conf"
+install -m 0644 "$DEV_DIR/etc/camera/camera_hal.yaml" "$STAGE/etc/camera/camera_hal.yaml"
+install -m 0644 "$DEV_DIR/etc/libcamera/ipa/simple/s5k4h5yc.yaml" "$STAGE/etc/libcamera/ipa/simple/s5k4h5yc.yaml"
+install -m 0644 "$DEV_DIR/etc/libcamera/ipa/simple/s5k5e3yx.yaml" "$STAGE/etc/libcamera/ipa/simple/s5k5e3yx.yaml"
+install -m 0644 "$DEV_DIR/usr/idc/Vendor_06cb_Product_5810.idc" "$STAGE/usr/idc/Vendor_06cb_Product_5810.idc"
+install -m 0644 "$DEV_DIR/usr/idc/Vendor_2d1f_Product_005d.idc" "$STAGE/usr/idc/Vendor_2d1f_Product_005d.idc"
+
+# Build W737ApertureOverlay.apk using Android SDK aapt2 if available on runner
+AAPT2="$(find /usr/local/lib/android/sdk/build-tools -maxdepth 2 -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)"
+ANDROID_JAR="$(find /usr/local/lib/android/sdk/platforms -maxdepth 2 -name android.jar 2>/dev/null | sort -V | tail -n 1 || true)"
+if [ -x "$AAPT2" ] && [ -f "$ANDROID_JAR" ]; then
+	mkdir -p "$WORK/rro-compiled"
+	"$AAPT2" compile --dir "$DEV_DIR/overlays/W737ApertureOverlay/res" -o "$WORK/rro-compiled/res.zip"
+	"$AAPT2" link \
+		-I "$ANDROID_JAR" \
+		--manifest "$DEV_DIR/overlays/W737ApertureOverlay/AndroidManifest.xml" \
+		-o "$STAGE/overlay/W737ApertureOverlay.apk" \
+		"$WORK/rro-compiled/res.zip"
+	chmod 0644 "$STAGE/overlay/W737ApertureOverlay.apk"
+	printf 'Built W737ApertureOverlay.apk with %s\n' "$AAPT2"
+else
+	printf 'WARN: aapt2/android.jar not found; staging raw RRO manifest under vendor/overlay/W737ApertureOverlay/\n' >&2
+	cp -a "$DEV_DIR/overlays/W737ApertureOverlay" "$STAGE/overlay/"
+fi
+
+printf '=== [5/6] Validating XMLs, Codec2 rules, Native S Pen IDCs & zero-blob gate ===\n'
+python3 - "$STAGE" <<'PYVALIDATE'
+from pathlib import Path
+import sys
+import xml.etree.ElementTree as ET
+
+stage = Path(sys.argv[1])
+xml_files = [
+    stage / "etc/vintf/manifest.xml",
+    stage / "etc/media_codecs.xml",
+    stage / "etc/media_codecs_v4l2_c2_video.xml",
+    stage / "etc/mixer_paths_w737.xml",
+    stage / "etc/audio_policy_configuration.xml",
+    stage / "etc/audio_policy_volumes.xml",
+]
+for xf in xml_files:
+    ET.parse(xf)
+    print(f"  [XML OK] {xf.relative_to(stage)}")
+
+v4l2_xml = (stage / "etc/media_codecs_v4l2_c2_video.xml").read_text(encoding="utf-8")
+assert "adaptive-playback" not in v4l2_xml, "adaptive-playback must NOT be in media_codecs_v4l2_c2_video.xml"
+
+mc_xml = (stage / "etc/media_codecs.xml").read_text(encoding="utf-8")
+assert 'name="c2.android.av1-dav1d.decoder"' in mc_xml and 'max="1280x720"' in mc_xml, "AV1 720p cap missing"
+
+for idc_name in ("Vendor_06cb_Product_5810.idc", "Vendor_2d1f_Product_005d.idc"):
+    idc_txt = (stage / "usr/idc" / idc_name).read_text(encoding="utf-8")
+    for req in ("device.internal = 1", "touch.deviceType = touchScreen", "touch.orientationAware = 1"):
+        assert req in idc_txt, f"Missing '{req}' in {idc_name}"
+print("  [IDC OK] Both touch (06CB:5810) and Wacom W9013 (2D1F:005D) enforce Native Android 16 Palm Rejection")
+PYVALIDATE
+
+# Assert zero proprietary firmware blobs inside staged vendor tree
+BAD_BLOBS="$(find "$STAGE" -type f \( -name '*.mbn' -o -name '*.mdt' -o -name 'ipa_fws.elf' -o -name 'msadp' -o -name 'a630_*' -o -name 'hexagonrpcd' -o -name '*widevine*' \) 2>/dev/null || true)"
+[ -z "$BAD_BLOBS" ] || die "proprietary blob found in vendor stage: $BAD_BLOBS"
+
+printf '=== [6/6] Packaging 4096-byte block-aligned vendor.img (%d MiB ext4) ===\n' "$VENDOR_IMG_SIZE_MB"
+VENDOR_IMG="$OUT_DIR/vendor.img"
+rm -f "$VENDOR_IMG" "$VENDOR_IMG.zst"
+mke2fs -t ext4 -b 4096 -L vendor -O ^has_journal -d "$STAGE" "$VENDOR_IMG" "${VENDOR_IMG_SIZE_MB}M"
+
+# Verify 4096B block size strictly (UFS KLUDG4U1EA 4Kn invariant)
+BLK_SZ="$(dumpe2fs -h "$VENDOR_IMG" 2>/dev/null | awk -F: '/^Block size:/ {gsub(/[[:space:]]/, "", $2); print $2}')"
+if [ "$BLK_SZ" != "4096" ]; then
+	die "vendor.img block size is '$BLK_SZ' (expected 4096)"
+fi
+printf 'Verified vendor.img ext4 Block size = %s bytes\n' "$BLK_SZ"
+
+# Save manifest listing all staged vendor files
+(cd "$STAGE" && find . -type f | sort) >"$OUT_DIR/vendor-files.manifest"
+
+zstd -T0 -9 -k -f "$VENDOR_IMG" -o "$VENDOR_IMG.zst"
+rm -f "$VENDOR_IMG"
+(
+	cd "$OUT_DIR"
+	sha256sum vendor.img.zst vendor-files.manifest >SHA256SUMS
+)
+ls -lh "$OUT_DIR"
+cat "$OUT_DIR/SHA256SUMS"
+printf 'build-vendor-img: OK\n'

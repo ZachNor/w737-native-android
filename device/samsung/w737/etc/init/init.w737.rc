@@ -1,0 +1,106 @@
+# Samsung Galaxy Book2 (SM-W737PZ) Native Android 16 Init Configuration
+# Replaces v1 w737-hw-daemon, udev quirk rules, and runtime Python scripts cleanly.
+
+on early-init
+    # Guarantee UFS 4Kn clock gating stays disabled (belt-and-suspenders alongside kernel quirk 0201)
+    write /sys/devices/platform/soc@0/1d84000.ufshc/clkgate_enable 0
+    write /sys/devices/platform/soc@0/1d84000.ufshc/power/control on
+    # Eliminate 5s USB-C hub wakeup delay
+    write /sys/module/usbcore/parameters/autosuspend -1
+
+on init
+    # Channel 3 (Dev Alpha): Early USB-C Gadget ConfigFS + FunctionFS for adbd
+    mkdir /config/usb_gadget/g1 0770 shell shell
+    write /config/usb_gadget/g1/idVendor 0x18d1
+    write /config/usb_gadget/g1/idProduct 0x4ee7
+    write /config/usb_gadget/g1/bcdDevice 0x0223
+    write /config/usb_gadget/g1/bcdUSB 0x0200
+    mkdir /config/usb_gadget/g1/strings/0x409 0770 shell shell
+    write /config/usb_gadget/g1/strings/0x409/serialnumber "W737ALPHA"
+    write /config/usb_gadget/g1/strings/0x409/manufacturer "Samsung"
+    write /config/usb_gadget/g1/strings/0x409/product "Galaxy Book2 (SM-W737PZ)"
+    mkdir /config/usb_gadget/g1/functions/ffs.adb 0770 shell shell
+    mkdir /config/usb_gadget/g1/configs/b.1 0770 shell shell
+    mkdir /config/usb_gadget/g1/configs/b.1/strings/0x409 0770 shell shell
+    write /config/usb_gadget/g1/configs/b.1/strings/0x409/configuration "adb"
+    write /config/usb_gadget/g1/configs/b.1/MaxPower 500
+    symlink /config/usb_gadget/g1/functions/ffs.adb /config/usb_gadget/g1/configs/b.1/f1
+    mkdir /dev/usb-ffs 0775 shell shell
+    mkdir /dev/usb-ffs/adb 0770 shell shell
+    mount functionfs adb /dev/usb-ffs/adb uid=2000,gid=2000
+
+on fs
+    # Configure 4 GB RAM ZRAM lz4 swap from /vendor/etc/fstab.w737
+    write /sys/block/zram0/comp_algorithm lz4
+    swapon_all /vendor/etc/fstab.w737
+    write /proc/sys/vm/swappiness 60
+    write /proc/sys/vm/page-cluster 0
+    write /proc/sys/vm/vfs_cache_pressure 100
+
+on post-fs-data
+    mkdir /data/vendor/wifi 0770 wifi wifi
+    mkdir /data/vendor/wifi/wpa 0770 wifi wifi
+    mkdir /data/vendor/wifi/wpa/sockets 0770 wifi wifi
+    mkdir /data/vendor/mediadrm 0770 media mediadrm
+    mkdir /data/vendor/sensors 0770 system system
+    mkdir /data/vendor/time 0770 system system
+
+on boot
+    # Backlight permissions for Native C++ Light HAL
+    chown system system /sys/class/backlight/w737_bl/brightness
+    chown system system /sys/class/backlight/w737_bl/bl_power
+    chmod 0664 /sys/class/backlight/w737_bl/brightness
+    chmod 0664 /sys/class/backlight/w737_bl/bl_power
+
+    # GENI I2C touch (11-0020) & S Pen (15-0009) + Bluetooth UART (898000.serial) wake locks
+    write /sys/bus/i2c/devices/11-0020/power/control on
+    write /sys/bus/i2c/devices/15-0009/power/control on
+    write /sys/bus/platform/devices/898000.serial/power/control on
+
+    # Adreno 630 GPU devfreq responsiveness & CPU policy0 floor (576 MHz)
+    write /sys/class/devfreq/5000000.gpu/polling_interval 10
+    write /sys/devices/system/cpu/cpufreq/policy0/scaling_governor schedutil
+    write /sys/devices/system/cpu/cpufreq/policy4/scaling_governor schedutil
+    write /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq 576000
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 500
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 20000
+    write /sys/devices/system/cpu/cpufreq/policy4/schedutil/up_rate_limit_us 500
+    write /sys/devices/system/cpu/cpufreq/policy4/schedutil/down_rate_limit_us 20000
+
+    # WCN3990 Wi-Fi socket receive buffer tuning
+    write /proc/sys/net/core/rmem_max 16777216
+    write /proc/sys/net/ipv4/tcp_rmem "4096 262144 16777216"
+
+    # Enable Wi-Fi ADB TCP/IP for Phase 2A dev diagnostics (locked down in Phase 3 release-keys)
+    setprop service.adb.tcp.port 5555
+
+    # Run globbed sysfs hardware tune (sound pmdown_time=-1, geni_se_qup/gi2c, MSS remoteproc)
+    exec_background - root root -- /vendor/bin/w737-boot-tune.sh boot
+
+on property:sys.usb.ffs.ready=1
+    # Bind UDC (lower Port 0 dwc3 a600000.usb or first available UDC) for early adbd
+    exec_background - root root -- /vendor/bin/w737-boot-tune.sh udc
+
+on property:sys.boot_completed=1
+    exec_background - root root -- /vendor/bin/w737-boot-tune.sh post-boot
+
+# Native C++17 Light HAL Service (drives /sys/class/backlight/w737_bl/*)
+service vendor.w737-lights /vendor/bin/hw/android.hardware.lights-service.w737
+    class hal
+    user system
+    group system
+    shutdown critical
+
+# Native C++17 SLPI SSC QRTR Sensors HAL Service (AF_QIPCRTR svc 400: LSM6DSM + AK0991x)
+service vendor.w737-sensors /vendor/bin/hw/android.hardware.sensors-service.w737
+    class hal
+    user system
+    group system
+    oneshot
+
+# Qualcomm FastRPC SDSP daemon (launched only if on-device extracted binary exists under persist)
+service vendor.w737-hexagonrpcd /vendor/bin/w737-boot-tune.sh slpi-daemon
+    class main
+    user root
+    group root
+    oneshot

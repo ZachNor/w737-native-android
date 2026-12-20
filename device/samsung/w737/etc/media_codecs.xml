@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Samsung Galaxy Book2 (SM-W737PZ) Android 16 Media Codecs -->
+<!-- Keeps mediaswcodec active (xHE-AAC + SW fallback) alongside Venus c2.v4l2 -->
+<MediaCodecs>
+    <Settings>
+        <Setting name="max-video-encoder-input-buffers" value="12" />
+    </Settings>
+
+    <Include href="media_codecs_v4l2_c2_video.xml" />
+    <Include href="media_codecs_google_audio.xml" />
+    <Include href="media_codecs_google_telephony.xml" />
+    <Include href="media_codecs_google_video.xml" />
+
+    <Decoders>
+        <MediaCodec name="c2.android.vp8.decoder" type="video/x-vnd.on2.vp8" rank="512">
+            <Limit name="size" min="2x2" max="1920x1080" />
+            <Limit name="alignment" value="2x2" />
+            <Limit name="block-size" value="16x16" />
+            <Limit name="block-count" range="1-8160" />
+            <Limit name="blocks-per-second" range="1-489600" />
+            <Limit name="bitrate" range="1-40000000" />
+            <Feature name="adaptive-playback" />
+        </MediaCodec>
+        <!-- Cap software AV1 dav1d decoder at 1280x720 so YouTube picks 1440p60 Venus VP9/AVC -->
+        <MediaCodec name="c2.android.av1-dav1d.decoder" type="video/av01" rank="512">
+            <Limit name="size" min="2x2" max="1280x720" />
+            <Limit name="alignment" value="2x2" />
+            <Limit name="block-size" value="16x16" />
+            <Limit name="block-count" range="1-3680" />
+            <Limit name="blocks-per-second" range="1-220800" />
+            <Limit name="bitrate" range="1-20000000" />
+            <Feature name="adaptive-playback" />
+        </MediaCodec>
+    </Decoders>
+</MediaCodecs>

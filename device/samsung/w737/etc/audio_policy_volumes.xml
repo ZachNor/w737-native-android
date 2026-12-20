@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Single-stage Android volume curve for SM-W737PZ (25 media steps) -->
+<volumes>
+    <volume stream="AUDIO_STREAM_MUSIC" deviceCategory="DEVICE_CATEGORY_SPEAKER"
+            ref="DEFAULT_MEDIA_VOLUME_CURVE" />
+    <volume stream="AUDIO_STREAM_MUSIC" deviceCategory="DEVICE_CATEGORY_HEADSET"
+            ref="DEFAULT_MEDIA_VOLUME_CURVE" />
+    <volume stream="AUDIO_STREAM_VOICE_CALL" deviceCategory="DEVICE_CATEGORY_SPEAKER"
+            ref="DEFAULT_VOICE_VOLUME_CURVE" />
+    <volume stream="AUDIO_STREAM_VOICE_CALL" deviceCategory="DEVICE_CATEGORY_HEADSET"
+            ref="DEFAULT_VOICE_VOLUME_CURVE" />
+    <volume stream="AUDIO_STREAM_RING" deviceCategory="DEVICE_CATEGORY_SPEAKER"
+            ref="DEFAULT_SYSTEM_VOLUME_CURVE" />
+    <volume stream="AUDIO_STREAM_ALARM" deviceCategory="DEVICE_CATEGORY_SPEAKER"
+            ref="DEFAULT_MEDIA_VOLUME_CURVE" />
+    <volume stream="AUDIO_STREAM_NOTIFICATION" deviceCategory="DEVICE_CATEGORY_SPEAKER"
+            ref="DEFAULT_SYSTEM_VOLUME_CURVE" />
+    <volume stream="AUDIO_STREAM_SYSTEM" deviceCategory="DEVICE_CATEGORY_SPEAKER"
+            ref="DEFAULT_SYSTEM_VOLUME_CURVE" />
+</volumes>

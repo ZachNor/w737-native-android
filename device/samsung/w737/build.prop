@@ -1,0 +1,34 @@
+# Samsung Galaxy Book2 (SM-W737PZ / SDM850) Vendor Properties — Phase 2A Alpha
+
+# Display & Graphics (2160x1440 Super AMOLED @ 60Hz, Adreno 630 Mesa freedreno + turnip)
+ro.sf.lcd_density=240
+ro.hardware.egl=mesa
+ro.hardware.vulkan=freedreno
+ro.hardware.gralloc=minigbm_gbm_mesa
+ro.hardware.hwcomposer=drm
+debug.hwc.force_gpu_composition=0
+ro.opengles.version=196610
+
+# Native Android 16 S Pen Stylus UX (paired with Vendor_06cb_Product_5810 & Vendor_2d1f_Product_005d IDCs)
+persist.debug.input.force_enable_stylus_pointer_icon=true
+
+# Audio (single-stage volume, WCD934x 25 steps)
+ro.config.media_vol_steps=25
+
+# Video Hardware Codec2 (Venus c2.v4l2 + mediaswcodec preserved for xHE-AAC / SW fallback)
+media.c2.hal.selection=aidl
+debug.stagefright.c2-poolmask=0xffffff
+persist.vendor.v4l2_codec2.rank.decoder=1
+ro.vendor.v4l2_codec2.decode_concurrent_instances=8
+
+# Locale / Timezone & 4 GB RAM Tablet Tuning
+persist.sys.timezone=Asia/Ho_Chi_Minh
+persist.sys.fflag.override.settings_enable_monitor_phantom_procs=false
+ro.lmk.use_psi=true
+ro.lmk.psi_partial_stall_ms=70
+ro.lmk.psi_complete_stall_ms=700
+
+# Channel 3 Dev Alpha ADB (USB-C Gadget FunctionFS + Wi-Fi ADB; locked in Phase 3 release-keys)
+ro.adb.secure=0
+persist.sys.usb.config=adb
+service.adb.tcp.port=5555

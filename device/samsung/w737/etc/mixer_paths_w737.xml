@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Samsung Galaxy Book2 (SM-W737PZ / WCD934x + Q6ASM SLIMbus) TinyALSA Mixer Paths -->
+<!-- Translated directly from live-verified ALSA UCM2 Book2/HiFi.conf and amixer state -->
+<mixer>
+    <!-- Safe default / reset state -->
+    <ctl name="SLIMBUS_0_RX Audio Mixer MultiMedia1" value="0" />
+    <ctl name="MultiMedia2 Mixer SLIMBUS_0_TX" value="0" />
+    <ctl name="SLIM RX0 MUX" value="ZERO" />
+    <ctl name="SLIM RX1 MUX" value="ZERO" />
+    <ctl name="RX INT1_1 MIX1 INP0" value="ZERO" />
+    <ctl name="RX INT2_1 MIX1 INP0" value="ZERO" />
+    <ctl name="RX INT7_1 MIX1 INP0" value="ZERO" />
+    <ctl name="RX INT8_1 MIX1 INP0" value="ZERO" />
+    <ctl name="SpkrLeft DAC Switch" value="0" />
+    <ctl name="SpkrRight DAC Switch" value="0" />
+    <ctl name="SpkrLeft COMP Switch" value="0" />
+    <ctl name="SpkrRight COMP Switch" value="0" />
+    <ctl name="SpkrLeft BOOST Switch" value="0" />
+    <ctl name="SpkrRight BOOST Switch" value="0" />
+    <ctl name="Headphone Jack Switch" value="0" />
+    <ctl name="COMP1 Switch" value="0" />
+    <ctl name="COMP2 Switch" value="0" />
+    <ctl name="Headset Mic Switch" value="0" />
+    <ctl name="AIF1_CAP Mixer SLIM TX0" value="0" />
+    <ctl name="AIF1_CAP Mixer SLIM TX1" value="0" />
+    <ctl name="CDC_IF TX0 MUX" value="ZERO" />
+    <ctl name="CDC_IF TX1 MUX" value="ZERO" />
+
+    <!-- Playback: Built-in Stereo Speakers (hw:0,0 MultiMedia1 -> SLIMBUS_0_RX) -->
+    <path name="speaker">
+        <ctl name="SLIMBUS_0_RX Audio Mixer MultiMedia1" value="1" />
+        <ctl name="SLIM RX0 MUX" value="AIF1_PB" />
+        <ctl name="SLIM RX1 MUX" value="AIF1_PB" />
+        <ctl name="RX INT7_1 MIX1 INP0" value="RX0" />
+        <ctl name="RX INT8_1 MIX1 INP0" value="RX1" />
+        <ctl name="RX INT7_1 INTERP" value="RX INT7_1 MIX1" />
+        <ctl name="RX INT8_1 INTERP" value="RX INT8_1 MIX1" />
+        <ctl name="RX7 Digital Volume" value="84" />
+        <ctl name="RX8 Digital Volume" value="84" />
+        <ctl name="SpkrLeft DAC Switch" value="1" />
+        <ctl name="SpkrRight DAC Switch" value="1" />
+        <ctl name="SpkrLeft COMP Switch" value="1" />
+        <ctl name="SpkrRight COMP Switch" value="1" />
+        <ctl name="SpkrLeft BOOST Switch" value="1" />
+        <ctl name="SpkrRight BOOST Switch" value="1" />
+        <ctl name="SpkrLeft PA Volume" value="12" />
+        <ctl name="SpkrRight PA Volume" value="12" />
+        <ctl name="Smart Boost Level" value="7" />
+    </path>
+
+    <!-- Playback: 3.5mm Headphones (Book2 Headset Jack) -->
+    <path name="headphones">
+        <ctl name="SLIMBUS_0_RX Audio Mixer MultiMedia1" value="1" />
+        <ctl name="SLIM RX0 MUX" value="AIF1_PB" />
+        <ctl name="SLIM RX1 MUX" value="AIF1_PB" />
+        <ctl name="RX INT7_1 MIX1 INP0" value="ZERO" />
+        <ctl name="RX INT8_1 MIX1 INP0" value="ZERO" />
+        <ctl name="Headphone Jack Switch" value="1" />
+        <ctl name="COMP1 Switch" value="1" />
+        <ctl name="COMP2 Switch" value="1" />
+        <ctl name="RX INT1_1 MIX1 INP0" value="RX0" />
+        <ctl name="RX INT2_1 MIX1 INP0" value="RX1" />
+        <ctl name="RX INT1_1 DEM MUX" value="CLSH_DSM_OUT" />
+        <ctl name="RX INT2_1 DEM MUX" value="CLSH_DSM_OUT" />
+        <ctl name="RX HPH Mode" value="Class-H Hi-Fi" />
+        <ctl name="HPHL Volume" value="20" />
+        <ctl name="HPHR Volume" value="20" />
+        <ctl name="RX1 Digital Volume" value="74" />
+        <ctl name="RX2 Digital Volume" value="74" />
+    </path>
+
+    <!-- Capture: Built-in Stereo DMIC (hw:0,1 MultiMedia2 <- SLIMBUS_0_TX, 48kHz 2ch S16_LE) -->
+    <path name="builtin-mic">
+        <ctl name="MultiMedia2 Mixer SLIMBUS_0_TX" value="1" />
+        <ctl name="AIF1_CAP Mixer SLIM TX0" value="1" />
+        <ctl name="AIF1_CAP Mixer SLIM TX1" value="1" />
+        <ctl name="CDC_IF TX0 MUX" value="DEC0" />
+        <ctl name="CDC_IF TX1 MUX" value="DEC1" />
+        <ctl name="ADC MUX0" value="DMIC" />
+        <ctl name="ADC MUX1" value="DMIC" />
+        <ctl name="DMIC MUX0" value="DMIC0" />
+        <ctl name="DMIC MUX1" value="DMIC2" />
+        <ctl name="DEC0 Volume" value="100" />
+        <ctl name="DEC1 Volume" value="100" />
+    </path>
+
+    <!-- Capture: 3.5mm Headset Mic -->
+    <path name="headset-mic">
+        <ctl name="MultiMedia2 Mixer SLIMBUS_0_TX" value="1" />
+        <ctl name="Headset Mic Switch" value="1" />
+        <ctl name="AIF1_CAP Mixer SLIM TX0" value="1" />
+        <ctl name="AIF1_CAP Mixer SLIM TX1" value="0" />
+        <ctl name="CDC_IF TX0 MUX" value="DEC0" />
+        <ctl name="ADC MUX0" value="AMIC" />
+        <ctl name="AMIC MUX0" value="ADC2" />
+        <ctl name="ADC2 Volume" value="12" />
+        <ctl name="DEC0 Volume" value="84" />
+    </path>
+</mixer>

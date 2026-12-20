@@ -1,0 +1,126 @@
+name: Phase 2A QEMU ARM64 4Kn Smoke-Test
+
+on:
+  push:
+    branches: [phase2a-alpha, main]
+    paths:
+      - 'device/samsung/w737/**'
+      - 'tools/phase2a/**'
+      - '.github/workflows/qemu-phase2a-smoke.yml'
+  pull_request:
+    paths:
+      - 'device/samsung/w737/**'
+      - 'tools/phase2a/**'
+      - '.github/workflows/qemu-phase2a-smoke.yml'
+  workflow_dispatch:
+    inputs:
+      kernel_run_id:
+        description: 'Optional kernel-6.12.yml run ID (defaults to latest green run on main)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  prepare-vendor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Runner preflight (require >= 8 GiB free disk)
+        run: bash tools/ci/preflight.sh 8
+
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends binutils e2fsprogs g++ make python3 zstd
+
+      - name: Build 4Kn Phase 2A vendor.img for QEMU smoke-test
+        run: bash tools/phase2a/build-vendor-img.sh out/phase2a-vendor
+
+      - name: Upload vendor.img for ARM64 QEMU job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: w737-vendor-smoke-${{ github.run_id }}
+          path: out/phase2a-vendor/
+          if-no-files-found: error
+          retention-days: 1
+
+  qemu-smoke-arm64:
+    needs: prepare-vendor
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository (full history)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Runner preflight (require >= 8 GiB free disk)
+        run: bash tools/ci/preflight.sh 8
+
+      - name: Public-repo blob, secret, and CRLF gate
+        run: bash tools/ci/check-no-blobs.sh
+
+      - name: Install native ARM64 QEMU & initramfs tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            busybox-static \
+            cpio \
+            e2fsprogs \
+            kmod \
+            python3 \
+            qemu-system-arm \
+            shellcheck \
+            zstd
+
+      - name: ShellCheck smoke-test scripts
+        run: |
+          shellcheck -x -P SCRIPTDIR -s bash tools/phase2a/*.sh
+          shellcheck -s sh device/samsung/w737/ramdisk/init
+
+      - name: Download Phase 2A vendor.img from prepare-vendor job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: w737-vendor-smoke-${{ github.run_id }}
+          path: build/vendor-dist
+
+      - name: Download latest GREEN Phase 1 Kernel 6.12.107 artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_RUN_ID: ${{ github.event.inputs.kernel_run_id }}
+        run: |
+          RUN_ID="${INPUT_RUN_ID}"
+          if [ -z "$RUN_ID" ]; then
+            RUN_ID="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow kernel-6.12.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
+          fi
+          test -n "$RUN_ID" && test "$RUN_ID" != "null"
+          echo "Using Kernel 6.12.107 artifact from Run #${RUN_ID}"
+          mkdir -p build/kdist
+          gh run download "$RUN_ID" --repo "${GITHUB_REPOSITORY}" --dir build/kdist
+          SUB="$(find build/kdist -mindepth 1 -maxdepth 1 -type d | head -n 1 || true)"
+          if [ -n "$SUB" ] && [ -f "$SUB/Image.efi" ]; then
+            echo "KDIST_DIR=$SUB" >> "$GITHUB_ENV"
+          else
+            echo "KDIST_DIR=build/kdist" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build Android 16 UEFI first-stage initramfs (ARM64)
+        run: bash tools/phase2a/build-android-initramfs.sh "$KDIST_DIR/modules.tar.zst" out/qemu-smoke/initramfs-android16-w737.cpio.gz
+
+      - name: Boot QEMU ARM64 4Kn smoke-test (Kernel 6.12.107 + Initramfs + vendor.img)
+        run: bash tools/phase2a/qemu-smoke-test.sh "$KDIST_DIR/Image.efi" out/qemu-smoke/initramfs-android16-w737.cpio.gz build/vendor-dist/vendor.img.zst out/qemu-smoke
+
+      - name: Upload QEMU smoke-test log & Android 16 initramfs artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: w737-phase2a-initramfs-and-smoke-${{ github.sha }}
+          path: out/qemu-smoke/
+          if-no-files-found: error
+          retention-days: 14

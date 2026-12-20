@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Qualcomm Venus SDM850 V4L2 Codec2 Video Codecs for SM-W737PZ -->
+<!-- adaptive-playback intentionally REMOVED on all decoders to avoid Venus DRC EBUSY -> 480p fallback -->
+<Included>
+    <Encoders>
+        <MediaCodec name="c2.v4l2.avc.encoder" type="video/avc">
+            <Limit name="size" min="32x32" max="4096x2160" />
+            <Limit name="alignment" value="2x2" />
+            <Limit name="block-size" value="16x16" />
+            <Limit name="blocks-per-second" range="1-4177920" />
+            <Limit name="bitrate" range="1-50000000" />
+            <Limit name="concurrent-instances" max="8" />
+            <Limit name="performance-point-3840x2160" range="30-30" />
+            <Limit name="performance-point-1920x1080" range="240-240" />
+            <Limit name="performance-point-1280x720" range="480-480" />
+        </MediaCodec>
+
+        <MediaCodec name="c2.v4l2.hevc.encoder" type="video/hevc">
+            <Limit name="size" min="32x32" max="4096x2160" />
+            <Limit name="alignment" value="2x2" />
+            <Limit name="block-size" value="16x16" />
+            <Limit name="blocks-per-second" range="1-4177920" />
+            <Limit name="bitrate" range="1-50000000" />
+            <Limit name="concurrent-instances" max="8" />
+            <Limit name="performance-point-3840x2160" range="30-30" />
+            <Limit name="performance-point-1920x1080" range="240-240" />
+            <Limit name="performance-point-1280x720" range="480-480" />
+        </MediaCodec>
+    </Encoders>
+
+    <Decoders>
+        <MediaCodec name="c2.v4l2.avc.decoder" type="video/avc">
+            <Limit name="size" min="16x16" max="4096x2160" />
+            <Limit name="alignment" value="2x2" />
+            <Limit name="block-size" value="16x16" />
+            <Limit name="blocks-per-second" range="1-4177920" />
+            <Limit name="bitrate" range="1-100000000" />
+            <Limit name="concurrent-instances" max="16" />
+            <Limit name="performance-point-3840x2160" range="120-120" />
+            <Limit name="performance-point-2560x1440" range="120-120" />
+            <Limit name="performance-point-1920x1080" range="240-240" />
+        </MediaCodec>
+
+        <MediaCodec name="c2.v4l2.hevc.decoder" type="video/hevc">
+            <Limit name="size" min="16x16" max="4096x2160" />
+            <Limit name="alignment" value="2x2" />
+            <Limit name="block-size" value="16x16" />
+            <Limit name="blocks-per-second" range="1-4177920" />
+            <Limit name="bitrate" range="1-100000000" />
+            <Limit name="concurrent-instances" max="16" />
+            <Limit name="performance-point-3840x2160" range="120-120" />
+            <Limit name="performance-point-2560x1440" range="120-120" />
+            <Limit name="performance-point-1920x1080" range="240-240" />
+        </MediaCodec>
+
+        <MediaCodec name="c2.v4l2.vp9.decoder" type="video/x-vnd.on2.vp9">
+            <Limit name="size" min="16x16" max="4096x2160" />
+            <Limit name="alignment" value="2x2" />
+            <Limit name="block-size" value="16x16" />
+            <Limit name="blocks-per-second" range="1-4177920" />
+            <Limit name="bitrate" range="1-100000000" />
+            <Limit name="concurrent-instances" max="16" />
+            <Limit name="performance-point-3840x2160" range="60-60" />
+            <Limit name="performance-point-2560x1440" range="120-120" />
+            <Limit name="performance-point-1920x1080" range="240-240" />
+        </MediaCodec>
+    </Decoders>
+</Included>

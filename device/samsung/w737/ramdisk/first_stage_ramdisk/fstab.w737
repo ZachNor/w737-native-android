@@ -1,0 +1,13 @@
+# Android 16 fstab for Samsung Galaxy Book2 (SM-W737PZ)
+# Target UFS KLUDG4U1EA uses 4096-byte native logical/physical sectors (4Kn).
+#
+# In Phase 2A UEFI boot, /init in the first-stage ramdisk mounts the 4Kn images
+# (system.img, vendor.img, userdata.img) from W737_ANDROID and bind-mounts the
+# on-device extracted firmware before switching root to /system/bin/init.
+# Entries below are consumed by Android init (fs_mgr) for post-fs-data & zram.
+
+#<src>                                         <mnt_point>           <type>  <mnt_flags and options>                                            <fs_mgr_flags>
+/dev/block/zram0                               none                  swap    defaults                                                           zramsize=55%,max_comp_streams=4,zram_backingdev_size=0
+/devices/platform/soc@0/a600000.ssusb/*        auto                  auto    defaults                                                           voldmanaged=usb0:auto
+/devices/platform/soc@0/a800000.ssusb/*        auto                  auto    defaults                                                           voldmanaged=usb1:auto
+/devices/platform/soc@0/8804000.sdhci/*        auto                  auto    defaults                                                           voldmanaged=sdcard1:auto

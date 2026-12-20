@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: CC0-1.0
+# Samsung Galaxy Book2 (SM-W737PZ) Rear Camera s5k4h5yc (16-0037) + dw9807-vcm (16-000c)
+# libcamera simple pipeline + softISP tuning (SGRBG10_1X10 3264x2448)
+%YAML 1.1
+---
+version: 1
+algorithms:
+  - BlackLevel:
+      blackLevel: 4096
+  - Awb:
+  - Lut:
+  - Agc:
+  - Af:
+...

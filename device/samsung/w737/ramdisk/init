@@ -1,0 +1,276 @@
+#!/bin/sh
+# Samsung Galaxy Book2 (SM-W737PZ) UEFI Android 16 First-Stage Initramfs (/init)
+#
+# Responsibilities:
+#   1. Mount early pseudo-filesystems (/proc, /sys, /dev, /sys/fs/pstore, configfs).
+#   2. Locate the 4Kn W737_ANDROID store partition (or QEMU 4Kn virtio disk).
+#   3. Mount system.img (ro), vendor.img (ro), userdata.img (rw), and bind-mount
+#      on-device extracted /vendor/firmware onto /lib/firmware BEFORE probing drivers.
+#   4. Load Phase 1 kernel modules in strict firmware-safe order (display -> rproc ->
+#      power -> venus -> audio -> wifi/bt -> camera -> hid).
+#   5. Verify 4Kn alignment, fstab, vendor HALs/VINTF (smoke mode for QEMU CI), and
+#      hand off cleanly to Android /system/bin/init via switch_root.
+
+set -u
+export PATH="/bin:/sbin:/usr/bin:/usr/sbin"
+
+log() {
+	printf '[W737-INITRAMFS] %s\n' "$*" >/dev/kmsg 2>/dev/null || true
+	printf '[W737-INITRAMFS] %s\n' "$*"
+}
+
+panic_shell() {
+	log "FATAL: $*"
+	log "Dropping to emergency busybox shell (pstore preserved at /sys/fs/pstore)."
+	exec /bin/sh
+}
+
+mkdir -p /proc /sys /dev /dev/pts /run /tmp /mnt/store /sysroot /lib/firmware
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+mkdir -p /dev/pts /dev/shm /sys/fs/pstore /sys/kernel/config
+mount -t devpts devpts /dev/pts 2>/dev/null || true
+mount -t pstore pstore /sys/fs/pstore 2>/dev/null || true
+mount -t configfs none /sys/kernel/config 2>/dev/null || true
+
+CMDLINE="$(cat /proc/cmdline 2>/dev/null || true)"
+log "Booting W737 Android 16 UEFI first-stage initramfs"
+log "Kernel: $(uname -r) | Cmdline: $CMDLINE"
+
+STORE_DEV=""
+SMOKE_MODE=0
+case " $CMDLINE " in
+*" w737.smoke=1 "*) SMOKE_MODE=1 ;;
+esac
+
+for tok in $CMDLINE; do
+	case "$tok" in
+	w737.store=*) STORE_DEV="${tok#w737.store=}" ;;
+	esac
+done
+
+resolve_store_dev() {
+	if [ -n "$STORE_DEV" ]; then
+		case "$STORE_DEV" in
+		LABEL=*)
+			blkid -L "${STORE_DEV#LABEL=}" 2>/dev/null || true
+			return
+			;;
+		UUID=*)
+			blkid -U "${STORE_DEV#UUID=}" 2>/dev/null || true
+			return
+			;;
+		/dev/*)
+			[ -b "$STORE_DEV" ] && printf '%s\n' "$STORE_DEV"
+			return
+			;;
+		esac
+	fi
+	# Default discovery: W737_ANDROID label first, then QEMU /dev/vda1 / /dev/vda
+	found="$(blkid -L W737_ANDROID 2>/dev/null || true)"
+	if [ -n "$found" ] && [ -b "$found" ]; then
+		printf '%s\n' "$found"
+		return
+	fi
+	for cand in /dev/vda1 /dev/vda; do
+		if [ -b "$cand" ]; then
+			printf '%s\n' "$cand"
+			return
+		fi
+	done
+}
+
+# Wait up to 15s for UFS / virtio-blk 4Kn storage to settle
+DEV=""
+i=0
+while [ "$i" -lt 30 ]; do
+	DEV="$(resolve_store_dev)"
+	if [ -n "$DEV" ] && [ -b "$DEV" ]; then
+		break
+	fi
+	i=$((i + 1))
+	sleep 0.5
+done
+
+[ -n "$DEV" ] || panic_shell "Could not locate W737_ANDROID block device!"
+
+# Verify 4Kn logical sector size
+BASE_BLK="$(basename "$DEV" | sed 's/p*[0-9]*$//')"
+LOG_SEC="$(cat "/sys/block/$BASE_BLK/queue/logical_block_size" 2>/dev/null || echo unknown)"
+log "Resolved Android store: $DEV (disk=$BASE_BLK logical_block_size=${LOG_SEC}B)"
+
+mount -o rw,noatime "$DEV" /mnt/store || panic_shell "Failed to mount $DEV on /mnt/store"
+
+# Mount system.img (erofs or ext4, read-only)
+SYS_IMG="/mnt/store/android/system.img"
+VND_IMG="/mnt/store/android/vendor.img"
+DATA_IMG="/mnt/store/android/userdata.img"
+FW_DIR="/mnt/store/android/firmware"
+PERSIST_DIR="/mnt/store/android/persist"
+
+[ -f "$SYS_IMG" ] || panic_shell "Missing $SYS_IMG"
+[ -f "$VND_IMG" ] || panic_shell "Missing $VND_IMG"
+
+mount_img() {
+	img="$1"
+	target="$2"
+	mode="$3"
+	mkdir -p "$target"
+	# Try erofs first (GSI / Android 16), then ext4, then f2fs (userdata)
+	if mount -t erofs -o "loop,$mode" "$img" "$target" 2>/dev/null; then
+		log "Mounted $img -> $target (erofs, $mode)"
+		return 0
+	fi
+	if mount -t ext4 -o "loop,$mode" "$img" "$target" 2>/dev/null; then
+		log "Mounted $img -> $target (ext4, $mode)"
+		return 0
+	fi
+	if [ "$mode" = "rw" ] && mount -t f2fs -o "loop,$mode" "$img" "$target" 2>/dev/null; then
+		log "Mounted $img -> $target (f2fs, $mode)"
+		return 0
+	fi
+	return 1
+}
+
+mount_img "$SYS_IMG" /sysroot ro || panic_shell "Failed to mount $SYS_IMG"
+
+# Android 16 GSI uses system-as-root layout: /sysroot/system + /sysroot/vendor
+mkdir -p /sysroot/vendor /sysroot/data /sysroot/mnt/vendor/persist
+mount_img "$VND_IMG" /sysroot/vendor ro || panic_shell "Failed to mount $VND_IMG"
+
+if [ -f "$DATA_IMG" ]; then
+	mount_img "$DATA_IMG" /sysroot/data rw || log "WARN: failed to mount $DATA_IMG; continuing"
+fi
+
+if [ -d "$PERSIST_DIR" ]; then
+	mount --bind "$PERSIST_DIR" /sysroot/mnt/vendor/persist 2>/dev/null || true
+fi
+
+# CRITICAL: Bind on-device extracted firmware onto /lib/firmware BEFORE loading any .ko
+if [ -d "$FW_DIR" ]; then
+	mount --bind "$FW_DIR" /lib/firmware 2>/dev/null || true
+	if [ -d /sysroot/vendor/firmware ]; then
+		mount --bind "$FW_DIR" /sysroot/vendor/firmware 2>/dev/null || true
+	fi
+	if [ -w /sys/module/firmware_class/parameters/path ]; then
+		printf '/lib/firmware' >/sys/module/firmware_class/parameters/path 2>/dev/null || true
+	fi
+	log "Mounted on-device firmware directory ($FW_DIR) onto /lib/firmware before module load"
+else
+	log "No $FW_DIR directory present (expected on QEMU smoke-test; required on real W737 hardware)"
+fi
+
+# Load Phase 1 modules strictly in hardware dependency order on real SM-W737PZ
+if [ -f /etc/w737-modules.load ] && [ "$SMOKE_MODE" -eq 0 ]; then
+	log "Loading W737 kernel modules in firmware-safe order..."
+	while IFS= read -r mod || [ -n "$mod" ]; do
+		case "$mod" in '' | \#*) continue ;; esac
+		modprobe "$mod" 2>/dev/null || log "WARN: modprobe $mod returned non-zero"
+	done </etc/w737-modules.load
+fi
+
+# Verify /dev/dma_heap state (system present, reserved absent)
+if [ -c /dev/dma_heap/system ] && [ ! -e /dev/dma_heap/reserved ]; then
+	log "DMA-BUF check OK: /dev/dma_heap/system present, /dev/dma_heap/reserved absent"
+else
+	log "DMA-BUF check note: $(ls -1 /dev/dma_heap 2>/dev/null | tr '\n' ' ' || echo none)"
+fi
+
+# QEMU CI smoke-test mode: verify 4Kn mount, vendor artifacts, ELF ABI, rc/xml/idc/vintf, then power off cleanly
+if [ "$SMOKE_MODE" -eq 1 ]; then
+	log "=== [QEMU SMOKE-TEST] Verifying Phase 2A Android 16 Root + Vendor Image ==="
+	FAIL=0
+	chk() {
+		if eval "$1"; then
+			log "[SMOKE PASS] $2"
+		else
+			log "[SMOKE FAIL] $2"
+			FAIL=$((FAIL + 1))
+		fi
+	}
+	chk '[ "$LOG_SEC" = "4096" ]' "4Kn logical block size == 4096B"
+	chk '[ -d /sysroot/vendor/etc ]' "/vendor mounted and readable"
+	chk '[ -f /sysroot/vendor/etc/fstab.w737 ]' "/vendor/etc/fstab.w737 present"
+	chk '[ -f /sysroot/vendor/etc/init/init.w737.rc ]' "/vendor/etc/init/init.w737.rc present"
+	chk '[ -f /sysroot/vendor/etc/ueventd.rc ]' "/vendor/etc/ueventd.rc present"
+	chk '[ -f /sysroot/vendor/etc/vintf/manifest.xml ]' "/vendor/etc/vintf/manifest.xml present"
+	chk '[ -f /sysroot/vendor/etc/mixer_paths_w737.xml ]' "/vendor/etc/mixer_paths_w737.xml present"
+	chk '[ -f /sysroot/vendor/etc/media_codecs.xml ]' "/vendor/etc/media_codecs.xml present"
+	chk '[ -f /sysroot/vendor/etc/media_codecs_v4l2_c2_video.xml ]' "/vendor/etc/media_codecs_v4l2_c2_video.xml present"
+	chk '! grep -q "adaptive-playback" /sysroot/vendor/etc/media_codecs_v4l2_c2_video.xml' "c2.v4l2 adaptive-playback stripped"
+	chk '[ -f /sysroot/vendor/usr/idc/Vendor_06cb_Product_5810.idc ]' "Synaptics Touch IDC present"
+	chk '[ -f /sysroot/vendor/usr/idc/Vendor_2d1f_Product_005d.idc ]' "Wacom W9013 S Pen IDC present"
+	chk 'grep -q "device.internal = 1" /sysroot/vendor/usr/idc/Vendor_06cb_Product_5810.idc && grep -q "device.internal = 1" /sysroot/vendor/usr/idc/Vendor_2d1f_Product_005d.idc' "Native Android 16 Palm Rejection device.internal=1 on both IDCs"
+	chk '[ -x /sysroot/vendor/bin/hw/android.hardware.lights-service.w737 ]' "Native Light HAL executable present"
+	chk '[ -x /sysroot/vendor/bin/hw/android.hardware.sensors-service.w737 ]' "Native SLPI QRTR Sensors HAL executable present"
+	chk '[ -x /sysroot/vendor/bin/hw/w737-camera-vcm-ctl ]' "Native Camera VCM soft-landing helper present"
+	chk '[ -f /sysroot/vendor/lib64/libminigbm_gralloc_w737_fix.so ]' "minigbm W737 gralloc fix library present"
+	chk '[ -c /dev/dma_heap/system ] && [ ! -e /dev/dma_heap/reserved ]' "/dev/dma_heap/system present and reserved absent"
+	chk '[ -c /dev/binder ] || [ -d /sys/fs/binder ] || grep -q binder /proc/filesystems' "Android Binder IPC/BinderFS active in kernel"
+	chk '[ -r /proc/pressure/memory ]' "Kernel PSI active (/proc/pressure/memory)"
+	chk '[ -b /dev/zram0 ]' "ZRAM lz4 device ready"
+
+	# Execute --self-test on our compiled ARM64 native vendor binaries when GSI linker64 is present
+	if [ -x /sysroot/system/bin/linker64 ]; then
+		for hbin in \
+			/vendor/bin/hw/android.hardware.lights-service.w737 \
+			/vendor/bin/hw/android.hardware.sensors-service.w737 \
+			/vendor/bin/hw/w737-camera-vcm-ctl; do
+			if chroot /sysroot "$hbin" --self-test; then
+				log "[SMOKE PASS] Bionic ARM64 binary executed cleanly: $hbin --self-test"
+			else
+				log "[SMOKE FAIL] Bionic ARM64 binary failed: $hbin --self-test"
+				FAIL=$((FAIL + 1))
+			fi
+		done
+	else
+		log "[SMOKE INFO] Minimal smoke system.img (no /system/bin/linker64); verifying ELF magic on vendor ARM64 binaries"
+		for hbin in \
+			/sysroot/vendor/bin/hw/android.hardware.lights-service.w737 \
+			/sysroot/vendor/bin/hw/android.hardware.sensors-service.w737 \
+			/sysroot/vendor/bin/hw/w737-camera-vcm-ctl \
+			/sysroot/vendor/lib64/libminigbm_gralloc_w737_fix.so; do
+			if [ -s "$hbin" ] && head -c 4 "$hbin" | grep -q "ELF"; then
+				log "[SMOKE PASS] Valid ELF binary verified in 4Kn vendor.img: $hbin"
+			else
+				log "[SMOKE FAIL] Missing or corrupt ELF binary: $hbin"
+				FAIL=$((FAIL + 1))
+			fi
+		done
+	fi
+
+	# Check system.img Android init entry point
+	if [ -x /sysroot/system/bin/init ] || [ -L /sysroot/init ] || [ -x /sysroot/init ]; then
+		log "[SMOKE PASS] Android GSI /system/bin/init entry point verified"
+	else
+		log "[SMOKE FAIL] Android /system/bin/init missing in system.img"
+		FAIL=$((FAIL + 1))
+	fi
+
+	if [ "$FAIL" -eq 0 ]; then
+		log "W737_QEMU_SMOKE_RESULT=PASS"
+	else
+		log "W737_QEMU_SMOKE_RESULT=FAIL (failures=$FAIL)"
+	fi
+	sync
+	poweroff -f 2>/dev/null || reboot -f 2>/dev/null || true
+	exit "$FAIL"
+fi
+
+# Hand off pseudo-filesystems and switch_root to Android init
+mount --move /dev /sysroot/dev 2>/dev/null || true
+mount --move /proc /sysroot/proc 2>/dev/null || true
+mount --move /sys /sysroot/sys 2>/dev/null || true
+
+INIT_BIN="/init"
+if [ ! -x "/sysroot$INIT_BIN" ] && [ -x /sysroot/system/bin/init ]; then
+	INIT_BIN="/system/bin/init"
+fi
+if [ ! -x "/sysroot$INIT_BIN" ] && [ ! -L "/sysroot$INIT_BIN" ]; then
+	panic_shell "No Android init found in /sysroot"
+fi
+
+log "Switching root to Android 16 ($INIT_BIN)..."
+exec switch_root /sysroot "$INIT_BIN"
+panic_shell "switch_root failed!"

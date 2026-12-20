@@ -36,8 +36,8 @@ jobs:
 
       - name: ShellCheck shell scripts
         run: |
-          shellcheck -x -P SCRIPTDIR -s bash tools/ci/*.sh tools/phase05/*.sh tools/kernel/*.sh tools/rescue/*.sh tools/*.sh
-          shellcheck -s sh initramfs/init initramfs/w737-smoke
+          shellcheck -x -P SCRIPTDIR -s bash tools/ci/*.sh tools/phase05/*.sh tools/kernel/*.sh tools/rescue/*.sh tools/phase2a/*.sh tools/install/*.sh tools/*.sh
+          shellcheck -s sh initramfs/init initramfs/w737-smoke device/samsung/w737/ramdisk/init device/samsung/w737/bin/w737-boot-tune.sh
 
       - name: Verify kernel patch series manifest
         run: |
