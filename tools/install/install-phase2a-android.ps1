@@ -286,6 +286,11 @@ echo "Resolved target `$TARGET (HCTL=`$T_HCTL part=`$T_PARTN, size=`${SZ_GIB} Gi
 [ "`$SZ_GIB" -ge 20 ] || { echo "ERROR: `$TARGET is `${SZ_GIB} GiB (need >= 20 GiB)" >&2; exit 1; }
 [ "`$(blockdev --getss "`$TARGET")" = "4096" ] || { echo "ERROR: `$TARGET is not 4Kn" >&2; exit 1; }
 
+if ! command -v zstd >/dev/null 2>&1; then
+  echo "ERROR: 'zstd' is not installed on target (needed for vendor.img.zst). Install it with: sudo apt-get update && sudo apt-get install -y zstd" >&2
+  exit 1
+fi
+
 ENV_FILE="/boot/efi/EFI/BOOT/grubenv"
 [ -f "`$ENV_FILE" ] || grub-editenv "`$ENV_FILE" create
 grub-editenv "`$ENV_FILE" set w737_p2_chk=ok
@@ -490,5 +495,11 @@ if ($SkipReboot) {
     Write-Host "Run 'ssh $HostAlias sudo reboot' when ready. Hold Power to fall back to Debian v1 (default=0) if needed." -ForegroundColor Yellow
 } else {
     Write-Host "Rebooting $HostAlias into one-shot Android 16 Alpha (Channel 3 USB-C/Wi-Fi ADB enabled)..." -ForegroundColor Yellow
-    try { & $SshExe -o BatchMode=yes $HostAlias 'sudo reboot' 2>$null | Out-Null } catch { }
+    $prevEap = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $SshExe -o BatchMode=yes -o ConnectTimeout=5 $HostAlias 'sudo reboot' 2>&1 | Out-Null
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
 }
