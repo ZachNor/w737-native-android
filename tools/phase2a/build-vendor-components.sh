@@ -1036,8 +1036,10 @@ docker run --rm \
 		TEXT_HEX="$(readelf -S -W "$LIBCPP_SRC" 2>/dev/null | awk "\$2 == \".text\" {print \$6}" | head -n1 || true)"
 		TEXT_SZ="$((16#${TEXT_HEX:-0}))"
 		echo "Resolved $LIBCPP_SRC .text size = $TEXT_SZ bytes"
-		if [ "$TEXT_SZ" -le 0 ] || ! nm -D "$LIBCPP_SRC" 2>/dev/null | grep -q "_ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEED2Ev"; then
+		nm -D --defined-only "$LIBCPP_SRC" >/tmp/libcpp.syms
+		if [ "$TEXT_SZ" -le 0 ] || ! grep -q "_ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEED2Ev" /tmp/libcpp.syms; then
 			echo "ERROR: $LIBCPP_SRC appears to be a stub rather than a real AOSP libc++.so" >&2
+			head -n 30 /tmp/libcpp.syms >&2 || true
 			exit 1
 		fi
 		cp -f "$LIBCPP_SRC" /work/out/libc++.so
