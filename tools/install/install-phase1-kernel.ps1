@@ -197,9 +197,10 @@ $V2Dtb = Join-Path $WorkDir 'dtbs\sdm850-samsung-w737-v2.dtb'
 $HotplugDtb = Join-Path $WorkDir 'dtbs\sdm850-samsung-w737-hotplug.dtb'
 $Initramfs = Join-Path $WorkDir 'initramfs-phase1-test.cpio.gz'
 $ModulesZst = Join-Path $WorkDir 'modules.tar.zst'
+$KernelConfig = Join-Path $WorkDir 'kernel.config'
 $ShaFile = Join-Path $WorkDir 'SHA256SUMS'
 
-foreach ($req in @($ImageEfi, $V2Dtb, $HotplugDtb, $Initramfs, $ModulesZst, $ShaFile)) {
+foreach ($req in @($ImageEfi, $V2Dtb, $HotplugDtb, $Initramfs, $ModulesZst, $KernelConfig, $ShaFile)) {
     if (-not (Test-Path $req)) {
         throw "Missing expected kernel artifact file: $req"
     }
@@ -285,7 +286,7 @@ mkdir -p /tmp/w737-phase1-stage
 Invoke-RemoteBash -ScriptText $preflightRemote -UseSudo
 
 Write-Host "=== [5/5] Uploading artifact, staging /boot/efi/w737-v2/ & setting GRUB one-shot ===" -ForegroundColor Cyan
-& $ScpExe -o BatchMode=yes $ImageEfi $V2Dtb $HotplugDtb $Initramfs $ModulesZst "${HostAlias}:/tmp/w737-phase1-stage/"
+& $ScpExe -o BatchMode=yes $ImageEfi $V2Dtb $HotplugDtb $Initramfs $ModulesZst $KernelConfig "${HostAlias}:/tmp/w737-phase1-stage/"
 if ($LASTEXITCODE -ne 0) { throw "scp upload to $HostAlias failed." }
 
 $stageRemote = @'
@@ -306,6 +307,9 @@ install -m 0644 "$STAGE/initramfs-phase1-test.cpio.gz" "$EFI_V2/initramfs-phase1
 tar --zstd -xf "$STAGE/modules.tar.zst" -C /
 KREL="$(find /lib/modules -maxdepth 1 -type d -name '6.12.107*' -printf '%f\n' | sort -V | tail -n 1)"
 test -n "$KREL"
+if [[ -f "$STAGE/kernel.config" ]]; then
+  install -m 0644 "$STAGE/kernel.config" "/boot/config-$KREL"
+fi
 depmod -a "$KREL"
 
 # Build a Debian-bootable initrd for 6.12.107 so SSH/Wi-Fi stay up during Phase 1 kernel verification

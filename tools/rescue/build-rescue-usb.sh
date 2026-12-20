@@ -100,6 +100,10 @@ tar --zstd -xf "$KDIST/modules.tar.zst" -C "$MNT_ROOT"
 KREL="$(find "$MNT_ROOT/lib/modules" -maxdepth 1 -mindepth 1 -type d -printf '%f\n' | sort -V | tail -n 1)"
 [ -n "$KREL" ] || die "no kernel modules directory extracted"
 printf 'Rescue kernel release: %s\n' "$KREL"
+mkdir -p "$MNT_ROOT/boot"
+if [ -f "$KDIST/kernel.config" ]; then
+	install -m 0644 "$KDIST/kernel.config" "$MNT_ROOT/boot/config-$KREL"
+fi
 
 # Configure hostname, fstab, rescue account (passwordless local console + SSH key slot)
 printf 'w737-rescue\n' >"$MNT_ROOT/etc/hostname"
