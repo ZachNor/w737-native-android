@@ -7,9 +7,9 @@ ti-sn65dsi86
 msm
 
 # Stage 2: Qualcomm remoteproc, FastRPC & RMTFS (needs ADSP/CDSP/SLPI/MSS firmware)
-qcom_rmtfs_mem
+rmtfs_mem
 qcom_sysmon
-qcom_apr
+apr
 fastrpc
 qcom_q6v5_adsp
 qcom_q6v5_pas
@@ -33,8 +33,8 @@ soundwire-bus
 soundwire-qcom
 wcd934x
 snd-soc-wcd934x
-snd-soc-q6afe
-snd-soc-q6asm-dai
+q6afe
+q6asm-dai
 snd-soc-sdm845
 
 # Stage 6: Wi-Fi (WCN3990 ath10k_snoc) & Bluetooth (btqca / hci_uart)

@@ -388,6 +388,9 @@ HWC_XML="$(find "$OUT" -type f -name 'hwc3-drm.xml' | head -n 1 || true)"
 
 install -m 0755 "$HWC_BIN" "$STAGE_DIR/bin/hw/android.hardware.composer.hwc3-service.drm"
 install -m 0644 "$HWC_RC" "$STAGE_DIR/etc/init/hwc3-drm.rc"
+if ! grep -q '^[[:space:]]*seclabel[[:space:]]' "$STAGE_DIR/etc/init/hwc3-drm.rc"; then
+	printf '    seclabel u:r:vendor_init:s0\n' >>"$STAGE_DIR/etc/init/hwc3-drm.rc"
+fi
 install -m 0644 "$HWC_XML" "$STAGE_DIR/etc/vintf/manifest/hwc3-drm.xml"
 printf 'drm_hwcomposer dynamic dependencies:\n'
 readelf -d "$STAGE_DIR/bin/hw/android.hardware.composer.hwc3-service.drm" | grep -E 'NEEDED|RUNPATH|RPATH' || true

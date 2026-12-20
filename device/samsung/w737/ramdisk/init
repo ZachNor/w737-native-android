@@ -239,10 +239,12 @@ fi
 # Replicate AOSP FirstStageMain tmpfs & persistent mounts for /system/bin/init selinux_setup
 if [ -d /sysroot/mnt ]; then
 	mount -t tmpfs -o mode=0755,uid=0,gid=1000,noexec,nosuid,nodev tmpfs /sysroot/mnt 2>/dev/null || true
-	mkdir -p /sysroot/mnt/vendor /sysroot/mnt/product /sysroot/mnt/vendor/persist
+	mkdir -p /sysroot/mnt/vendor /sysroot/mnt/product /sysroot/mnt/vendor/persist /sysroot/mnt/vendor/bootlogs
 	if [ -d "$PERSIST_DIR" ]; then
 		mount --bind "$PERSIST_DIR" /sysroot/mnt/vendor/persist 2>/dev/null || true
 	fi
+	mkdir -p /mnt/store/android/bootlogs
+	mount --bind /mnt/store/android/bootlogs /sysroot/mnt/vendor/bootlogs 2>/dev/null || true
 fi
 if [ -d /sysroot/debug_ramdisk ]; then
 	mount -t tmpfs -o mode=0755,uid=0,gid=0,noexec,nosuid,nodev tmpfs /sysroot/debug_ramdisk 2>/dev/null || true
@@ -280,6 +282,9 @@ if [ -f /etc/w737-modules.load ] && [ "$SMOKE_MODE" -eq 0 ]; then
 		case "$mod" in '' | \#*) continue ;; esac
 		modprobe "$mod" 2>/dev/null || log "WARN: modprobe $mod returned non-zero"
 	done </etc/w737-modules.load
+	if [ -w /sys/class/backlight/w737_bl/brightness ]; then
+		printf '240' >/sys/class/backlight/w737_bl/brightness 2>/dev/null || true
+	fi
 fi
 
 # Verify /dev/dma_heap state (system + CMA reserved heap)

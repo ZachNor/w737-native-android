@@ -7,6 +7,27 @@ set -u
 MODE="${1:-boot}"
 
 case "$MODE" in
+kmsg-log)
+	# Event-driven blocking stream of /proc/kmsg onto persistent W737_A16 bootlogs dir
+	mkdir -p /mnt/vendor/bootlogs
+	: >/mnt/vendor/bootlogs/kmsg.log
+	/system/bin/dmesg >/mnt/vendor/bootlogs/dmesg-early.log 2>&1 || true
+	/system/bin/sync 2>/dev/null || true
+	exec /system/bin/cat /proc/kmsg >>/mnt/vendor/bootlogs/kmsg.log 2>&1
+	;;
+
+logcat-log)
+	mkdir -p /mnt/vendor/bootlogs
+	exec /system/bin/logcat -b all -v threadtime -f /mnt/vendor/bootlogs/logcat.log
+	;;
+
+dmesg-snap)
+	STAGE="${2:-snap}"
+	mkdir -p /mnt/vendor/bootlogs
+	/system/bin/dmesg >"/mnt/vendor/bootlogs/dmesg-${STAGE}.log" 2>&1 || true
+	/system/bin/sync 2>/dev/null || true
+	;;
+
 boot)
 	# Audio WCD934x anti-pop: disable DAPM power-down timeout across all sound DAI links
 	for f in /sys/devices/platform/sound/*/pmdown_time; do

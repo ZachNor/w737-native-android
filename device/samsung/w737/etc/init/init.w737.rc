@@ -7,6 +7,8 @@ on early-init
     write /sys/devices/platform/soc@0/1d84000.ufshc/power/control on
     # Eliminate 5s USB-C hub wakeup delay
     write /sys/module/usbcore/parameters/autosuspend -1
+    # Phase 2A Dev Alpha: start event-driven persistent kernel/init kmsg capture to /mnt/vendor/bootlogs
+    start vendor.w737-kmsg-log
 
 on init
     # Expose UFS by-name symlinks at /dev/block/by-name alongside Android boot_devices path
@@ -42,7 +44,12 @@ on fs
     write /proc/sys/vm/page-cluster 0
     write /proc/sys/vm/vfs_cache_pressure 100
 
+on post-fs
+    start vendor.w737-logcat-log
+    exec_background u:r:init:s0 root root -- /vendor/bin/w737-boot-tune.sh dmesg-snap post-fs
+
 on post-fs-data
+    exec_background u:r:init:s0 root root -- /vendor/bin/w737-boot-tune.sh dmesg-snap post-fs-data
     mkdir /data/vendor/wifi 0770 wifi wifi
     mkdir /data/vendor/wifi/wpa 0770 wifi wifi
     mkdir /data/vendor/wifi/wpa/sockets 0770 wifi wifi
@@ -80,17 +87,32 @@ on boot
     setprop service.adb.tcp.port 5555
 
     # Run globbed sysfs hardware tune (sound pmdown_time=-1, geni_se_qup/gi2c, MSS remoteproc)
-    exec_background - root root -- /vendor/bin/w737-boot-tune.sh boot
+    exec_background u:r:init:s0 root root -- /vendor/bin/w737-boot-tune.sh boot
 
     # Stage-0 UEFI initramfs pre-mounts unencrypted /data without mount_all, so trigger nonencrypted explicitly
     trigger nonencrypted
 
 on property:sys.usb.ffs.ready=1
     # Bind UDC (lower Port 0 dwc3 a600000.usb or first available UDC) for early adbd
-    exec_background - root root -- /vendor/bin/w737-boot-tune.sh udc
+    exec_background u:r:init:s0 root root -- /vendor/bin/w737-boot-tune.sh udc
 
 on property:sys.boot_completed=1
-    exec_background - root root -- /vendor/bin/w737-boot-tune.sh post-boot
+    exec_background u:r:init:s0 root root -- /vendor/bin/w737-boot-tune.sh post-boot
+
+# Phase 2A Dev Alpha persistent diagnostic log capture (event-driven, zero polling)
+service vendor.w737-kmsg-log /vendor/bin/w737-boot-tune.sh kmsg-log
+    user root
+    group root log
+    disabled
+    oneshot
+    seclabel u:r:init:s0
+
+service vendor.w737-logcat-log /vendor/bin/w737-boot-tune.sh logcat-log
+    user root
+    group root log
+    disabled
+    oneshot
+    seclabel u:r:init:s0
 
 # Native C++17 Light HAL Service (drives /sys/class/backlight/w737_bl/*)
 service vendor.w737-lights /vendor/bin/hw/android.hardware.lights-service.w737
@@ -98,6 +120,7 @@ service vendor.w737-lights /vendor/bin/hw/android.hardware.lights-service.w737
     user system
     group system
     shutdown critical
+    seclabel u:r:vendor_init:s0
 
 # Native C++17 SLPI SSC QRTR Sensors HAL Service (AF_QIPCRTR svc 400: LSM6DSM + AK0991x)
 service vendor.w737-sensors /vendor/bin/hw/android.hardware.sensors-service.w737
@@ -105,22 +128,26 @@ service vendor.w737-sensors /vendor/bin/hw/android.hardware.sensors-service.w737
     user system
     group system
     oneshot
+    seclabel u:r:vendor_init:s0
 
 # Qualcomm QRTR name server, rmtfs (read-only EFS), and TFTP server for WCN3990 Wi-Fi / MSS remoteproc
 service vendor.qrtr-ns /vendor/bin/qrtr-ns -f
     class core
     user root
     group root
+    seclabel u:r:vendor_init:s0
 
 service vendor.rmtfs /vendor/bin/w737-boot-tune.sh rmtfs-daemon
     class core
     user root
     group root
+    seclabel u:r:vendor_init:s0
 
 service vendor.tqftpserv /vendor/bin/tqftpserv
     class core
     user root
     group root
+    seclabel u:r:vendor_init:s0
 
 # Qualcomm FastRPC SDSP daemon (open-source linux-msm/hexagonrpc; serves on-device sensor registry)
 service vendor.w737-hexagonrpcd /vendor/bin/w737-boot-tune.sh slpi-daemon
@@ -128,3 +155,4 @@ service vendor.w737-hexagonrpcd /vendor/bin/w737-boot-tune.sh slpi-daemon
     user root
     group root
     oneshot
+    seclabel u:r:vendor_init:s0
