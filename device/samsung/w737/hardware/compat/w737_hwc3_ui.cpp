@@ -21,7 +21,7 @@
 namespace android {
 
 using ::aidl::android::hardware::graphics::common::ExtendableType;
-using ::aidl::android::hardware::graphics::common::PixelFormat;
+using AidlPixelFormat = ::aidl::android::hardware::graphics::common::PixelFormat;
 using ::aidl::android::hardware::graphics::common::PlaneLayout;
 using ::aidl::android::hardware::graphics::common::PlaneLayoutComponent;
 using ::aidl::android::hardware::graphics::common::PlaneLayoutComponentType;
@@ -139,10 +139,10 @@ status_t GraphicBufferMapper::getPlaneLayouts(buffer_handle_t bufferHandle,
 
     const int64_t w = static_cast<int64_t>(wg->width);
     const int64_t h = static_cast<int64_t>(wg->height);
-    const PixelFormat eff = w737::gralloc::resolve_implementation_defined(
-            static_cast<PixelFormat>(wg->droid_format), usage_from_handle(wg));
+    const AidlPixelFormat eff = w737::gralloc::resolve_implementation_defined(
+            static_cast<AidlPixelFormat>(wg->droid_format), usage_from_handle(wg));
 
-    if (eff == PixelFormat::YCBCR_420_888 || eff == PixelFormat::YCRCB_420_SP) {
+    if (eff == AidlPixelFormat::YCBCR_420_888 || eff == AidlPixelFormat::YCRCB_420_SP) {
         PlaneLayout y{};
         y.components = {make_component(PlaneLayoutComponentType::Y, 0, 8)};
         y.offsetInBytes = wg->offsets[0];
@@ -155,7 +155,7 @@ status_t GraphicBufferMapper::getPlaneLayouts(buffer_handle_t bufferHandle,
         y.verticalSubsampling = 1;
         outPlaneLayouts->push_back(std::move(y));
 
-        const bool is_nv21 = (eff == PixelFormat::YCRCB_420_SP);
+        const bool is_nv21 = (eff == AidlPixelFormat::YCRCB_420_SP);
         PlaneLayout uv{};
         uv.components = {
                 make_component(is_nv21 ? PlaneLayoutComponentType::CR : PlaneLayoutComponentType::CB, 0, 8),
@@ -173,7 +173,7 @@ status_t GraphicBufferMapper::getPlaneLayouts(buffer_handle_t bufferHandle,
         return NO_ERROR;
     }
 
-    if (eff == PixelFormat::YV12) {
+    if (eff == AidlPixelFormat::YV12) {
         PlaneLayout y{};
         y.components = {make_component(PlaneLayoutComponentType::Y, 0, 8)};
         y.offsetInBytes = wg->offsets[0];
@@ -214,7 +214,7 @@ status_t GraphicBufferMapper::getPlaneLayouts(buffer_handle_t bufferHandle,
     p.verticalSubsampling = 1;
 
     switch (eff) {
-        case PixelFormat::RGB_888:
+        case AidlPixelFormat::RGB_888:
             p.sampleIncrementInBits = 24;
             p.components = {
                     make_component(PlaneLayoutComponentType::R, 0, 8),
@@ -222,7 +222,7 @@ status_t GraphicBufferMapper::getPlaneLayouts(buffer_handle_t bufferHandle,
                     make_component(PlaneLayoutComponentType::B, 16, 8),
             };
             break;
-        case PixelFormat::RGB_565:
+        case AidlPixelFormat::RGB_565:
             p.sampleIncrementInBits = 16;
             p.components = {
                     make_component(PlaneLayoutComponentType::B, 0, 5),
@@ -230,7 +230,7 @@ status_t GraphicBufferMapper::getPlaneLayouts(buffer_handle_t bufferHandle,
                     make_component(PlaneLayoutComponentType::R, 11, 5),
             };
             break;
-        case PixelFormat::BGRA_8888:
+        case AidlPixelFormat::BGRA_8888:
             p.sampleIncrementInBits = 32;
             p.components = {
                     make_component(PlaneLayoutComponentType::B, 0, 8),
@@ -239,7 +239,7 @@ status_t GraphicBufferMapper::getPlaneLayouts(buffer_handle_t bufferHandle,
                     make_component(PlaneLayoutComponentType::A, 24, 8),
             };
             break;
-        case PixelFormat::RGBA_1010102:
+        case AidlPixelFormat::RGBA_1010102:
             p.sampleIncrementInBits = 32;
             p.components = {
                     make_component(PlaneLayoutComponentType::R, 0, 10),
@@ -248,7 +248,7 @@ status_t GraphicBufferMapper::getPlaneLayouts(buffer_handle_t bufferHandle,
                     make_component(PlaneLayoutComponentType::A, 30, 2),
             };
             break;
-        case PixelFormat::RGBA_FP16:
+        case AidlPixelFormat::RGBA_FP16:
             p.sampleIncrementInBits = 64;
             p.components = {
                     make_component(PlaneLayoutComponentType::R, 0, 16),
@@ -257,7 +257,7 @@ status_t GraphicBufferMapper::getPlaneLayouts(buffer_handle_t bufferHandle,
                     make_component(PlaneLayoutComponentType::A, 48, 16),
             };
             break;
-        case PixelFormat::RGBX_8888:
+        case AidlPixelFormat::RGBX_8888:
             p.sampleIncrementInBits = 32;
             p.components = {
                     make_component(PlaneLayoutComponentType::R, 0, 8),
@@ -265,7 +265,7 @@ status_t GraphicBufferMapper::getPlaneLayouts(buffer_handle_t bufferHandle,
                     make_component(PlaneLayoutComponentType::B, 16, 8),
             };
             break;
-        case PixelFormat::RGBA_8888:
+        case AidlPixelFormat::RGBA_8888:
         default:
             p.sampleIncrementInBits = 32;
             p.components = {
