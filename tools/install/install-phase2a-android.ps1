@@ -92,6 +92,32 @@ $SmokeRun  = Get-LatestGreenRunId -WorkflowFile 'qemu-phase2a-smoke.yml' -Branch
 if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir }
 New-Item -ItemType Directory -Path (Join-Path $OutDir 'kernel'), (Join-Path $OutDir 'vendor'), (Join-Path $OutDir 'initramfs') -Force | Out-Null
 
+function Verify-Sha256Sums {
+    param([string]$SearchDir, [string]$Label)
+    $shaFiles = Get-ChildItem -Path $SearchDir -Filter 'SHA256SUMS' -Recurse -File
+    if (-not $shaFiles) {
+        Write-Host "  [WARN] No SHA256SUMS found under $Label ($SearchDir)" -ForegroundColor Yellow
+        return
+    }
+    foreach ($sf in $shaFiles) {
+        $baseDir = $sf.DirectoryName
+        Get-Content $sf.FullName | ForEach-Object {
+            $line = $_.Trim()
+            if (-not $line) { return }
+            $parts = $line -split '\s+', 2
+            $expected = $parts[0].ToLowerInvariant()
+            $rel = $parts[1].TrimStart('*', '.', '/') -replace '/', '\'
+            $full = Join-Path $baseDir $rel
+            if (-not (Test-Path $full)) { throw "SHA256SUMS target missing in ${Label}: $full" }
+            $actual = (Get-FileHash -Path $full -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $expected) {
+                throw "SHA-256 mismatch in $Label for $rel (expected $expected, got $actual)"
+            }
+        }
+        Write-Host "  [OK] SHA256SUMS verified ($Label)." -ForegroundColor Green
+    }
+}
+
 Write-Host "=== [2/6] Downloading & verifying CI artifacts locally ===" -ForegroundColor Cyan
 & $GhExe run download $KernelRun --repo $Repo --dir (Join-Path $OutDir 'kernel')
 if ($LASTEXITCODE -ne 0) { throw "Failed downloading kernel artifact." }
@@ -100,13 +126,29 @@ if ($LASTEXITCODE -ne 0) { throw "Failed downloading vendor artifact." }
 & $GhExe run download $SmokeRun  --repo $Repo --dir (Join-Path $OutDir 'initramfs')
 if ($LASTEXITCODE -ne 0) { throw "Failed downloading initramfs artifact." }
 
+Verify-Sha256Sums -SearchDir (Join-Path $OutDir 'kernel') -Label 'kernel'
+Verify-Sha256Sums -SearchDir (Join-Path $OutDir 'vendor') -Label 'vendor'
+Verify-Sha256Sums -SearchDir (Join-Path $OutDir 'initramfs') -Label 'initramfs'
+
 $ImageEfi = (Get-ChildItem -Path (Join-Path $OutDir 'kernel') -Filter 'Image.efi' -Recurse | Select-Object -First 1).FullName
 $V2Dtb = (Get-ChildItem -Path (Join-Path $OutDir 'kernel') -Filter 'sdm850-samsung-w737-v2.dtb' -Recurse | Select-Object -First 1).FullName
 $VendorZst = (Get-ChildItem -Path (Join-Path $OutDir 'vendor') -Filter 'vendor.img.zst' -Recurse | Select-Object -First 1).FullName
+$VendorSummary = (Get-ChildItem -Path (Join-Path $OutDir 'vendor') -Filter 'vendor-build-summary.txt' -Recurse | Select-Object -First 1)
 $InitramfsGz = (Get-ChildItem -Path (Join-Path $OutDir 'initramfs') -Filter 'initramfs-android16-w737.cpio.gz' -Recurse | Select-Object -First 1).FullName
 
 foreach ($req in @($ImageEfi, $V2Dtb, $VendorZst, $InitramfsGz, $BlobExtractor)) {
     if (-not $req -or -not (Test-Path $req)) { throw "Missing required Phase 2A staging file: $req" }
+}
+
+if ($VendorSummary) {
+    $sumText = Get-Content $VendorSummary.FullName
+    $blkLine = ($sumText | Where-Object { $_ -match '^block_size=' }) | Select-Object -First 1
+    $szLine  = ($sumText | Where-Object { $_ -match '^vendor_img_size_mb=' }) | Select-Object -First 1
+    $elfLine = ($sumText | Where-Object { $_ -match '^elf_count=' }) | Select-Object -First 1
+    if ($blkLine -and $blkLine -ne 'block_size=4096') {
+        throw "Vendor image block size mismatch ($blkLine; expected block_size=4096)"
+    }
+    Write-Host ("  [OK] Vendor 4Kn summary: {0}, {1}, {2}" -f $szLine, $blkLine, $elfLine) -ForegroundColor Green
 }
 
 & $PythonExe $PePatcher check $ImageEfi
@@ -115,6 +157,32 @@ Write-Host "  [OK] PE64 check passed on Image.efi." -ForegroundColor Green
 
 if ($GsiPath) {
     if (-not (Test-Path $GsiPath)) { throw "GSI file not found: $GsiPath" }
+    $gsiInspectPy = @'
+import os, struct, sys
+p = sys.argv[1]
+sz = os.path.getsize(p)
+with open(p, 'rb') as f:
+    hdr = f.read(4096)
+parts = [f"size={sz}", f"mod4096={sz % 4096}"]
+if hdr[:4] == b'\x3a\xff\x26\xed':
+    blk_sz, tot_blks = struct.unpack_from('<II', hdr, 12)
+    raw_sz = blk_sz * tot_blks
+    parts += ["format=android-sparse", f"sparse_blk={blk_sz}", f"raw_size={raw_sz}", f"raw_mod4096={raw_sz % 4096}"]
+elif len(hdr) >= 0x43A and hdr[0x438:0x43A] == b'\x53\xef':
+    log_bs = struct.unpack_from('<I', hdr, 0x418)[0]
+    parts += ["format=raw-ext4", f"fs_block_size={1024 << log_bs}"]
+elif len(hdr) >= 0x404 and hdr[0x400:0x404] == b'\xe2\xe1\xf5\xe0':
+    parts += ["format=raw-erofs"]
+else:
+    print("format=unknown")
+    sys.exit(2)
+print(" ".join(parts))
+'@
+    $gsiCheck = ($gsiInspectPy -replace "`r`n", "`n") | & $PythonExe - $GsiPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "Unsupported or compressed GSI image '$GsiPath' ($gsiCheck). Extract .7z/.xz to raw ext4/erofs or Android sparse .img first."
+    }
+    Write-Host ("  [OK] GSI image verified: {0} ({1})" -f $GsiPath, ($gsiCheck -join ' ')) -ForegroundColor Green
     if ($GsiSha256) {
         $gotGsi = (Get-FileHash -Path $GsiPath -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($gotGsi -ne $GsiSha256.ToLowerInvariant()) {
@@ -203,9 +271,78 @@ mkdir -p "`$MNT/android"
 # Extract 11 Windows DriverStore blobs (sda3 RO) + sde6 msadp + SLPI registry on-device
 bash "`$STAGE/extract-w737-blobs.sh" "`$MNT/android"
 
-# Decompress 4Kn vendor.img, stage system.img, and create 8 GiB 4Kn userdata.img if absent
+# Decompress 4Kn vendor.img, verify 4096B block size, stage raw/sparse system.img, and create 8 GiB 4Kn userdata.img if absent
 zstd -d -f "`$STAGE/vendor.img.zst" -o "`$MNT/android/vendor.img"
-mv -f "`$STAGE/system.img" "`$MNT/android/system.img"
+VND_BS="`$(dumpe2fs -h "`$MNT/android/vendor.img" 2>/dev/null | awk -F: '/^Block size:/ {gsub(/[[:space:]]/, "", `$2); print `$2}')"
+[ "`$VND_BS" = "4096" ] || { echo "ERROR: vendor.img block size is '`$VND_BS' (expected 4096)" >&2; exit 1; }
+
+python3 - "`$STAGE/system.img" "`$MNT/android/system.img" << 'PYSYSTEMSTAGE'
+import os
+import shutil
+import struct
+import subprocess
+import sys
+
+src, dst = sys.argv[1], sys.argv[2]
+with open(src, "rb") as f:
+    magic = f.read(4)
+
+if magic == b"\x3a\xff\x26\xed":
+    simg2img = shutil.which("simg2img")
+    if simg2img:
+        subprocess.check_call([simg2img, src, dst])
+    else:
+        with open(src, "rb") as fin, open(dst, "wb") as fout:
+            hdr = fin.read(28)
+            _, maj, minv, file_hdr_sz, chunk_hdr_sz, blk_sz, tot_blks, tot_chunks, _ = struct.unpack("<IHHHHIIII", hdr)
+            if maj != 1 or file_hdr_sz < 28 or chunk_hdr_sz < 12:
+                raise RuntimeError(f"Unsupported sparse header v{maj}.{minv}")
+            if file_hdr_sz > 28:
+                fin.seek(file_hdr_sz - 28, os.SEEK_CUR)
+            fout.truncate(tot_blks * blk_sz)
+            out_off = 0
+            for _ in range(tot_chunks):
+                chdr = fin.read(12)
+                ctype, _, chunk_sz, total_sz = struct.unpack("<HHII", chdr)
+                if chunk_hdr_sz > 12:
+                    fin.seek(chunk_hdr_sz - 12, os.SEEK_CUR)
+                data_sz = total_sz - chunk_hdr_sz
+                out_len = chunk_sz * blk_sz
+                if ctype == 0xCAC1:
+                    rem = data_sz
+                    while rem > 0:
+                        buf = fin.read(min(rem, 4 * 1024 * 1024))
+                        if not buf:
+                            raise EOFError("Unexpected EOF in sparse raw chunk")
+                        fout.write(buf)
+                        rem -= len(buf)
+                elif ctype == 0xCAC2:
+                    pat = fin.read(4)
+                    blk = pat * (blk_sz // 4)
+                    for _ in range(chunk_sz):
+                        fout.write(blk)
+                elif ctype == 0xCAC3:
+                    fout.seek(out_len, os.SEEK_CUR)
+                elif ctype == 0xCAC4:
+                    fin.seek(data_sz, os.SEEK_CUR)
+                else:
+                    raise RuntimeError(f"Unknown sparse chunk type 0x{ctype:04x}")
+                out_off += out_len
+    os.unlink(src)
+else:
+    shutil.move(src, dst)
+
+sz = os.path.getsize(dst)
+rem = sz % 4096
+if rem != 0:
+    padded = sz + (4096 - rem)
+    with open(dst, "r+b") as f:
+        f.truncate(padded)
+    print(f"Padded system.img to 4Kn boundary: {sz} -> {padded} bytes")
+else:
+    print(f"Staged raw 4Kn-aligned system.img: {sz} bytes")
+PYSYSTEMSTAGE
+
 if [ ! -f "`$MNT/android/userdata.img" ]; then
   truncate -s 8192M "`$MNT/android/userdata.img"
   mkfs.f2fs -f -w 4096 -l userdata "`$MNT/android/userdata.img" 2>/dev/null || \
@@ -235,7 +372,7 @@ txt = re.sub(r"\n?# BEGIN W737_PHASE2A_ANDROID.*?# END W737_PHASE2A_ANDROID\n?",
 block = (
     "\n# BEGIN W737_PHASE2A_ANDROID\n"
     f'menuentry "{title}" {{\n'
-    '    linux /w737-android/Image.efi androidboot.hardware=w737 androidboot.selinux=permissive w737.store=LABEL=W737_ANDROID nokaslr efi=noruntime clk_ignore_unused pd_ignore_unused regulator_ignore_unused module_blacklist=ipa,qcrypto usbcore.autosuspend=-1 mem_sleep_default=s2idle panic=10 console=tty0\n'
+    '    linux /w737-android/Image.efi androidboot.hardware=w737 androidboot.boot_devices=soc@0/1d84000.ufshc androidboot.selinux=permissive w737.store=LABEL=W737_ANDROID nokaslr efi=noruntime clk_ignore_unused pd_ignore_unused regulator_ignore_unused module_blacklist=ipa,qcrypto usbcore.autosuspend=-1 mem_sleep_default=s2idle panic=10 console=tty0\n'
     '    initrd /w737-android/initramfs-android16-w737.cpio.gz\n'
     '    devicetree /w737-android/sdm850-samsung-w737-v2.dtb\n'
     '}\n'

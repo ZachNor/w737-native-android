@@ -65,6 +65,50 @@ slpi-daemon)
 	fi
 	;;
 
+rmtfs-daemon)
+	# Resolve UFS modem EFS by-name directory (modemst1/2, fsg, fsc on LUN 5 sdf)
+	RMTFS_DIR=""
+	i=0
+	while [ "$i" -lt 10 ]; do
+		for d in \
+			/dev/block/by-name \
+			/dev/block/platform/soc@0/1d84000.ufshc/by-name \
+			/dev/block/platform/*/by-name \
+			/dev/block/platform/*/*/by-name; do
+			if [ -e "$d/modemst1" ] && [ -e "$d/modemst2" ]; then
+				RMTFS_DIR="$d"
+				break
+			fi
+		done
+		[ -n "$RMTFS_DIR" ] && break
+		i=$((i + 1))
+		sleep 1
+	done
+
+	if [ -z "$RMTFS_DIR" ]; then
+		RMTFS_DIR="/dev/w737-rmtfs-by-name"
+		mkdir -p "$RMTFS_DIR"
+		for uev in /sys/class/block/sd*/uevent; do
+			[ -r "$uev" ] || continue
+			pname="$(sed -n 's/^PARTNAME=//p' "$uev" | head -n 1)"
+			case "$pname" in
+			modemst1 | modemst2 | fsg | fsc)
+				bdev="${uev%/uevent}"
+				bname="${bdev##*/}"
+				if [ -b "/dev/block/$bname" ]; then
+					ln -sf "/dev/block/$bname" "$RMTFS_DIR/$pname"
+				elif [ -b "/dev/$bname" ]; then
+					ln -sf "/dev/$bname" "$RMTFS_DIR/$pname"
+				fi
+				;;
+			esac
+		done
+	fi
+
+	export LD_LIBRARY_PATH="/vendor/lib64"
+	exec /vendor/bin/rmtfs -P -o "$RMTFS_DIR" -r -s
+	;;
+
 post-boot)
 	# Native Android 16 tablet orientation, multi-window, and S Pen pointer/handwriting settings
 	wm set-ignore-orientation-request true >/dev/null 2>&1 || true

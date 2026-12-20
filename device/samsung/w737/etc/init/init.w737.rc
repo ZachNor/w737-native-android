@@ -9,6 +9,9 @@ on early-init
     write /sys/module/usbcore/parameters/autosuspend -1
 
 on init
+    # Expose UFS by-name symlinks at /dev/block/by-name alongside Android boot_devices path
+    symlink /dev/block/platform/soc@0/1d84000.ufshc/by-name /dev/block/by-name
+
     # Channel 3 (Dev Alpha): Early USB-C Gadget ConfigFS + FunctionFS for adbd
     mkdir /config/usb_gadget/g1 0770 shell shell
     write /config/usb_gadget/g1/idVendor 0x18d1
@@ -104,7 +107,7 @@ service vendor.qrtr-ns /vendor/bin/qrtr-ns -f
     user root
     group root
 
-service vendor.rmtfs /vendor/bin/rmtfs -P -o /dev/block/by-name -r -s
+service vendor.rmtfs /vendor/bin/w737-boot-tune.sh rmtfs-daemon
     class core
     user root
     group root
