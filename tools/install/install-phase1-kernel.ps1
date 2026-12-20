@@ -6,9 +6,9 @@
 .DESCRIPTION
     Downloads the latest GREEN GitHub Actions artifact from workflow 'kernel-6.12.yml',
     verifies SHA256SUMS and PE64 header patching locally via tools/pe/w737-pe-patch.py check,
-    verifies grub-editenv round-trip safety on 4096B/sector FAT32 W737A_EFI (sda5),
+    verifies grub-editenv round-trip safety on 4096B/sector FAT32 W737A_EFI (HCTL 0:0:0:0 part 5),
     stages the Phase 1 kernel + v2 DTB + modules side-by-side WITHOUT modifying Windows 11
-    (sda1..sda4) or UFS firmware LUNs (sdb..sdf) and keeping Debian v1 as GRUB default=0,
+    (HCTL 0:0:0:0 part 1..4) or UFS firmware LUNs (HCTL != 0:0:0:0) and keeping Debian v1 as GRUB default=0,
     sets a one-shot GRUB next_entry, and optionally runs post-boot hardware verification.
 
 .EXAMPLE
@@ -102,13 +102,21 @@ else
   fail "/sys/class/backlight/w737_bl missing"
 fi
 
-# 3. UFS 4Kn + clkgate_enable=0
-SS="$(blockdev --getss /dev/sda 2>/dev/null || echo '?')"
+# 3. UFS 4Kn + clkgate_enable=0 (discover LUN 0 dynamically via SCSI HCTL 0:0:0:0)
+LUN0_DISK=""
+for d in /sys/block/sd*; do
+  [ -e "$d/device" ] || continue
+  if [[ "$(basename "$(readlink -f "$d/device")")" == "0:0:0:0" ]]; then
+    LUN0_DISK="/dev/$(basename "$d")"
+    break
+  fi
+done
+SS="$( [ -n "$LUN0_DISK" ] && blockdev --getss "$LUN0_DISK" 2>/dev/null || echo '?' )"
 CLK="$(cat /sys/devices/platform/soc@0/1d84000.ufshc/clkgate_enable 2>/dev/null || echo '?')"
 if [[ "$SS" == "4096" && "$CLK" == "0" ]]; then
-  ok "UFS 4Kn sector=4096 and 1d84000.ufshc clkgate_enable=0 (in-kernel quirk)"
+  ok "UFS 4Kn ($LUN0_DISK HCTL=0:0:0:0) sector=4096 and 1d84000.ufshc clkgate_enable=0 (in-kernel quirk)"
 else
-  fail "UFS check failed (sector=$SS, clkgate_enable=$CLK)"
+  fail "UFS check failed (disk=${LUN0_DISK:-none}, sector=$SS, clkgate_enable=$CLK)"
 fi
 
 # 4. rtc0 allow-set-time
@@ -231,8 +239,8 @@ Write-Host "  [OK] PE64 header check passed (CertDir=0, DllCharacteristics=0, Ch
 Write-Host ""
 Write-Host "=== SAFETY SUMMARY (Windows 11 & Debian v1 Protected) ===" -ForegroundColor Yellow
 Write-Host "  Target host       : $HostAlias"
-Write-Host "  Protected disks   : /dev/sda1..sda4 (Windows 11) and /dev/sdb..sdf (UFS LUNs 1..5) — NEVER TOUCHED"
-Write-Host "  Staged path       : /boot/efi/w737-v2/ (on W737A_EFI /dev/sda5 only)"
+Write-Host "  Protected disks   : HCTL 0:0:0:0 part 1..4 (Windows 11) and HCTL != 0:0:0:0 (UFS LUNs 1..5) — NEVER TOUCHED"
+Write-Host "  Staged path       : /boot/efi/w737-v2/ (strictly on W737A_EFI: HCTL 0:0:0:0 part 5)"
 Write-Host "  GRUB default=0    : Debian v1 REMAINS default=0"
 Write-Host "  Boot mechanism    : One-shot GRUB next_entry (hard power-off automatically returns to Debian v1)"
 Write-Host "  Permanent flags   : efi=noruntime + usbcore.autosuspend=-1 + module_blacklist=ipa,qcrypto"
@@ -251,19 +259,39 @@ if (-not $Yes) {
     }
 }
 
-Write-Host "=== [4/5] Verifying sda5 4Kn FAT32 & grub-editenv round-trip on $HostAlias ===" -ForegroundColor Cyan
+Write-Host "=== [4/5] Verifying W737A_EFI (HCTL 0:0:0:0 part 5) 4Kn FAT32 & grub-editenv round-trip on $HostAlias ===" -ForegroundColor Cyan
 $preflightRemote = @'
 set -euo pipefail
 mountpoint -q /boot/efi || { echo "ERROR: /boot/efi is not mounted"; exit 1; }
-EFI_SRC="$(findmnt -no SOURCE /boot/efi)"
-echo "EFI mount source: $EFI_SRC"
-if [[ "$EFI_SRC" != "/dev/sda5" ]]; then
-  echo "ERROR: Expected /boot/efi on /dev/sda5 (W737A_EFI), got $EFI_SRC" >&2
-  exit 1
-fi
-SS="$(blockdev --getss /dev/sda5)"
-echo "sda5 sector size: $SS"
-[[ "$SS" == "4096" ]] || { echo "ERROR: Unexpected sector size $SS on /dev/sda5"; exit 1; }
+
+LUN0_DISK=""
+for d in /sys/block/sd*; do
+  [ -e "$d/device" ] || continue
+  if [[ "$(basename "$(readlink -f "$d/device")")" == "0:0:0:0" ]]; then
+    LUN0_DISK="/dev/$(basename "$d")"
+    break
+  fi
+done
+[[ -n "$LUN0_DISK" && -b "$LUN0_DISK" ]] || { echo "ERROR: Could not locate UFS LUN 0 (SCSI HCTL 0:0:0:0)" >&2; exit 1; }
+
+EFI_SRC="$(readlink -f "$(findmnt -no SOURCE /boot/efi)")"
+echo "EFI mount source: $EFI_SRC (LUN0 disk: $LUN0_DISK)"
+EFI_BASE="${EFI_SRC#/dev/}"
+[[ -r "/sys/class/block/$EFI_BASE/partition" ]] || { echo "ERROR: $EFI_SRC is not a block partition" >&2; exit 1; }
+EFI_PARTN="$(cat "/sys/class/block/$EFI_BASE/partition")"
+EFI_PKNAME="$(basename "$(readlink -f "/sys/class/block/$EFI_BASE/..")")"
+EFI_HCTL="$(basename "$(readlink -f "/sys/block/$EFI_PKNAME/device")")"
+EFI_LABEL="$(blkid -s LABEL -o value "$EFI_SRC" 2>/dev/null || true)"
+
+# Hard-lock guardrails: refuse HCTL != 0:0:0:0 and refuse part 1..4 (or anything != part 5)
+[[ "$EFI_HCTL" == "0:0:0:0" ]] || { echo "SAFETY ABORT: /boot/efi is on HCTL=$EFI_HCTL (expected 0:0:0:0)" >&2; exit 1; }
+[[ "$EFI_PARTN" == "5" ]] || { echo "SAFETY ABORT: /boot/efi is partition $EFI_PARTN (expected 5; parts 1..4 are Windows-protected)" >&2; exit 1; }
+[[ "$EFI_LABEL" == "W737A_EFI" ]] || { echo "SAFETY ABORT: /boot/efi LABEL='$EFI_LABEL' (expected W737A_EFI)" >&2; exit 1; }
+[[ -f /boot/efi/w737-android-ufs.marker ]] || { echo "SAFETY ABORT: /boot/efi/w737-android-ufs.marker missing" >&2; exit 1; }
+
+SS="$(blockdev --getss "$EFI_SRC")"
+echo "$EFI_SRC (HCTL=$EFI_HCTL part=$EFI_PARTN label=$EFI_LABEL) sector size: $SS"
+[[ "$SS" == "4096" ]] || { echo "ERROR: Unexpected sector size $SS on $EFI_SRC"; exit 1; }
 AVAIL_MB="$(df -Pm /boot/efi | awk 'NR==2 {print $4}')"
 echo "W737A_EFI free: ${AVAIL_MB} MiB"
 [[ "$AVAIL_MB" -ge 128 ]] || { echo "ERROR: Need >= 128 MiB free on /boot/efi"; exit 1; }
@@ -280,7 +308,7 @@ grub-editenv "$ENV_FILE" set w737_env_test=ok
 grub-editenv "$ENV_FILE" list | grep -qx 'w737_env_test=ok'
 grub-editenv "$ENV_FILE" unset w737_env_test
 [[ "$(stat -c '%s' "$ENV_FILE")" == "1024" ]] || { echo "ERROR: grubenv corrupted after round-trip"; exit 1; }
-echo "PREFLIGHT_OK: sda5 4Kn FAT32 & 1024B grubenv round-trip verified"
+echo "PREFLIGHT_OK: $EFI_SRC (HCTL 0:0:0:0 part 5 W737A_EFI) 4Kn FAT32 & 1024B grubenv verified"
 mkdir -p /tmp/w737-phase1-stage
 '@
 Invoke-RemoteBash -ScriptText $preflightRemote -UseSudo
