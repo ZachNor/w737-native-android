@@ -166,6 +166,7 @@ post-boot)
 		echo "=== qrtr-lookup ==="
 		LD_LIBRARY_PATH="/vendor/lib64" /vendor/bin/qrtr-lookup 2>&1 || true
 		echo "=== wifi/modem daemons ==="
+		# shellcheck disable=SC2009
 		ps -A 2>/dev/null | grep -E 'qrtr|rmtfs|tqftpserv|wificond|hexagonrpcd' || true
 		echo "=== rmtfs by-name ==="
 		ls -la /dev/w737-rmtfs-by-name /dev/block/by-name 2>&1 || true
