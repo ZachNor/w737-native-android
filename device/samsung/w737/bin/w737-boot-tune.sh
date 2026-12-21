@@ -18,6 +18,7 @@ kmsg-log)
 
 logcat-log)
 	mkdir -p /mnt/vendor/bootlogs
+	: >/mnt/vendor/bootlogs/logcat.log
 	exec /system/bin/logcat -b all -v threadtime -f /mnt/vendor/bootlogs/logcat.log
 	;;
 

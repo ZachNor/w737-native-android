@@ -415,7 +415,12 @@ assert wifi_perm.is_file(), "Missing /vendor/etc/permissions/android.hardware.wi
 assert '<feature name="android.hardware.wifi" />' in wifi_perm.read_text(encoding="utf-8"), (
     "android.hardware.wifi.xml must declare android.hardware.wifi"
 )
-print(f"  [PERMS OK] {len(perm_xmls)} vendor hardware/software feature XMLs validated (android.hardware.wifi present)")
+tablet_perm = stage / "etc/permissions/tablet_core_hardware.xml"
+assert tablet_perm.is_file(), "Missing /vendor/etc/permissions/tablet_core_hardware.xml"
+assert '<feature name="android.software.app_widgets" />' in tablet_perm.read_text(encoding="utf-8"), (
+    "tablet_core_hardware.xml must declare android.software.app_widgets"
+)
+print(f"  [PERMS OK] {len(perm_xmls)} vendor hardware/software feature XMLs validated (android.hardware.wifi + android.software.app_widgets present)")
 PYVALIDATE
 
 # Assert zero proprietary firmware blobs inside staged vendor tree
