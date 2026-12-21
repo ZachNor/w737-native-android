@@ -140,5 +140,35 @@ post-boot)
 	settings put secure stylus_pointer_icon_enabled 1 >/dev/null 2>&1 || true
 	settings put secure stylus_handwriting_enabled 1 >/dev/null 2>&1 || true
 	device_config put activity_manager max_phantom_processes 64 >/dev/null 2>&1 || true
+	CUR_TIMEOUT="$(settings get system screen_off_timeout 2>/dev/null || true)"
+	case "$CUR_TIMEOUT" in
+	'' | null | *[!0-9]*)
+		settings put system screen_off_timeout 300000 >/dev/null 2>&1 || true
+		;;
+	*)
+		if [ "$CUR_TIMEOUT" -le 30000 ]; then
+			settings put system screen_off_timeout 300000 >/dev/null 2>&1 || true
+		fi
+		;;
+	esac
+	{
+		echo "=== wake_lock ==="
+		cat /sys/power/wake_lock 2>&1 || true
+		echo "=== input devices ==="
+		grep -E '^(N:|H:)' /proc/bus/input/devices 2>&1 || true
+		echo "=== ip link ==="
+		ip link 2>&1 || true
+		echo "=== remoteproc ==="
+		for r in /sys/class/remoteproc/remoteproc*; do
+			[ -d "$r" ] || continue
+			printf '%s: name=%s state=%s\n' "$r" "$(cat "$r/name" 2>/dev/null || true)" "$(cat "$r/state" 2>/dev/null || true)"
+		done
+		echo "=== qrtr-lookup ==="
+		LD_LIBRARY_PATH="/vendor/lib64" /vendor/bin/qrtr-lookup 2>&1 || true
+		echo "=== wifi/modem daemons ==="
+		ps -A 2>/dev/null | grep -E 'qrtr|rmtfs|tqftpserv|wificond|hexagonrpcd' || true
+		echo "=== rmtfs by-name ==="
+		ls -la /dev/w737-rmtfs-by-name /dev/block/by-name 2>&1 || true
+	} >/mnt/vendor/bootlogs/hw-diag.log 2>&1 || true
 	;;
 esac

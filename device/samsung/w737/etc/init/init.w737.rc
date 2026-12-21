@@ -70,6 +70,8 @@ on boot
     write /sys/bus/i2c/devices/11-0020/power/control on
     write /sys/bus/i2c/devices/15-0009/power/control on
     write /sys/bus/platform/devices/898000.serial/power/control on
+    # Lock deep s2idle suspend until Adreno 630 GMU resume is verified (screen still turns off/locks)
+    write /sys/power/wake_lock w737_no_deep_suspend
 
     # Adreno 630 GPU devfreq responsiveness & CPU policy0 floor (576 MHz)
     write /sys/class/devfreq/5000000.gpu/polling_interval 10
@@ -154,22 +156,25 @@ service vendor.w737-sensors /vendor/bin/hw/android.hardware.sensors-service.w737
     seclabel u:r:vendor_init:s0
 
 # Qualcomm QRTR name server, rmtfs (read-only EFS), and TFTP server for WCN3990 Wi-Fi / MSS remoteproc
-service vendor.qrtr-ns /vendor/bin/qrtr-ns -f
+service vendor.qrtr-ns /vendor/bin/qrtr-ns -f 1
     class core
     user root
     group root
+    stdio_to_kmsg
     seclabel u:r:vendor_init:s0
 
 service vendor.rmtfs /vendor/bin/w737-boot-tune.sh rmtfs-daemon
     class core
     user root
     group root
+    stdio_to_kmsg
     seclabel u:r:vendor_init:s0
 
 service vendor.tqftpserv /vendor/bin/tqftpserv
     class core
     user root
     group root
+    stdio_to_kmsg
     seclabel u:r:vendor_init:s0
 
 # Qualcomm FastRPC SDSP daemon (open-source linux-msm/hexagonrpc; serves on-device sensor registry)
