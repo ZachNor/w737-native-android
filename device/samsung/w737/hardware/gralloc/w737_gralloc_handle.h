@@ -158,6 +158,11 @@ inline ResolvedLayout compute_layout(int32_t width, int32_t height, int32_t laye
 
     const uint32_t w = static_cast<uint32_t>(width);
     const uint32_t h = static_cast<uint32_t>(height);
+    // Adreno 630 (Mesa freedreno fd6_layout.c:279-280) aligns linear 2D image heights
+    // up to a multiple of 4 (16x4 GMEM blit over-fetch) and rejects DMA-BUF imports in
+    // fd6_resource.cc:291 when rsc->layout.size > fd_bo_size(bo). Aligning 2D plane
+    // heights to 16 satisfies Freedreno and keeps W737SharedMeta safely past GPU over-fetch.
+    const uint32_t aligned_h = align_up_u32(h, 16u);
     const uint64_t lc = static_cast<uint64_t>(layer_count);
 
     switch (eff) {
@@ -177,7 +182,7 @@ inline ResolvedLayout compute_layout(int32_t width, int32_t height, int32_t laye
             const uint32_t stride_bytes = align_up_u32(w * bpp, 64u);
             out.strides[0] = stride_bytes;
             out.offsets[0] = 0;
-            out.plane_sizes[0] = stride_bytes * h;
+            out.plane_sizes[0] = stride_bytes * aligned_h;
             out.pixel_stride = stride_bytes / bpp;
             out.supported = true;
             break;
@@ -186,11 +191,11 @@ inline ResolvedLayout compute_layout(int32_t width, int32_t height, int32_t laye
             out.drm_format = kDrmFormatBgr888;
             out.num_planes = 1;
             const uint32_t bpp = 3u;
-            const uint32_t stride_bytes = align_up_u32(w * bpp, 64u);
+            const uint32_t stride_bytes = align_up_u32(w * bpp, 768u);
             out.strides[0] = stride_bytes;
             out.offsets[0] = 0;
-            out.plane_sizes[0] = stride_bytes * h;
-            out.pixel_stride = align_up_u32(w, 64u);
+            out.plane_sizes[0] = stride_bytes * aligned_h;
+            out.pixel_stride = stride_bytes / bpp;
             out.supported = true;
             break;
         }
@@ -201,7 +206,7 @@ inline ResolvedLayout compute_layout(int32_t width, int32_t height, int32_t laye
             const uint32_t stride_bytes = align_up_u32(w * bpp, 64u);
             out.strides[0] = stride_bytes;
             out.offsets[0] = 0;
-            out.plane_sizes[0] = stride_bytes * h;
+            out.plane_sizes[0] = stride_bytes * aligned_h;
             out.pixel_stride = stride_bytes / bpp;
             out.supported = true;
             break;
@@ -210,10 +215,10 @@ inline ResolvedLayout compute_layout(int32_t width, int32_t height, int32_t laye
             out.drm_format = kDrmFormatAbgr16161616F;
             out.num_planes = 1;
             const uint32_t bpp = 8u;
-            const uint32_t stride_bytes = align_up_u32(w * bpp, 64u);
+            const uint32_t stride_bytes = align_up_u32(w * bpp, 128u);
             out.strides[0] = stride_bytes;
             out.offsets[0] = 0;
-            out.plane_sizes[0] = stride_bytes * h;
+            out.plane_sizes[0] = stride_bytes * aligned_h;
             out.pixel_stride = stride_bytes / bpp;
             out.supported = true;
             break;
@@ -235,7 +240,7 @@ inline ResolvedLayout compute_layout(int32_t width, int32_t height, int32_t laye
             const uint32_t stride_bytes = align_up_u32(w, 64u);
             out.strides[0] = stride_bytes;
             out.offsets[0] = 0;
-            out.plane_sizes[0] = stride_bytes * h;
+            out.plane_sizes[0] = stride_bytes * aligned_h;
             out.pixel_stride = stride_bytes;
             out.supported = true;
             break;
@@ -245,10 +250,10 @@ inline ResolvedLayout compute_layout(int32_t width, int32_t height, int32_t laye
         case PixelFormat::DEPTH_16: {
             out.drm_format = kDrmFormatR16;
             out.num_planes = 1;
-            const uint32_t stride_bytes = align_up_u32(w * 2u, 32u);
+            const uint32_t stride_bytes = align_up_u32(w * 2u, 64u);
             out.strides[0] = stride_bytes;
             out.offsets[0] = 0;
-            out.plane_sizes[0] = stride_bytes * h;
+            out.plane_sizes[0] = stride_bytes * aligned_h;
             out.pixel_stride = stride_bytes / 2u;
             out.supported = true;
             break;
@@ -276,12 +281,14 @@ inline ResolvedLayout compute_layout(int32_t width, int32_t height, int32_t laye
             out.num_planes = 3;
             const uint32_t y_stride = align_up_u32(w, 128u);
             const uint32_t c_stride = align_up_u32(y_stride / 2u, 16u);
+            const uint32_t y_height = align_up_u32(h, 16u);
+            const uint32_t c_height = align_up_u32((h + 1u) / 2u, 8u);
             out.strides[0] = y_stride;
             out.offsets[0] = 0;
-            out.plane_sizes[0] = y_stride * h;
+            out.plane_sizes[0] = y_stride * y_height;
             out.strides[1] = c_stride;
             out.offsets[1] = out.plane_sizes[0];
-            out.plane_sizes[1] = c_stride * ((h + 1u) / 2u);
+            out.plane_sizes[1] = c_stride * c_height;
             out.strides[2] = c_stride;
             out.offsets[2] = out.offsets[1] + out.plane_sizes[1];
             out.plane_sizes[2] = out.plane_sizes[1];
@@ -295,7 +302,7 @@ inline ResolvedLayout compute_layout(int32_t width, int32_t height, int32_t laye
             const uint32_t stride_bytes = align_up_u32(w * 2u, 64u);
             out.strides[0] = stride_bytes;
             out.offsets[0] = 0;
-            out.plane_sizes[0] = stride_bytes * h;
+            out.plane_sizes[0] = stride_bytes * aligned_h;
             out.pixel_stride = stride_bytes / 2u;
             out.supported = true;
             break;
@@ -304,12 +311,14 @@ inline ResolvedLayout compute_layout(int32_t width, int32_t height, int32_t laye
             out.drm_format = kDrmFormatP010;
             out.num_planes = 2;
             const uint32_t y_stride = align_up_u32(w * 2u, 128u);
+            const uint32_t y_height = align_up_u32(h, 16u);
+            const uint32_t uv_height = align_up_u32((h + 1u) / 2u, 8u);
             out.strides[0] = y_stride;
             out.offsets[0] = 0;
-            out.plane_sizes[0] = y_stride * h;
+            out.plane_sizes[0] = y_stride * y_height;
             out.strides[1] = y_stride;
             out.offsets[1] = align_up_u32(out.plane_sizes[0], 4096u);
-            out.plane_sizes[1] = y_stride * ((h + 1u) / 2u);
+            out.plane_sizes[1] = y_stride * uv_height;
             out.pixel_stride = y_stride / 2u;
             out.supported = true;
             break;

@@ -247,7 +247,58 @@ int run_self_test() {
         return 1;
     }
 
-    std::cout << "w737_allocator_service: SELF-TEST PASS (AIDL IAllocator V2 + Venus 128B + mapper.w737.so)\n";
+    // 3. Adreno 630 Freedreno A6xx height & pitch alignment invariants
+    const auto taskbar = w737::gralloc::compute_layout(
+            2160, 175, 1, PixelFormat::RGBA_8888,
+            static_cast<uint64_t>(BufferUsage::GPU_RENDER_TARGET) |
+                    static_cast<uint64_t>(BufferUsage::COMPOSER_OVERLAY),
+            0);
+    if (!taskbar.supported || taskbar.strides[0] != 8640u ||
+        taskbar.plane_sizes[0] != 8640u * 176u || taskbar.meta_offset < 8640u * 176u ||
+        taskbar.total_alloc_size <= 8640u * 176u) {
+        std::cerr << "SELF-TEST FAIL: Taskbar [2160,175] RGBA_8888 alignment\n";
+        return 1;
+    }
+
+    const auto statusbar = w737::gralloc::compute_layout(
+            2160, 42, 1, PixelFormat::RGBA_8888,
+            static_cast<uint64_t>(BufferUsage::GPU_RENDER_TARGET) |
+                    static_cast<uint64_t>(BufferUsage::COMPOSER_OVERLAY),
+            0);
+    if (!statusbar.supported || statusbar.strides[0] != 8640u ||
+        statusbar.plane_sizes[0] != 8640u * 48u || statusbar.meta_offset < 8640u * 44u) {
+        std::cerr << "SELF-TEST FAIL: StatusBar [2160,42] RGBA_8888 alignment\n";
+        return 1;
+    }
+
+    const auto fp16 = w737::gralloc::compute_layout(
+            100, 17, 1, PixelFormat::RGBA_FP16,
+            static_cast<uint64_t>(BufferUsage::GPU_TEXTURE), 0);
+    if (!fp16.supported || (fp16.strides[0] % 128u) != 0 ||
+        fp16.plane_sizes[0] != fp16.strides[0] * 32u) {
+        std::cerr << "SELF-TEST FAIL: RGBA_FP16 128B stride / 16-row height\n";
+        return 1;
+    }
+
+    const auto rgb888 = w737::gralloc::compute_layout(
+            100, 17, 1, PixelFormat::RGB_888,
+            static_cast<uint64_t>(BufferUsage::GPU_TEXTURE), 0);
+    if (!rgb888.supported || (rgb888.strides[0] % 256u) != 0 ||
+        rgb888.strides[0] != rgb888.pixel_stride * 3u ||
+        rgb888.plane_sizes[0] != rgb888.strides[0] * 32u) {
+        std::cerr << "SELF-TEST FAIL: RGB_888 256B stride / 16-row height\n";
+        return 1;
+    }
+
+    const auto blob = w737::gralloc::compute_layout(
+            4096, 1, 1, PixelFormat::BLOB,
+            static_cast<uint64_t>(BufferUsage::CPU_READ_OFTEN), 0);
+    if (!blob.supported || blob.strides[0] != 4096u || blob.plane_sizes[0] != 4096u) {
+        std::cerr << "SELF-TEST FAIL: BLOB 1D layout must remain unaligned\n";
+        return 1;
+    }
+
+    std::cout << "w737_allocator_service: SELF-TEST PASS (AIDL IAllocator V2 + Venus 128B + Freedreno A6xx + mapper.w737.so)\n";
     return 0;
 }
 
