@@ -910,10 +910,16 @@ private:
     std::shared_ptr<IStreamCommon> common_;
 };
 
+AudioFormatDescription make_pcm16_format() {
+    AudioFormatDescription fmt{};
+    fmt.type = AudioFormatType::PCM;
+    fmt.pcm = PcmType::INT_16_BIT;
+    return fmt;
+}
+
 AudioProfile make_pcm16_profile() {
     AudioProfile prof{};
-    prof.format.type = AudioFormatType::PCM;
-    prof.format.pcm = PcmType::INT_16_BIT;
+    prof.format = make_pcm16_format();
     prof.channelMasks.push_back(
             AudioChannelLayout::make<AudioChannelLayout::Tag::layoutMask>(
                     AudioChannelLayout::LAYOUT_MONO));
@@ -924,7 +930,12 @@ AudioProfile make_pcm16_profile() {
     return prof;
 }
 
-class W737Module final : public BnModule, public std::enable_shared_from_this<W737Module> {
+struct StreamRegistry {
+    std::mutex mu;
+    std::unordered_map<int32_t, std::weak_ptr<W737StreamWorker>> streams;
+};
+
+class W737Module final : public BnModule {
 public:
     W737Module() { initTopology(); }
 
@@ -1042,8 +1053,9 @@ public:
             base.sampleRate = Int{.value = 48000};
             const bool is_in = port_it->flags.getTag() == AudioIoFlags::Tag::input;
             base.channelMask = AudioChannelLayout::make<AudioChannelLayout::Tag::layoutMask>(
-                    is_in ? AudioChannelLayout::LAYOUT_MONO : AudioChannelLayout::LAYOUT_STEREO);
-            base.format = AudioFormatDescription{.type = AudioFormatType::PCM, .pcm = PcmType::INT_16_BIT};
+                    is_in ? static_cast<int32_t>(AudioChannelLayout::LAYOUT_MONO)
+                          : static_cast<int32_t>(AudioChannelLayout::LAYOUT_STEREO));
+            base.format = make_pcm16_format();
             base.flags = port_it->flags;
             if (port_it->ext.getTag() == AudioPortExt::Tag::device) {
                 AudioPortDeviceExt dext = port_it->ext.get<AudioPortExt::Tag::device>();
@@ -1182,12 +1194,13 @@ public:
         }
         const int32_t sr = cfg.sampleRate.has_value() ? cfg.sampleRate->value : 48000;
         const int32_t frame_bytes = compute_channel_count(cfg.channelMask) * compute_pcm_bytes(cfg.format);
-        std::weak_ptr<W737Module> weak_self = shared_from_this();
+        std::weak_ptr<StreamRegistry> weak_reg = stream_registry_;
         auto worker = std::make_shared<W737StreamWorker>(
                 true, sr, frame_bytes, in_args.bufferSizeFrames, in_args.portConfigId,
-                [weak_self](int32_t pcid) {
-                    if (auto self = weak_self.lock()) {
-                        self->removeActiveStream(pcid);
+                [weak_reg](int32_t pcid) {
+                    if (auto reg = weak_reg.lock()) {
+                        std::lock_guard<std::mutex> lk(reg->mu);
+                        reg->streams.erase(pcid);
                     }
                 });
         if (!worker->start(&_aidl_return->desc)) {
@@ -1196,8 +1209,8 @@ public:
         auto common = ndk::SharedRefBase::make<W737StreamCommon>([worker]() { worker->shutdown(); });
         auto stream = ndk::SharedRefBase::make<W737StreamIn>(worker, common);
         {
-            std::lock_guard<std::mutex> lk(mu_);
-            active_streams_[in_args.portConfigId] = worker;
+            std::lock_guard<std::mutex> lk(stream_registry_->mu);
+            stream_registry_->streams[in_args.portConfigId] = worker;
         }
         _aidl_return->stream = std::move(stream);
         return ndk::ScopedAStatus::ok();
@@ -1214,12 +1227,13 @@ public:
         }
         const int32_t sr = cfg.sampleRate.has_value() ? cfg.sampleRate->value : 48000;
         const int32_t frame_bytes = compute_channel_count(cfg.channelMask) * compute_pcm_bytes(cfg.format);
-        std::weak_ptr<W737Module> weak_self = shared_from_this();
+        std::weak_ptr<StreamRegistry> weak_reg = stream_registry_;
         auto worker = std::make_shared<W737StreamWorker>(
                 false, sr, frame_bytes, in_args.bufferSizeFrames, in_args.portConfigId,
-                [weak_self](int32_t pcid) {
-                    if (auto self = weak_self.lock()) {
-                        self->removeActiveStream(pcid);
+                [weak_reg](int32_t pcid) {
+                    if (auto reg = weak_reg.lock()) {
+                        std::lock_guard<std::mutex> lk(reg->mu);
+                        reg->streams.erase(pcid);
                     }
                 });
         if (!worker->start(&_aidl_return->desc)) {
@@ -1228,8 +1242,8 @@ public:
         auto common = ndk::SharedRefBase::make<W737StreamCommon>([worker]() { worker->shutdown(); });
         auto stream = ndk::SharedRefBase::make<W737StreamOut>(worker, common);
         {
-            std::lock_guard<std::mutex> lk(mu_);
-            active_streams_[in_args.portConfigId] = worker;
+            std::lock_guard<std::mutex> lk(stream_registry_->mu);
+            stream_registry_->streams[in_args.portConfigId] = worker;
         }
         _aidl_return->stream = std::move(stream);
         return ndk::ScopedAStatus::ok();
@@ -1363,11 +1377,6 @@ private:
         return false;
     }
 
-    void removeActiveStream(int32_t port_config_id) {
-        std::lock_guard<std::mutex> lk(mu_);
-        active_streams_.erase(port_config_id);
-    }
-
     void initTopology() {
         const AudioProfile std_pcm = make_pcm16_profile();
 
@@ -1439,7 +1448,7 @@ private:
         spk_cfg.sampleRate = Int{.value = 48000};
         spk_cfg.channelMask = AudioChannelLayout::make<AudioChannelLayout::Tag::layoutMask>(
                 AudioChannelLayout::LAYOUT_STEREO);
-        spk_cfg.format = AudioFormatDescription{.type = AudioFormatType::PCM, .pcm = PcmType::INT_16_BIT};
+        spk_cfg.format = make_pcm16_format();
         spk_cfg.flags = speaker.flags;
         AudioPortDeviceExt spk_cfg_ext = spk_ext;
         spk_cfg_ext.flags = 0;
@@ -1452,7 +1461,7 @@ private:
         mic_cfg.sampleRate = Int{.value = 48000};
         mic_cfg.channelMask = AudioChannelLayout::make<AudioChannelLayout::Tag::layoutMask>(
                 AudioChannelLayout::LAYOUT_MONO);
-        mic_cfg.format = AudioFormatDescription{.type = AudioFormatType::PCM, .pcm = PcmType::INT_16_BIT};
+        mic_cfg.format = make_pcm16_format();
         mic_cfg.flags = mic.flags;
         AudioPortDeviceExt mic_cfg_ext = mic_ext;
         mic_cfg_ext.flags = 0;
@@ -1469,7 +1478,7 @@ private:
     std::vector<AudioRoute> routes_;
     std::vector<AudioPortConfig> port_configs_;
     std::vector<AudioPatch> patches_;
-    std::unordered_map<int32_t, std::weak_ptr<W737StreamWorker>> active_streams_;
+    std::shared_ptr<StreamRegistry> stream_registry_ = std::make_shared<StreamRegistry>();
 };
 
 template <typename T>
