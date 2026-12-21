@@ -774,6 +774,7 @@ if [ -x "$HOST_AIDL" ] && "$HOST_AIDL" --help 2>&1 | grep -q 'ndk'; then
 	gen_pkg_host "$AIDL_GEN" android/hardware/light 2 c8b1e8ebb88c57dcb2c350a8d9b722e77dd864c8
 	gen_pkg_host "$AIDL_GEN" android/hardware/common/fmq 1
 	gen_pkg_host "$AIDL_GEN" android/media/audio/common 4 af71e6ae2c6861fc2b09bb477e7285e6777cd41c
+	gen_pkg_host "$AIDL_GEN" android/media/audio/eraser 1 d0f24b98624bc07be92c5dc38302f967c522ff14
 	gen_pkg_host "$AIDL_GEN" android/hardware/audio/common 4 0ee71d2de1a8f272238a96f6da793744e6dd3e60
 	gen_pkg_host "$AIDL_GEN" android/hardware/audio/core/sounddose 3 afe48eb8c7a7bb735723924a74ed31e0368f57bd
 	gen_pkg_host "$AIDL_GEN" android/hardware/audio/effect 3 bfeb16c941085370dc6b68bcd7aec2dbb9435f49
@@ -832,6 +833,7 @@ else
 			gen_pkg android/hardware/light 2
 			gen_pkg android/hardware/common/fmq 1
 			gen_pkg android/media/audio/common 4
+			gen_pkg android/media/audio/eraser 1
 			gen_pkg android/hardware/audio/common 4
 			gen_pkg android/hardware/audio/core/sounddose 3
 			gen_pkg android/hardware/audio/effect 3
@@ -930,6 +932,7 @@ AUDIO_AIDL_SRCS=()
 while IFS= read -r f; do AUDIO_AIDL_SRCS+=("$f"); done < <(find \
 	"$AIDL_GEN/src/android/hardware/common" \
 	"$AIDL_GEN/src/android/media/audio/common" \
+	"$AIDL_GEN/src/android/media/audio/eraser" \
 	"$AIDL_GEN/src/android/hardware/audio" \
 	-name '*.cpp' | sort)
 
