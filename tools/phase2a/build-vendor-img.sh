@@ -125,6 +125,7 @@ for bin64 in \
 	"$STAGE/lib64/libbase.so" \
 	"$STAGE/lib64/libui.so" \
 	"$STAGE/lib64/libc++.so" \
+	"$STAGE/lib64/libz.so" \
 	"$STAGE/lib64/android.hardware.graphics.composer3-V4-ndk.so" \
 	"$STAGE/lib64/libcamera.so" \
 	"$STAGE/lib64/libcamera-base.so" \
@@ -144,6 +145,7 @@ readelf -h "$STAGE/lib/libminigbm_gralloc_w737_fix.so" | grep -q 'ARM' || die "e
 readelf -h "$STAGE/lib/hw/mapper.w737.so" | grep -q 'ARM' || die "expected 32-bit ARM ELF: lib/hw/mapper.w737.so"
 readelf -h "$STAGE/lib/libcutils.so" | grep -q 'ARM' || die "expected 32-bit ARM ELF: lib/libcutils.so"
 readelf -h "$STAGE/lib/libhardware.so" | grep -q 'ARM' || die "expected 32-bit ARM ELF: lib/libhardware.so"
+readelf -h "$STAGE/lib/libz.so" | grep -q 'ARM' || die "expected 32-bit ARM ELF: lib/libz.so"
 
 # Strict LL-NDK isolation + symbol export check on SP-HAL mapper.w737.so (64+32-bit)
 for mlib in "$STAGE/lib64/hw/mapper.w737.so" "$STAGE/lib/hw/mapper.w737.so"; do
@@ -191,7 +193,6 @@ allowed_system_llndk = {
     "libnativewindow.so",
     "libsync.so",
     "libbinder_ndk.so",
-    "libz.so",
     "libEGL.so",
     "libGLESv1_CM.so",
     "libGLESv2.so",
@@ -278,7 +279,7 @@ for tgt in check_targets:
             "_ZN7android10ColorSpace", "_ZN7android19ColorSpaceConnector",
             "_ZN4aidl7android8hardware8graphics9composer3",
             "drmMode", "drmIoctl", "drmOpen", "drmClose", "drmGet", "drmSet", "drmFree", "drmPrime",
-            "mesa_", "dri",
+            "mesa_", "dri", "inflate", "deflate", "crc32",
         ))
         if must_resolve_vendor and sym not in exported_vendor:
             unres_errors.append(f"{tgt.relative_to(stage)} missing symbol from vendor libs: {sym}")

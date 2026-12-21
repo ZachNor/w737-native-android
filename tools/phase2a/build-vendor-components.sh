@@ -38,6 +38,7 @@ NDK_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
 SYSROOT_LIB="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android"
 CC64="$NDK_BIN/aarch64-linux-android${API_LEVEL}-clang"
 CXX64="$NDK_BIN/aarch64-linux-android${API_LEVEL}-clang++"
+CC32="$NDK_BIN/armv7a-linux-androideabi${API_LEVEL}-clang"
 CXX32="$NDK_BIN/armv7a-linux-androideabi${API_LEVEL}-clang++"
 AR="$NDK_BIN/llvm-ar"
 RANLIB="$NDK_BIN/llvm-ranlib"
@@ -46,6 +47,7 @@ NPROC="$(nproc)"
 
 [ -x "$CC64" ] || die "Missing NDK C compiler: $CC64"
 [ -x "$CXX64" ] || die "Missing NDK C++ compiler: $CXX64"
+[ -x "$CC32" ] || die "Missing NDK 32-bit C compiler: $CC32"
 [ -x "$CXX32" ] || die "Missing NDK 32-bit C++ compiler: $CXX32"
 [ -f "$SYSROOT_LIB/libc++_shared.so" ] || die "Missing NDK libc++_shared.so: $SYSROOT_LIB/libc++_shared.so"
 
@@ -75,7 +77,7 @@ printf '=== [components 0/8] Setting up isolated Meson/Python toolchain & cross-
 PYVENV="$WORK_DIR/pyvenv"
 python3 -m venv "$PYVENV"
 "$PYVENV/bin/pip" install --quiet --upgrade pip
-"$PYVENV/bin/pip" install --quiet "meson>=1.7" mako pyyaml jinja2 ply packaging
+"$PYVENV/bin/pip" install --quiet "meson==1.12.1" mako pyyaml jinja2 ply packaging
 export PATH="$PYVENV/bin:$PATH"
 printf 'Using Meson %s\n' "$(meson --version)"
 
@@ -173,6 +175,32 @@ extract_tar() {
 	mkdir -p "$dest"
 	tar --no-same-owner -xf "$archive" -C "$dest" --strip-components=1
 }
+
+# ------------------------------------------------------------------------------
+# [0/6] zlib 1.3.1 (ARM64 + ARM32 /vendor/lib[64]/libz.so for sphal Mesa/Vulkan)
+# ------------------------------------------------------------------------------
+printf '=== [components 0/6] Cross-compiling zlib 1.3.1 (ARM64 + ARM32 libz.so) ===\n'
+SRC="$WORK_DIR/src-zlib"
+extract_tar "$SOURCES_DIR/zlib-1.3.1.tar.gz" "$SRC"
+ZLIB_SRCS=(
+	"$SRC/adler32.c" "$SRC/compress.c" "$SRC/crc32.c" "$SRC/deflate.c"
+	"$SRC/gzclose.c" "$SRC/gzlib.c" "$SRC/gzread.c" "$SRC/gzwrite.c"
+	"$SRC/infback.c" "$SRC/inffast.c" "$SRC/inflate.c" "$SRC/inftrees.c"
+	"$SRC/trees.c" "$SRC/uncompr.c" "$SRC/zutil.c"
+)
+"$CC64" -O2 -fPIC -DHAVE_HIDDEN -DHAVE_UNISTD_H -DHAVE_STDARG_H -D_LARGEFILE64_SOURCE=1 \
+	-shared -Wl,-soname,libz.so -Wl,--as-needed \
+	-I"$SRC" "${ZLIB_SRCS[@]}" \
+	-o "$STAGE_DIR/lib64/libz.so"
+strip_and_fix_soname "$STAGE_DIR/lib64/libz.so" "libz.so"
+normalize_needed_versions "$STAGE_DIR/lib64/libz.so"
+"$CC32" -O2 -fPIC -DHAVE_HIDDEN -DHAVE_UNISTD_H -DHAVE_STDARG_H -D_LARGEFILE64_SOURCE=1 \
+	-shared -Wl,-soname,libz.so -Wl,--as-needed \
+	-I"$SRC" "${ZLIB_SRCS[@]}" \
+	-o "$STAGE_DIR/lib/libz.so"
+strip_and_fix_soname "$STAGE_DIR/lib/libz.so" "libz.so"
+normalize_needed_versions "$STAGE_DIR/lib/libz.so"
+rm -rf "$SRC"
 
 # ------------------------------------------------------------------------------
 # [1/6] libdrm 2.4.134
