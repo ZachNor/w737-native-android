@@ -770,6 +770,8 @@ if [ -x "$HOST_AIDL" ] && "$HOST_AIDL" --help 2>&1 | grep -q 'ndk'; then
 	gen_pkg_host "$AIDL_GEN" android/hardware/security/sharedsecret 1
 	gen_pkg_host "$AIDL_GEN" android/hardware/security/keymint 4
 	gen_pkg_host "$AIDL_GEN" android/hardware/gatekeeper 1
+	gen_pkg_host "$AIDL_GEN" android/hardware/health 3 3bab6273a5491102b29c9d7a1f0efa749533f46d
+	gen_pkg_host "$AIDL_GEN" android/hardware/light 2 c8b1e8ebb88c57dcb2c350a8d9b722e77dd864c8
 
 	gen_pkg_host "$AIDL_HWC3" android/hardware/common 2 c32ddfdeb69c6e4a8a45519e6f9a39c4b66fd99f
 	gen_pkg_host "$AIDL_HWC3" android/hardware/drm 1
@@ -820,6 +822,8 @@ else
 			gen_pkg android/hardware/security/sharedsecret 1
 			gen_pkg android/hardware/security/keymint 4
 			gen_pkg android/hardware/gatekeeper 1
+			gen_pkg android/hardware/health 3
+			gen_pkg android/hardware/light 2
 			chown -R '"${HOST_UID}:${HOST_GID}"' /work/gen
 		'
 fi
@@ -891,9 +895,19 @@ while IFS= read -r f; do GRAPHICS_AIDL_SRCS+=("$f"); done < <(find \
 	"$AIDL_GEN/src/android/hardware/graphics/common" \
 	"$AIDL_GEN/src/android/hardware/graphics/allocator" \
 	-name '*.cpp' | sort)
+HEALTH_AIDL_SRCS=()
+while IFS= read -r f; do HEALTH_AIDL_SRCS+=("$f"); done < <(find \
+	"$AIDL_GEN/src/android/hardware/health" \
+	-name '*.cpp' | sort)
+LIGHT_AIDL_SRCS=()
+while IFS= read -r f; do LIGHT_AIDL_SRCS+=("$f"); done < <(find \
+	"$AIDL_GEN/src/android/hardware/light" \
+	-name '*.cpp' | sort)
 
 build_aidl_lib "$WORK_DIR/libw737_keymint_aidl.a" "$WORK_DIR/obj-km-aidl" "${KEYMINT_AIDL_SRCS[@]}"
 build_aidl_lib "$WORK_DIR/libw737_gfx_aidl.a" "$WORK_DIR/obj-gfx-aidl" "${COMMON_AIDL_SRCS[@]}" "${GRAPHICS_AIDL_SRCS[@]}"
+build_aidl_lib "$WORK_DIR/libw737_health_aidl.a" "$WORK_DIR/obj-health-aidl" "${HEALTH_AIDL_SRCS[@]}"
+build_aidl_lib "$WORK_DIR/libw737_light_aidl.a" "$WORK_DIR/obj-light-aidl" "${LIGHT_AIDL_SRCS[@]}"
 
 # 8a. Software AIDL KeyMint V4 + SecureClock V1 + SharedSecret V1 + Gatekeeper V1
 "$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
@@ -924,6 +938,33 @@ normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.security.keymint-s
 	-o "$STAGE_DIR/bin/hw/android.hardware.graphics.allocator-service.w737"
 "$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/android.hardware.graphics.allocator-service.w737" 2>/dev/null || true
 normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.graphics.allocator-service.w737"
+
+# 8b2. Native AIDL Health V3 & Lights V2 Services
+"$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
+	-I"$DEV_DIR/hardware/include" \
+	-I"$AOSPLESS_INC" \
+	-I"$AIDL_GEN/include" \
+	"$DEV_DIR/hardware/health/w737_health_service.cpp" \
+	"$WORK_DIR/libw737_health_aidl.a" \
+	-lbinder_ndk \
+	"$WORK_DIR/libw737_binder_shim.a" \
+	-llog -ldl \
+	-o "$STAGE_DIR/bin/hw/android.hardware.health-service.w737"
+"$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/android.hardware.health-service.w737" 2>/dev/null || true
+normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.health-service.w737"
+
+"$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
+	-I"$DEV_DIR/hardware/include" \
+	-I"$AOSPLESS_INC" \
+	-I"$AIDL_GEN/include" \
+	"$DEV_DIR/hardware/light/w737_lights_aidl_service.cpp" \
+	"$WORK_DIR/libw737_light_aidl.a" \
+	-lbinder_ndk \
+	"$WORK_DIR/libw737_binder_shim.a" \
+	-llog -ldl \
+	-o "$STAGE_DIR/bin/hw/android.hardware.lights-aidl-service.w737"
+"$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/android.hardware.lights-aidl-service.w737" 2>/dev/null || true
+normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.lights-aidl-service.w737"
 
 # 8c. Native Stable-C IMapper V5 SP-HAL (64-bit & 32-bit, zero binder/cutils deps)
 "$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIC -shared -static-libstdc++ \
@@ -1141,8 +1182,10 @@ for clib in libc++.so libbase.so libui.so android.hardware.graphics.composer3-V4
 	normalize_needed_versions "$STAGE_DIR/lib64/$clib"
 done
 
-rm -rf "$AIDL_GEN" "$AIDL_HWC3" "$HWC3_COMPAT_OUT" "$AOSPLESS_INC" "$WORK_DIR/obj-km-aidl" "$WORK_DIR/obj-gfx-aidl" \
+rm -rf "$AIDL_GEN" "$AIDL_HWC3" "$HWC3_COMPAT_OUT" "$AOSPLESS_INC" \
+	"$WORK_DIR/obj-km-aidl" "$WORK_DIR/obj-gfx-aidl" "$WORK_DIR/obj-health-aidl" "$WORK_DIR/obj-light-aidl" \
 	"$WORK_DIR/libw737_keymint_aidl.a" "$WORK_DIR/libw737_gfx_aidl.a" \
+	"$WORK_DIR/libw737_health_aidl.a" "$WORK_DIR/libw737_light_aidl.a" \
 	"$WORK_DIR/w737_binder_shim.o" "$WORK_DIR/libw737_binder_shim.a"
 
 printf 'build-vendor-components: OK\n'

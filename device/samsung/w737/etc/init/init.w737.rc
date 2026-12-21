@@ -115,13 +115,20 @@ service vendor.w737-logcat-log /vendor/bin/w737-boot-tune.sh logcat-log
     oneshot
     seclabel u:r:init:s0
 
-# Native C++17 Light HAL Service (drives /sys/class/backlight/w737_bl/*)
-service vendor.w737-lights /vendor/bin/hw/android.hardware.lights-service.w737
+# Native C++20 AIDL Light HAL V2 Service (drives /sys/class/backlight/w737_bl/*)
+service vendor.w737-lights /vendor/bin/hw/android.hardware.lights-aidl-service.w737
     class hal
     user system
     group system
-    socket w737_light_hal stream 0660 system system
     shutdown critical
+    seclabel u:r:vendor_init:s0
+
+# Native C++20 AIDL Health HAL V3 Service (reads /sys/class/power_supply/*)
+service vendor.w737-health /vendor/bin/hw/android.hardware.health-service.w737
+    class hal
+    user root
+    group root
+    capabilities WAKE_ALARM
     seclabel u:r:vendor_init:s0
 
 # Native C++17 SLPI SSC QRTR Sensors HAL Service (AF_QIPCRTR svc 400: LSM6DSM + AK0991x)

@@ -3,6 +3,7 @@
 <manifest version="2.0" type="device" target-level="202504">
     <kernel target-level="202504" />
 
+    <!-- Real running AIDL & Native HALs only (ghost declarations cause SystemServer waitForService() hangs) -->
     <hal format="aidl">
         <name>android.hardware.light</name>
         <version>2</version>
@@ -10,12 +11,13 @@
     </hal>
 
     <hal format="aidl">
-        <name>android.hardware.sensors</name>
-        <version>2</version>
-        <fqname>ISensors/default</fqname>
+        <name>android.hardware.health</name>
+        <version>3</version>
+        <fqname>IHealth/default</fqname>
     </hal>
 
     <!-- android.hardware.graphics.composer3 (IComposer/default v4) is declared by /vendor/etc/vintf/manifest/hwc3-drm.xml -->
+    <!-- android.hardware.security.keymint / secureclock / sharedsecret / gatekeeper are declared by /vendor/etc/vintf/manifest/w737-keymint.xml -->
 
     <hal format="aidl">
         <name>android.hardware.graphics.allocator</name>
@@ -31,48 +33,12 @@
         </interface>
     </hal>
 
-    <hal format="aidl">
-        <name>android.hardware.camera.provider</name>
-        <version>3</version>
-        <fqname>ICameraProvider/libcamera/0</fqname>
-    </hal>
-
-    <hal format="aidl">
-        <name>android.hardware.media.c2</name>
-        <version>1</version>
-        <fqname>IComponentStore/v4l2</fqname>
-    </hal>
-
-    <!-- audio.core disabled until W737 Audio AIDL IModule + IFactory HALs are implemented (IModule alone triggers audioserver SIGSEGV) -->
-    <!--
-    <hal format="aidl">
-        <name>android.hardware.audio.core</name>
-        <version>2</version>
-        <fqname>IModule/default</fqname>
-    </hal>
-    -->
-
-    <hal format="aidl">
-        <name>android.hardware.bluetooth</name>
-        <version>1</version>
-        <fqname>IBluetoothHci/default</fqname>
-    </hal>
-
-    <hal format="aidl">
-        <name>android.hardware.wifi.supplicant</name>
-        <version>3</version>
-        <fqname>ISupplicant/default</fqname>
-    </hal>
-
-    <hal format="aidl">
-        <name>android.hardware.health</name>
-        <version>3</version>
-        <fqname>IHealth/default</fqname>
-    </hal>
-
-    <hal format="aidl">
-        <name>android.hardware.power</name>
-        <version>5</version>
-        <fqname>IPower/default</fqname>
-    </hal>
+    <!-- Future hardware HALs (re-enable individually only when their AIDL binder daemon is running):
+         android.hardware.sensors (ISensors/default v2)
+         android.hardware.power (IPower/default v5)
+         android.hardware.camera.provider (ICameraProvider/libcamera/0 v3)
+         android.hardware.media.c2 (IComponentStore/v4l2 v1)
+         android.hardware.audio.core / audio.effect
+         android.hardware.bluetooth (IBluetoothHci/default v1)
+         android.hardware.wifi.supplicant (ISupplicant/default v3) -->
 </manifest>

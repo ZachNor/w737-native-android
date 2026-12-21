@@ -106,6 +106,8 @@ bash "$SCRIPT_DIR/build-vendor-components.sh" "$NDK_ROOT" "$NDK_API" "$VENDOR_SO
 printf '=== [5/8] Verifying ELF machine architectures & strict Bionic DT_NEEDED audit ===\n'
 for bin64 in \
 	"$STAGE/bin/hw/android.hardware.lights-service.w737" \
+	"$STAGE/bin/hw/android.hardware.lights-aidl-service.w737" \
+	"$STAGE/bin/hw/android.hardware.health-service.w737" \
 	"$STAGE/bin/hw/android.hardware.sensors-service.w737" \
 	"$STAGE/bin/hw/android.hardware.security.keymint-service.w737" \
 	"$STAGE/bin/hw/android.hardware.graphics.allocator-service.w737" \
