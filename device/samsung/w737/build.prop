@@ -2,15 +2,20 @@
 
 # Core Treble / ABI / Zygote / Unencrypted Data (Android 16 QPR2 / LineageOS 23.2 GSI)
 ro.hardware=w737
-ro.zygote=zygote64_32
+ro.zygote=zygote64
 ro.board.api_level=202504
 ro.vendor.api_level=202504
 ro.product.first_api_level=35
-ro.vendor.product.cpu.abilist=arm64-v8a,armeabi-v7a,armeabi
+ro.vendor.product.cpu.abilist=arm64-v8a
 ro.vendor.product.cpu.abilist64=arm64-v8a
-ro.vendor.product.cpu.abilist32=armeabi-v7a,armeabi
+ro.vendor.product.cpu.abilist32=
+ro.product.cpu.abilist=arm64-v8a
+ro.product.cpu.abilist64=arm64-v8a
+ro.product.cpu.abilist32=
 ro.crypto.state=unencrypted
 sys.use_memfd=true
+# Phase 2A kernel omits CONFIG_VSOCKETS; stop traced from crash-looping on AF_VSOCK
+persist.traced.enable=0
 
 # Display & Graphics (2160x1440 Super AMOLED @ 60Hz, Adreno 630 Mesa freedreno + turnip)
 ro.sf.lcd_density=240

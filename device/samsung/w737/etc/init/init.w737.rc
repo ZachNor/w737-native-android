@@ -50,6 +50,7 @@ on post-fs
     exec_background u:r:init:s0 root root -- /vendor/bin/w737-boot-tune.sh dmesg-snap post-fs
 
 on post-fs-data
+    setprop persist.traced.enable 0
     exec_background u:r:init:s0 root root -- /vendor/bin/w737-boot-tune.sh dmesg-snap post-fs-data
     mkdir /data/vendor/wifi 0770 wifi wifi
     mkdir /data/vendor/wifi/wpa 0770 wifi wifi
@@ -99,6 +100,9 @@ on property:sys.usb.ffs.ready=1
 
 on property:sys.boot_completed=1
     exec_background u:r:init:s0 root root -- /vendor/bin/w737-boot-tune.sh post-boot
+
+on property:ro.persistent_properties.ready=true
+    setprop persist.traced.enable 0
 
 # Phase 2A Dev Alpha persistent diagnostic log capture (event-driven, zero polling)
 service vendor.w737-kmsg-log /vendor/bin/w737-boot-tune.sh kmsg-log
