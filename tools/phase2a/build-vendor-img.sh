@@ -35,6 +35,7 @@ mkdir -p \
 	"$STAGE/lib64/libcamera/ipa" \
 	"$STAGE/libexec/libcamera" \
 	"$STAGE/etc/init" \
+	"$STAGE/etc/permissions" \
 	"$STAGE/etc/selinux" \
 	"$STAGE/etc/vintf/manifest" \
 	"$STAGE/etc/wifi" \
@@ -323,6 +324,10 @@ for sef in \
 	install -m 0644 "$DEV_DIR/etc/selinux/$sef" "$STAGE/etc/selinux/$sef"
 done
 install -m 0644 "$DEV_DIR/etc/wifi/wpa_supplicant.conf" "$STAGE/etc/wifi/wpa_supplicant.conf"
+for perm_xml in "$DEV_DIR"/etc/permissions/*.xml; do
+	[ -f "$perm_xml" ] || die "No permission XML files found under $DEV_DIR/etc/permissions"
+	install -m 0644 "$perm_xml" "$STAGE/etc/permissions/$(basename "$perm_xml")"
+done
 install -m 0644 "$DEV_DIR/etc/camera/camera_hal.yaml" "$STAGE/etc/camera/camera_hal.yaml"
 install -m 0644 "$DEV_DIR/etc/camera/camera_hal.yaml" "$STAGE/etc/libcamera/camera_hal.yaml"
 install -m 0644 "$DEV_DIR/etc/libcamera/ipa/simple/s5k4h5yc.yaml" "$STAGE/etc/libcamera/ipa/simple/s5k4h5yc.yaml"
@@ -355,6 +360,8 @@ import sys
 import xml.etree.ElementTree as ET
 
 stage = Path(sys.argv[1])
+perm_xmls = sorted(stage.joinpath("etc/permissions").glob("*.xml"))
+assert len(perm_xmls) >= 1, "No permission XML files staged under /vendor/etc/permissions"
 xml_files = [
     stage / "etc/vintf/manifest.xml",
     stage / "etc/vintf/manifest/w737-keymint.xml",
@@ -366,6 +373,7 @@ xml_files = [
     stage / "etc/audio_policy_volumes.xml",
     stage / "etc/usb_audio_policy_configuration.xml",
     stage / "etc/selinux/vendor_mac_permissions.xml",
+    *perm_xmls,
 ]
 for xf in xml_files:
     tree = ET.parse(xf)
@@ -401,6 +409,13 @@ for idc_name in ("Vendor_06cb_Product_5810.idc", "Vendor_2d1f_Product_005d.idc")
     for req in ("device.internal = 1", "touch.deviceType = touchScreen", "touch.orientationAware = 1"):
         assert req in idc_txt, f"Missing '{req}' in {idc_name}"
 print("  [IDC OK] Both touch (06CB:5810) and Wacom W9013 (2D1F:005D) enforce Native Android 16 Palm Rejection")
+
+wifi_perm = stage / "etc/permissions/android.hardware.wifi.xml"
+assert wifi_perm.is_file(), "Missing /vendor/etc/permissions/android.hardware.wifi.xml"
+assert '<feature name="android.hardware.wifi" />' in wifi_perm.read_text(encoding="utf-8"), (
+    "android.hardware.wifi.xml must declare android.hardware.wifi"
+)
+print(f"  [PERMS OK] {len(perm_xmls)} vendor hardware/software feature XMLs validated (android.hardware.wifi present)")
 PYVALIDATE
 
 # Assert zero proprietary firmware blobs inside staged vendor tree
