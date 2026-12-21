@@ -25,3 +25,4 @@ layer-b/0106-arm64-dts-qcom-w737-add-dual-port-usbc-hotplug-dts.patch
 layer-c/0201-ufs-qcom-disable-clkgate-and-rpm-autosuspend-on-w737.patch
 layer-c/0202-soundwire-qcom-forbid-runtime-suspend-on-w737.patch
 layer-c/0203-arm64-dts-qcom-w737-add-v2-native-android-dts.patch
+layer-c/0204-android-add-memfd-ashmem-ioctl-shim.patch

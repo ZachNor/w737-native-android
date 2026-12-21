@@ -2,6 +2,7 @@
 # Replaces v1 w737-hw-daemon, udev quirk rules, and runtime Python scripts cleanly.
 
 on early-init
+    setprop sys.use_memfd true
     # Guarantee UFS 4Kn clock gating stays disabled (belt-and-suspenders alongside kernel quirk 0201)
     write /sys/devices/platform/soc@0/1d84000.ufshc/clkgate_enable 0
     write /sys/devices/platform/soc@0/1d84000.ufshc/power/control on

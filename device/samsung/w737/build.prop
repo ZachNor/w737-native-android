@@ -10,6 +10,7 @@ ro.vendor.product.cpu.abilist=arm64-v8a,armeabi-v7a,armeabi
 ro.vendor.product.cpu.abilist64=arm64-v8a
 ro.vendor.product.cpu.abilist32=armeabi-v7a,armeabi
 ro.crypto.state=unencrypted
+sys.use_memfd=true
 
 # Display & Graphics (2160x1440 Super AMOLED @ 60Hz, Adreno 630 Mesa freedreno + turnip)
 ro.sf.lcd_density=240
