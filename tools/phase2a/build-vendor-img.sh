@@ -108,6 +108,7 @@ for bin64 in \
 	"$STAGE/bin/hw/android.hardware.lights-service.w737" \
 	"$STAGE/bin/hw/android.hardware.lights-aidl-service.w737" \
 	"$STAGE/bin/hw/android.hardware.health-service.w737" \
+	"$STAGE/bin/hw/android.hardware.audio-service.w737" \
 	"$STAGE/bin/hw/android.hardware.sensors-service.w737" \
 	"$STAGE/bin/hw/android.hardware.security.keymint-service.w737" \
 	"$STAGE/bin/hw/android.hardware.graphics.allocator-service.w737" \

@@ -135,6 +135,16 @@ service vendor.w737-health /vendor/bin/hw/android.hardware.health-service.w737
     capabilities WAKE_ALARM
     seclabel u:r:vendor_init:s0
 
+# Native C++20 AIDL Audio HAL V3 Service (IConfig/IModule/IFactory; unblocks audioserver)
+service vendor.audio-hal-aidl /vendor/bin/hw/android.hardware.audio-service.w737
+    class hal
+    user audioserver
+    group audio camera drmrpc media mediadrm net_bt net_bt_admin net_bw_acct wakelock
+    capabilities BLOCK_SUSPEND
+    rlimit rtprio 10 10
+    ioprio rt 4
+    seclabel u:r:vendor_init:s0
+
 # Native C++17 SLPI SSC QRTR Sensors HAL Service (AF_QIPCRTR svc 400: LSM6DSM + AK0991x)
 service vendor.w737-sensors /vendor/bin/hw/android.hardware.sensors-service.w737
     class hal

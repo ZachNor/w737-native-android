@@ -772,6 +772,12 @@ if [ -x "$HOST_AIDL" ] && "$HOST_AIDL" --help 2>&1 | grep -q 'ndk'; then
 	gen_pkg_host "$AIDL_GEN" android/hardware/gatekeeper 1
 	gen_pkg_host "$AIDL_GEN" android/hardware/health 3 3bab6273a5491102b29c9d7a1f0efa749533f46d
 	gen_pkg_host "$AIDL_GEN" android/hardware/light 2 c8b1e8ebb88c57dcb2c350a8d9b722e77dd864c8
+	gen_pkg_host "$AIDL_GEN" android/hardware/common/fmq 1
+	gen_pkg_host "$AIDL_GEN" android/media/audio/common 4 af71e6ae2c6861fc2b09bb477e7285e6777cd41c
+	gen_pkg_host "$AIDL_GEN" android/hardware/audio/common 4 0ee71d2de1a8f272238a96f6da793744e6dd3e60
+	gen_pkg_host "$AIDL_GEN" android/hardware/audio/core/sounddose 3 afe48eb8c7a7bb735723924a74ed31e0368f57bd
+	gen_pkg_host "$AIDL_GEN" android/hardware/audio/effect 3 bfeb16c941085370dc6b68bcd7aec2dbb9435f49
+	gen_pkg_host "$AIDL_GEN" android/hardware/audio/core 3 eb5f1f5af402830af56b50eb66bdd60fd8cc774e
 
 	gen_pkg_host "$AIDL_HWC3" android/hardware/common 2 c32ddfdeb69c6e4a8a45519e6f9a39c4b66fd99f
 	gen_pkg_host "$AIDL_HWC3" android/hardware/drm 1
@@ -824,6 +830,12 @@ else
 			gen_pkg android/hardware/gatekeeper 1
 			gen_pkg android/hardware/health 3
 			gen_pkg android/hardware/light 2
+			gen_pkg android/hardware/common/fmq 1
+			gen_pkg android/media/audio/common 4
+			gen_pkg android/hardware/audio/common 4
+			gen_pkg android/hardware/audio/core/sounddose 3
+			gen_pkg android/hardware/audio/effect 3
+			gen_pkg android/hardware/audio/core 3
 			chown -R '"${HOST_UID}:${HOST_GID}"' /work/gen
 		'
 fi
@@ -868,15 +880,26 @@ build_aidl_lib() {
 	shift 2
 	mkdir -p "$obj_dir"
 	local objs=()
-	local src obj
+	local pids=()
+	local src obj pid
 	for src in "$@"; do
 		obj="$obj_dir/$(basename "$src" .cpp)_$((${#objs[@]})).o"
 		"$CXX64" -std=c++20 -O2 -Wall -Wno-unused-parameter -fPIE \
 			-I"$DEV_DIR/hardware/include" \
 			-I"$AOSPLESS_INC" \
 			-I"$AIDL_GEN/include" \
-			-c "$src" -o "$obj"
+			-c "$src" -o "$obj" &
+		pids+=("$!")
 		objs+=("$obj")
+		if [ "${#pids[@]}" -ge "$NPROC" ]; then
+			for pid in "${pids[@]}"; do
+				wait "$pid"
+			done
+			pids=()
+		fi
+	done
+	for pid in "${pids[@]}"; do
+		wait "$pid"
 	done
 	"$AR" rcs "$out_a" "${objs[@]}"
 }
@@ -903,11 +926,18 @@ LIGHT_AIDL_SRCS=()
 while IFS= read -r f; do LIGHT_AIDL_SRCS+=("$f"); done < <(find \
 	"$AIDL_GEN/src/android/hardware/light" \
 	-name '*.cpp' | sort)
+AUDIO_AIDL_SRCS=()
+while IFS= read -r f; do AUDIO_AIDL_SRCS+=("$f"); done < <(find \
+	"$AIDL_GEN/src/android/hardware/common" \
+	"$AIDL_GEN/src/android/media/audio/common" \
+	"$AIDL_GEN/src/android/hardware/audio" \
+	-name '*.cpp' | sort)
 
 build_aidl_lib "$WORK_DIR/libw737_keymint_aidl.a" "$WORK_DIR/obj-km-aidl" "${KEYMINT_AIDL_SRCS[@]}"
 build_aidl_lib "$WORK_DIR/libw737_gfx_aidl.a" "$WORK_DIR/obj-gfx-aidl" "${COMMON_AIDL_SRCS[@]}" "${GRAPHICS_AIDL_SRCS[@]}"
 build_aidl_lib "$WORK_DIR/libw737_health_aidl.a" "$WORK_DIR/obj-health-aidl" "${HEALTH_AIDL_SRCS[@]}"
 build_aidl_lib "$WORK_DIR/libw737_light_aidl.a" "$WORK_DIR/obj-light-aidl" "${LIGHT_AIDL_SRCS[@]}"
+build_aidl_lib "$WORK_DIR/libw737_audio_aidl.a" "$WORK_DIR/obj-audio-aidl" "${AUDIO_AIDL_SRCS[@]}"
 
 # 8a. Software AIDL KeyMint V4 + SecureClock V1 + SharedSecret V1 + Gatekeeper V1
 "$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
@@ -965,6 +995,20 @@ normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.health-service.w73
 	-o "$STAGE_DIR/bin/hw/android.hardware.lights-aidl-service.w737"
 "$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/android.hardware.lights-aidl-service.w737" 2>/dev/null || true
 normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.lights-aidl-service.w737"
+
+# 8b3. Native AIDL Audio Core V3 + Effect V3 Service
+"$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
+	-I"$DEV_DIR/hardware/include" \
+	-I"$AOSPLESS_INC" \
+	-I"$AIDL_GEN/include" \
+	"$DEV_DIR/hardware/audio/w737_audio_service.cpp" \
+	"$WORK_DIR/libw737_audio_aidl.a" \
+	-lbinder_ndk \
+	"$WORK_DIR/libw737_binder_shim.a" \
+	-llog -ldl \
+	-o "$STAGE_DIR/bin/hw/android.hardware.audio-service.w737"
+"$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/android.hardware.audio-service.w737" 2>/dev/null || true
+normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.audio-service.w737"
 
 # 8c. Native Stable-C IMapper V5 SP-HAL (64-bit & 32-bit, zero binder/cutils deps)
 "$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIC -shared -static-libstdc++ \
@@ -1183,9 +1227,9 @@ for clib in libc++.so libbase.so libui.so android.hardware.graphics.composer3-V4
 done
 
 rm -rf "$AIDL_GEN" "$AIDL_HWC3" "$HWC3_COMPAT_OUT" "$AOSPLESS_INC" \
-	"$WORK_DIR/obj-km-aidl" "$WORK_DIR/obj-gfx-aidl" "$WORK_DIR/obj-health-aidl" "$WORK_DIR/obj-light-aidl" \
+	"$WORK_DIR/obj-km-aidl" "$WORK_DIR/obj-gfx-aidl" "$WORK_DIR/obj-health-aidl" "$WORK_DIR/obj-light-aidl" "$WORK_DIR/obj-audio-aidl" \
 	"$WORK_DIR/libw737_keymint_aidl.a" "$WORK_DIR/libw737_gfx_aidl.a" \
-	"$WORK_DIR/libw737_health_aidl.a" "$WORK_DIR/libw737_light_aidl.a" \
+	"$WORK_DIR/libw737_health_aidl.a" "$WORK_DIR/libw737_light_aidl.a" "$WORK_DIR/libw737_audio_aidl.a" \
 	"$WORK_DIR/w737_binder_shim.o" "$WORK_DIR/libw737_binder_shim.a"
 
 printf 'build-vendor-components: OK\n'

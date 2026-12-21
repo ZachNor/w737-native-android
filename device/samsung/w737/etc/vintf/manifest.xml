@@ -16,6 +16,19 @@
         <fqname>IHealth/default</fqname>
     </hal>
 
+    <hal format="aidl">
+        <name>android.hardware.audio.core</name>
+        <version>3</version>
+        <fqname>IConfig/default</fqname>
+        <fqname>IModule/default</fqname>
+    </hal>
+
+    <hal format="aidl">
+        <name>android.hardware.audio.effect</name>
+        <version>3</version>
+        <fqname>IFactory/default</fqname>
+    </hal>
+
     <!-- android.hardware.graphics.composer3 (IComposer/default v4) is declared by /vendor/etc/vintf/manifest/hwc3-drm.xml -->
     <!-- android.hardware.security.keymint / secureclock / sharedsecret / gatekeeper are declared by /vendor/etc/vintf/manifest/w737-keymint.xml -->
 
@@ -38,7 +51,6 @@
          android.hardware.power (IPower/default v5)
          android.hardware.camera.provider (ICameraProvider/libcamera/0 v3)
          android.hardware.media.c2 (IComponentStore/v4l2 v1)
-         android.hardware.audio.core / audio.effect
          android.hardware.bluetooth (IBluetoothHci/default v1)
          android.hardware.wifi.supplicant (ISupplicant/default v3) -->
 </manifest>
