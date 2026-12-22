@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       kernel_run_id:
-        description: 'Optional kernel-6.12.yml run ID (defaults to latest green run on main)'
+        description: 'Optional kernel-6.12.yml run ID (defaults to latest green run on current branch, fallback main)'
         required: false
         default: ''
 
@@ -137,7 +137,10 @@ jobs:
           INPUT_RUN_ID: ${{ github.event.inputs.kernel_run_id }}
         run: |
           RUN_ID="${INPUT_RUN_ID}"
-          if [ -z "$RUN_ID" ]; then
+          if [ -z "$RUN_ID" ] && [ -n "${GITHUB_REF_NAME:-}" ]; then
+            RUN_ID="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow kernel-6.12.yml --branch "${GITHUB_REF_NAME}" --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
+          fi
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
             RUN_ID="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow kernel-6.12.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
           fi
           test -n "$RUN_ID" && test "$RUN_ID" != "null"
