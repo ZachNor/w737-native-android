@@ -111,4 +111,16 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\install\install-ph
 - **Loa — PASS:** phát qua TinyALSA `hw:0,0`, 0 underrun trong mọi phiên (gồm hơn 2 phút YouTube), không bụp. PCM đóng khi `standby` để hai chip WSA881x tự ngủ; dừng rồi phát tiếp hoạt động bình thường.
 - **Âm lượng:** đường cong nhạc trên loa được nâng ở quãng thấp, mức tối đa vẫn 0 dB. Gain đọc lại khớp `asound.state` của Debian (`RX7/RX8 = 84`, `PA Volume = 8`).
 - **Khôi phục:** trên Debian, `/root/w737-backup-pre-05a0fc8/` giữ `vendor.img` bản `de34894`, `/root/w737-backup-pre-20b4fad/` giữ bản `29375ac`.
-- **Chưa có:** micro (đang thu im lặng), tai nghe 3.5 mm, Bluetooth HAL.
+- **Chưa có ở bản này:** micro (xem mục 7), tai nghe 3.5 mm, Bluetooth HAL.
+
+---
+
+## 7. Trạng Thái Trên Máy Thật: `ef5df6d` — Microphone PASS (2026-12-24)
+
+- **Microphone — PASS:** thu qua TinyALSA `hw:0,1`, 48 kHz/2 kênh. 18/18 lần đóng/mở sạch (`close_ms` 13–52), 0 timeout `0x10bcd`, 0 period lặp, 0 overrun. Mono/16 kHz và mic mute đúng. Nghe thử giọng nói: rõ, đúng nhịp.
+- **Không cần keep-alive:** PCM thu đóng khi app dừng thu và ADSP không kẹt trên kernel `6.12.107`.
+- **Full-duplex — PASS:** loa 0 underrun, dừng bên nào trước cũng được.
+- **Lỗi đã sửa:** `pcm_state()` của TinyALSA 2.0.0 ghi `appl_ptr` cũ vào kernel, làm mic trả về một period lặp mãi ở `d0fcef8`. Bản vá áp lúc build, theo nhánh `master` của TinyALSA.
+- **Còn lại, gộp vào bản sau:** một tiếng pop ngay đầu bản thu, và mic trái clip nhẹ ở `DEC0 = 100`.
+- **Khôi phục:** trên Debian, `/root/w737-backup-pre-ef5df6d/` giữ `d0fcef8` (mic lỗi, đừng dùng), `/root/w737-backup-pre-d0fcef8/` giữ `05a0fc8` (bản PASS trước đó), `/root/w737-backup-pre-20b4fad/` giữ `29375ac`.
+- **Chưa có:** tai nghe 3.5 mm, Bluetooth HAL.

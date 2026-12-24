@@ -134,7 +134,9 @@ struct Fixture {
     std::vector<int16_t> out;
     std::shared_ptr<MicCapture> mic;
 
-    explicit Fixture(CaptureTiming timing = {}) {
+    // Most tests look at the first samples of a session, so they run without the fade-in.
+    explicit Fixture(CaptureTiming timing = {}, bool fade_in = false) {
+        if (!fade_in) timing.silent_frames = timing.fade_frames = 0;
         mic = std::make_shared<MicCapture>(
                 std::make_unique<FakePcm>(device),
                 [this](const std::string& line) {
@@ -193,7 +195,7 @@ void test_config(const char* file_name) {
             {"AIF1_CAP Mixer SLIM TX1", "1"},        {"CDC_IF TX0 MUX", "DEC0"},
             {"CDC_IF TX1 MUX", "DEC1"},              {"ADC MUX0", "DMIC"},
             {"ADC MUX1", "DMIC"},                    {"DMIC MUX0", "DMIC0"},
-            {"DMIC MUX1", "DMIC2"},                  {"DEC0 Volume", "100"},
+            {"DMIC MUX1", "DMIC2"},                  {"DEC0 Volume", "96"},
             {"DEC1 Volume", "100"},
     };
     check(actual == expected, "builtin-mic path is the stereo DMIC route");
@@ -460,6 +462,45 @@ void test_data_loop() {
     check(f.device->get(&Device::opens) == 1 && !f.mic->wedged(), "no reopen before the backoff");
 }
 
+void test_fade_in() {
+    // Blocks that do not line up with the periods, at both ends of the sample range.
+    for (const int16_t level : {int16_t{32767}, int16_t{-32768}}) {
+        w737::CaptureFadeIn fade(5 * kPeriod, kPeriod);
+        std::vector<int16_t> all;
+        while (all.size() < static_cast<size_t>(7 * kPeriod * 2)) {
+            std::vector<int16_t> block(2 * 700, level);
+            fade.apply(block.data(), 700);
+            all.insert(all.end(), block.begin(), block.end());
+        }
+        const auto at = [&](int frame) { return std::abs(static_cast<int>(all[static_cast<size_t>(frame) * 2])); };
+        bool silent = true, smooth = true, same = true;
+        for (int i = 0; i < 7 * kPeriod; ++i) {
+            if (i < 5 * kPeriod) silent &= at(i) == 0;
+            // 32768 / 961 = 34.1 per frame; one step more would be a click.
+            if (i > 0) smooth &= at(i) >= at(i - 1) && at(i) - at(i - 1) <= 35;
+            same &= all[static_cast<size_t>(i) * 2] == all[static_cast<size_t>(i) * 2 + 1];
+        }
+        check(silent, "the first 100 ms are silent");
+        check(smooth, "the fade-in rises evenly, with no step at either end");
+        check(at(5 * kPeriod) > 0 && at(6 * kPeriod - 1) < std::abs(int{level}) &&
+                      at(6 * kPeriod) == std::abs(int{level}), "the fade-in takes 20 ms");
+        check(same, "both channels fade alike");
+    }
+
+    Fixture f({}, true);
+    for (int session = 0; session < 2; ++session) {
+        const auto token = f.mic->start();
+        f.device->feed(30000, 5);
+        f.device->feed(1000, 2);
+        check(f.next_is(token, 1000) || !f.all(30000), "the pulse is not delivered");
+        // next_is() stops at the fading period; the one after it is untouched.
+        check(!f.all(0) && f.out[0] >= 0 && f.out[0] < 10, "each new session fades in from zero");
+        check(f.read(token) == kPeriod && f.all(1000), "full level after the fade-in");
+        f.mic->stop(token);
+    }
+    check(f.logged("L peak -30.3") && !f.logged("L peak -0."), "the logged level leaves out the pulse");
+}
+
 void test_no_spin() {
     for (const bool ready_but_empty : {false, true}) {
         Fixture f;
@@ -502,6 +543,7 @@ int main(int argc, char** argv) {
     test_rate_guard();
     test_late_reader();
     test_data_loop();
+    test_fade_in();
     test_no_spin();
     if (failures != 0) return 1;
     std::printf("w737_capture_test: OK\n");

@@ -83,8 +83,8 @@
         <ctl name="ADC MUX1" value="DMIC" />
         <ctl name="DMIC MUX0" value="DMIC0" />
         <ctl name="DMIC MUX1" value="DMIC2" />
-        <!-- 84 = 0 dB, so this is +16 dB. The HAL logs clipped samples at every PCM close. -->
-        <ctl name="DEC0 Volume" value="100" />
+        <!-- 84 = 0 dB. The left microphone is about 5 dB louder and clipped at 100, so it gets 4 dB less. -->
+        <ctl name="DEC0 Volume" value="96" />
         <ctl name="DEC1 Volume" value="100" />
     </path>
 

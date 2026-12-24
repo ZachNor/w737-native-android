@@ -116,6 +116,28 @@ private:
     int64_t ahead_us_ = 0;
 };
 
+// Hides the pulse of the microphones powering up: nearly full scale in the first 10 ms, then an offset
+// that decays below -30 dBFS within 100 ms. Silences the start of a session, then fades in linearly.
+class CaptureFadeIn {
+public:
+    CaptureFadeIn(int silent_frames, int fade_frames) : silent_(silent_frames), fade_(fade_frames) {}
+
+    void apply(int16_t* samples, int frames) {
+        for (int i = 0; i < frames && position_ < silent_ + fade_; ++i, ++position_) {
+            const int step = std::max(0, position_ - silent_ + 1);  // 0 = silent, fade_ + 1 = full
+            for (int c = 0; c < kCaptureChannels; ++c) {
+                int16_t& sample = samples[i * kCaptureChannels + c];
+                sample = static_cast<int16_t>(sample * step / (fade_ + 1));
+            }
+        }
+    }
+
+private:
+    const int silent_;
+    const int fade_;
+    int position_ = 0;
+};
+
 // Errors are returned as negative errno values. Only the capture thread calls this.
 class CapturePcm {
 public:
@@ -137,6 +159,8 @@ struct CaptureTiming {
     int min_backoff_ms = 10'000;
     int max_backoff_ms = 160'000;
     int stable_ms = 60'000;      // capturing this long resets the backoff
+    int silent_frames = 5 * kCapturePeriodFrames;  // 100 ms at the start of each session
+    int fade_frames = kCapturePeriodFrames;        // then 20 ms
 };
 
 // Owns the capture PCM. One thread opens, reads and closes it, so there is never more than one
@@ -325,12 +349,14 @@ private:
         std::vector<int16_t> period(static_cast<size_t>(kCapturePeriodFrames) * kCaptureChannels);
         const auto begin = Clock::now();
         CaptureRateGuard rate_guard;
+        CaptureFadeIn fade_in(timing_.silent_frames, timing_.fade_frames);
         auto last_data = begin;
         auto last_xrun = Clock::time_point::min();
         while (is_active(token)) {
             int n = pcm_->read(period.data(), kCapturePeriodFrames);
             if (n > 0) {
                 n = std::min(n, kCapturePeriodFrames);
+                fade_in.apply(period.data(), n);  // first, so the logged levels leave out the pulse
                 levels->add(period.data(), n);
                 last_data = Clock::now();
                 const int64_t now_us =
