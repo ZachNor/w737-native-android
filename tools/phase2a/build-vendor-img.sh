@@ -50,6 +50,7 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_volume_gr
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_playback_test.cpp" -o "$WORK/host-playback-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_output_route_test.cpp" -o "$WORK/host-output-route-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread "$DEV_DIR/hardware/audio/w737_capture_test.cpp" -o "$WORK/host-capture-test"
+g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/health/w737_health_test.cpp" -o "$WORK/host-health-test"
 for sanitizer in address,undefined thread; do
 	g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize="$sanitizer" -fno-sanitize-recover=all \
 		"$DEV_DIR/hardware/bluetooth/w737_bluetooth_test.cpp" -o "$WORK/host-bluetooth-test-${sanitizer%%,*}"
@@ -61,6 +62,7 @@ done
 "$WORK/host-playback-test" "$DEV_DIR/etc/mixer_paths_w737.xml"
 "$WORK/host-output-route-test" "$DEV_DIR/etc/mixer_paths_w737.xml"
 "$WORK/host-capture-test" "$DEV_DIR/etc/mixer_paths_w737.xml"
+"$WORK/host-health-test"
 "$WORK/host-bluetooth-test-address" 5
 # ThreadSanitizer cannot run with the address layout randomization of newer kernels.
 setarch "$(uname -m)" -R "$WORK/host-bluetooth-test-thread" 5
