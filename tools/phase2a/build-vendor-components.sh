@@ -98,10 +98,11 @@ normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.health-service.w73
 normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.lights-aidl-service.w737"
 
 # 8b3. Native AIDL Audio Core V3 + Effect V3 Service, with TinyALSA linked in statically
-# (the platform's libtinyalsa.so is not visible to vendor processes). Hardware PCMs only, no plugins.
+# (the platform's libtinyalsa.so is not visible to vendor processes). Hardware PCMs only: plugins stay
+# disabled, but pcm_close() still references snd_card_plugin.c.
 extract_tar "$SOURCES_DIR/tinyalsa-2.0.0.tar.gz" "$WORK_DIR/tinyalsa"
 TINYALSA_OBJS=()
-for src in limits mixer mixer_hw pcm pcm_hw; do
+for src in limits mixer mixer_hw pcm pcm_hw snd_card_plugin; do
 	"$CC64" -O2 -Wall -fPIE -I"$WORK_DIR/tinyalsa/include" \
 		-c "$WORK_DIR/tinyalsa/src/$src.c" -o "$WORK_DIR/tinyalsa/$src.o"
 	TINYALSA_OBJS+=("$WORK_DIR/tinyalsa/$src.o")
