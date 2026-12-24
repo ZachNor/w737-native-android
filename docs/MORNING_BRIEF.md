@@ -102,3 +102,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\install\install-ph
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\install\install-phase2a-android.ps1 -GsiPath "C:\Users\ASUS\Downloads\w737-gsi\LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img" -AndroidPartNum 7
 ```
+
+---
+
+## 6. Trạng Thái Trên Máy Thật: `05a0fc8` PASS (2026-12-24)
+
+- **WebView 64-bit — PASS:** `/data` cũ còn ghi `com.android.webview` là `armeabi-v7a` từ trước khi chuyển sang `zygote64`, nên renderer không khởi động được. `ro.vendor.build.fingerprint` trong `build.prop` làm `PackageManager` xác định lại ABI thành `arm64-v8a`. Tăng số phiên bản trong fingerprint mỗi khi đổi cấu hình ABI/zygote.
+- **Loa — PASS:** phát qua TinyALSA `hw:0,0`, 0 underrun trong mọi phiên (gồm hơn 2 phút YouTube), không bụp. PCM đóng khi `standby` để hai chip WSA881x tự ngủ; dừng rồi phát tiếp hoạt động bình thường.
+- **Âm lượng:** đường cong nhạc trên loa được nâng ở quãng thấp, mức tối đa vẫn 0 dB. Gain đọc lại khớp `asound.state` của Debian (`RX7/RX8 = 84`, `PA Volume = 8`).
+- **Khôi phục:** trên Debian, `/root/w737-backup-pre-05a0fc8/` giữ `vendor.img` bản `de34894`, `/root/w737-backup-pre-20b4fad/` giữ bản `29375ac`.
+- **Chưa có:** micro (đang thu im lặng), tai nghe 3.5 mm, Bluetooth HAL.
