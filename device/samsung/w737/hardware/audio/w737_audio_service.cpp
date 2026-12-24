@@ -671,7 +671,23 @@ private:
                                    ? w737::kPlaybackBufferFrames * 1000 / w737::kPlaybackRate
                                    : 20;
         reply->xrunFrames = 0;
-        reply->state = state_;
+        reply->state = aidl_state();
+    }
+
+    void apply(w737::StreamCommand command) {
+        if (playback_) playback_->on_command(command);
+        state_ = w737::next_stream_state(is_input_, state_, command);
+    }
+
+    StreamDescriptor::State aidl_state() const {
+        switch (state_) {
+            case w737::StreamState::kStandby: return StreamDescriptor::State::STANDBY;
+            case w737::StreamState::kIdle: return StreamDescriptor::State::IDLE;
+            case w737::StreamState::kActive: return StreamDescriptor::State::ACTIVE;
+            case w737::StreamState::kPaused: return StreamDescriptor::State::PAUSED;
+            case w737::StreamState::kDraining: return StreamDescriptor::State::DRAINING;
+        }
+        return StreamDescriptor::State::ERROR;
     }
 
     // Sends frames to the speaker. Whatever the device did not take is paced like a null sink.
@@ -711,13 +727,7 @@ private:
                 case Tag::getStatus:
                     break;
                 case Tag::start:
-                    if (state_ == StreamDescriptor::State::STANDBY) {
-                        state_ = StreamDescriptor::State::IDLE;
-                    } else if (state_ == StreamDescriptor::State::PAUSED) {
-                        state_ = StreamDescriptor::State::ACTIVE;
-                    } else if (state_ == StreamDescriptor::State::DRAINING) {
-                        state_ = StreamDescriptor::State::ACTIVE;
-                    }
+                    apply(w737::StreamCommand::kStart);
                     break;
                 case Tag::burst: {
                     const int32_t requested = std::max<int32_t>(0, cmd.get<Tag::burst>());
@@ -761,12 +771,7 @@ private:
                             }
                         }
                     }
-                    if (state_ == StreamDescriptor::State::IDLE ||
-                        state_ == StreamDescriptor::State::PAUSED) {
-                        state_ = StreamDescriptor::State::ACTIVE;
-                    } else if (state_ == StreamDescriptor::State::DRAINING) {
-                        state_ = StreamDescriptor::State::IDLE;
-                    }
+                    apply(w737::StreamCommand::kBurst);
                     break;
                 }
                 case Tag::drain:
@@ -789,15 +794,12 @@ private:
                             playback_->stop();
                         }
                     }
-                    state_ = is_input_ ? StreamDescriptor::State::STANDBY
-                                       : StreamDescriptor::State::IDLE;
+                    apply(w737::StreamCommand::kDrain);
                     break;
                 case Tag::pause:
-                    if (playback_) playback_->stop();
-                    state_ = StreamDescriptor::State::PAUSED;
+                    apply(w737::StreamCommand::kPause);
                     break;
                 case Tag::flush: {
-                    if (playback_) playback_->stop();
                     const size_t avail_r = data_mq_.availableToReadBytes();
                     if (avail_r > 0) {
                         if (scratch.size() < avail_r) {
@@ -807,12 +809,11 @@ private:
                             data_mq_.wake(kFmqNotFull);
                         }
                     }
-                    state_ = StreamDescriptor::State::STANDBY;
+                    apply(w737::StreamCommand::kFlush);
                     break;
                 }
                 case Tag::standby:
-                    if (playback_) playback_->close();
-                    state_ = StreamDescriptor::State::STANDBY;
+                    apply(w737::StreamCommand::kStandby);
                     break;
             }
             fillPositionAndReply(&reply, fmq_bytes);
@@ -834,7 +835,7 @@ private:
     W737Fmq<int8_t> data_mq_;
     std::atomic<bool> stop_{false};
     std::thread worker_;
-    StreamDescriptor::State state_ = StreamDescriptor::State::STANDBY;
+    w737::StreamState state_ = w737::StreamState::kStandby;
     int64_t total_frames_ = 0;
     int64_t presented_frames_ = 0;
     std::unique_ptr<w737::PcmDevice> speaker_;
@@ -1592,6 +1593,7 @@ bool register_vintf_service(const std::shared_ptr<T>& impl, const char* fqname) 
 }  // namespace
 
 int main() {
+    w737::log_logd_status();
     ABinderProcess_setThreadPoolMaxThreadCount(16);
     ABinderProcess_startThreadPool();
 

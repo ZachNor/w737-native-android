@@ -7,6 +7,8 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <string>
 #include <utility>
@@ -22,7 +24,46 @@ inline constexpr int kPlaybackFrameBytes = kPlaybackChannels * 2;
 inline constexpr int kPlaybackPeriodFrames = 960;
 inline constexpr int kPlaybackPeriodCount = 4;
 inline constexpr int kPlaybackBufferFrames = kPlaybackPeriodFrames * kPlaybackPeriodCount;
-inline constexpr int kPlaybackStartFrames = kPlaybackPeriodFrames * 2;
+// Start only with a full buffer. The DSP takes two periods at once when it starts, so starting with
+// two leaves nothing queued and underruns immediately.
+inline constexpr int kPlaybackStartFrames = kPlaybackBufferFrames;
+
+// The states and commands of the AIDL StreamDescriptor that this HAL uses.
+enum class StreamState { kStandby, kIdle, kActive, kPaused, kDraining };
+enum class StreamCommand { kStart, kBurst, kDrain, kPause, kFlush, kStandby };
+
+inline StreamState next_stream_state(bool is_input, StreamState state, StreamCommand command) {
+    switch (command) {
+        case StreamCommand::kStart:
+            if (state == StreamState::kStandby) return StreamState::kIdle;
+            if (state == StreamState::kPaused || state == StreamState::kDraining) {
+                return StreamState::kActive;
+            }
+            return state;
+        case StreamCommand::kBurst:
+            if (state == StreamState::kIdle || state == StreamState::kPaused) {
+                return StreamState::kActive;
+            }
+            return state == StreamState::kDraining ? StreamState::kIdle : state;
+        case StreamCommand::kDrain:
+            return is_input ? StreamState::kStandby : StreamState::kIdle;
+        case StreamCommand::kPause:
+            return StreamState::kPaused;
+        case StreamCommand::kFlush:
+            // An output must report IDLE: only then does the framework send standby, which closes the
+            // PCM. An input goes straight to STANDBY.
+            return is_input ? StreamState::kStandby : StreamState::kIdle;
+        case StreamCommand::kStandby:
+            return StreamState::kStandby;
+    }
+    return state;
+}
+
+// Level of a 16-bit sample peak in dBFS, -96 for silence.
+inline int peak_dbfs(int peak) {
+    if (peak <= 0) return -96;
+    return static_cast<int>(std::lround(20.0 * std::log10(peak / 32768.0)));
+}
 
 // Maps a linear master volume to "RX7/RX8 Digital Volume" (1 dB steps, 0 = -84 dB). Never goes above
 // unity_raw, the level set by the mixer path.
@@ -48,7 +89,11 @@ public:
 };
 
 // Feeds one output stream into a PcmDevice. If the device fails, audio is dropped and the caller
-// paces the stream itself, so audioserver keeps running; the device is retried after a delay.
+// paces the stream itself, so audioserver keeps running.
+//
+// Every PCM restart reconfigures the SLIMbus port while the amplifiers are on, which is a loud pop at
+// any volume. So a second underrun within kXrunWindowMs, or any other failure, closes the PCM and
+// keeps it silent for a time that doubles with each further failure.
 class SpeakerPlayback {
 public:
     using Clock = std::function<int64_t()>;  // monotonic milliseconds
@@ -56,8 +101,11 @@ public:
 
     static constexpr int kWaitMs = 100;
     static constexpr int kStallLimitMs = 500;
-    static constexpr int kMaxRecoveries = 3;
-    static constexpr int64_t kRetryMs = 2000;
+    static constexpr int kMaxEmptyWakeups = 3;
+    static constexpr int64_t kXrunWindowMs = 10'000;
+    static constexpr int64_t kMinMuteMs = 10'000;
+    static constexpr int64_t kMaxMuteMs = 160'000;
+    static constexpr int64_t kStableMs = 60'000;  // playing this long resets the mute time
 
     SpeakerPlayback(PcmDevice* device, Clock clock, Log log)
         : device_(device), clock_(std::move(clock)), log_(std::move(log)) {}
@@ -67,14 +115,17 @@ public:
         if (!ensure_open()) return 0;
         int done = 0;
         int stalled_ms = 0;
-        int recoveries = 0;
+        int empty_wakeups = 0;
         while (done < frames && !stop.load(std::memory_order_acquire)) {
             const int n = device_->write(data + static_cast<size_t>(done) * kPlaybackFrameBytes,
                                          frames - done);
             if (n > 0) {
-                done += std::min(n, frames - done);
+                const int taken = std::min(n, frames - done);
+                update_peak(data + static_cast<size_t>(done) * kPlaybackFrameBytes, taken);
+                done += taken;
+                written_ += taken;
                 stalled_ms = 0;
-                recoveries = 0;
+                empty_wakeups = 0;
                 continue;
             }
             int error = n == 0 ? -EAGAIN : n;
@@ -82,7 +133,7 @@ public:
                 const int ready = device_->wait(kWaitMs);
                 if (ready > 0) {
                     // Counted until the next successful write, so this cannot spin forever.
-                    if (++recoveries > kMaxRecoveries) return fail("no progress", -EIO, done);
+                    if (++empty_wakeups > kMaxEmptyWakeups) return fail("no progress", -EIO, done);
                     continue;
                 }
                 if (ready == 0) {
@@ -95,7 +146,12 @@ public:
             if (error == -EINTR) continue;
             if (error != -EPIPE && error != -ESTRPIPE) return fail("write failed", error, done);
             ++xruns_;
-            if (++recoveries > kMaxRecoveries) return fail("repeated underruns", error, done);
+            const int64_t now = clock_();
+            const bool repeated = last_xrun_ms_ >= 0 && now - last_xrun_ms_ < kXrunWindowMs;
+            last_xrun_ms_ = now;
+            if (repeated) return fail("repeated underruns", error, done);
+            log_("speaker underrun, refilling");
+            // Only prepares the PCM: it starts again once kPlaybackStartFrames are queued.
             const int prepared = device_->prepare();
             if (prepared < 0) return fail("prepare failed", prepared, done);
         }
@@ -118,39 +174,70 @@ public:
         if (open_) device_->stop();
     }
 
+    // Applies the side effect of a command on the PCM. Bursts and drains go through write() and
+    // begin_drain().
+    void on_command(StreamCommand command) {
+        if (command == StreamCommand::kPause || command == StreamCommand::kFlush) stop();
+        if (command == StreamCommand::kStandby) close();
+    }
+
     void close() {
         if (!open_) return;
         device_->stop();
         device_->close();
         open_ = false;
-        if (xruns_ > 0) log_("speaker PCM closed after " + std::to_string(xruns_) + " underruns");
+        // The peak shows whether the software volume really attenuated the samples.
+        log_("speaker PCM closed: " + std::to_string(written_) + " frames, peak " +
+             std::to_string(peak_dbfs(peak_)) + " dBFS, " + std::to_string(xruns_) + " underruns");
         xruns_ = 0;
     }
 
     bool is_open() const { return open_; }
     int xruns() const { return xruns_; }
+    int peak() const { return peak_; }
 
 private:
     bool ensure_open() {
         if (open_) return true;
         const int64_t now = clock_();
-        if (now < retry_at_ms_) return false;
+        if (now < muted_until_ms_) return false;
         std::string error;
         open_ = device_->open(&error);
         if (open_) {
-            log_("speaker PCM open");
+            opened_at_ms_ = now;
+            written_ = 0;
+            peak_ = 0;
+            log_("speaker PCM open: period " + std::to_string(kPlaybackPeriodFrames) + ", buffer " +
+                 std::to_string(kPlaybackBufferFrames) + ", start at " +
+                 std::to_string(kPlaybackStartFrames) + " frames");
         } else {
-            retry_at_ms_ = now + kRetryMs;
             log_("speaker PCM open failed: " + error);
+            mute(now);
         }
         return open_;
     }
 
     int fail(const char* what, int error, int done) {
         log_(std::string("speaker playback: ") + what + " (" + std::to_string(error) + ")");
+        const int64_t now = clock_();
+        if (now - opened_at_ms_ >= kStableMs) mute_ms_ = kMinMuteMs;
         close();
-        retry_at_ms_ = clock_() + kRetryMs;
+        mute(now);
         return done;
+    }
+
+    void mute(int64_t now) {
+        muted_until_ms_ = now + mute_ms_;
+        log_("speaker muted for " + std::to_string(mute_ms_ / 1000) + " s");
+        mute_ms_ = std::min(mute_ms_ * 2, kMaxMuteMs);
+    }
+
+    void update_peak(const int8_t* data, int frames) {
+        for (int i = 0; i < frames * kPlaybackChannels; ++i) {
+            int16_t sample;
+            std::memcpy(&sample, data + static_cast<size_t>(i) * sizeof(sample), sizeof(sample));
+            peak_ = std::max(peak_, std::abs(static_cast<int>(sample)));
+        }
     }
 
     PcmDevice* device_;
@@ -158,7 +245,12 @@ private:
     Log log_;
     bool open_ = false;
     int xruns_ = 0;
-    int64_t retry_at_ms_ = 0;
+    int peak_ = 0;
+    int64_t written_ = 0;
+    int64_t opened_at_ms_ = 0;
+    int64_t last_xrun_ms_ = -1;
+    int64_t muted_until_ms_ = 0;
+    int64_t mute_ms_ = kMinMuteMs;
 };
 
 }  // namespace w737

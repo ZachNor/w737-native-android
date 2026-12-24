@@ -151,6 +151,7 @@ service vendor.audio-hal-aidl /vendor/bin/hw/android.hardware.audio-service.w737
     capabilities BLOCK_SUSPEND
     rlimit rtprio 10 10
     ioprio rt 4
+    stdio_to_kmsg
     seclabel u:r:vendor_init:s0
 
 # Native C++17 SLPI SSC QRTR Sensors HAL Service (AF_QIPCRTR svc 400: LSM6DSM + AK0991x)

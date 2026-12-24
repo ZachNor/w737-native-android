@@ -201,7 +201,7 @@ post-boot)
 		echo "=== asound pcm ==="
 		cat /proc/asound/pcm 2>&1 || true
 		echo "=== dmesg audio ==="
-		dmesg 2>/dev/null | grep -iE 'wsa881|wcd934|soundwire|sdm845|asoc|q6afe|q6asm' | grep -v 'avc:' | tail -n 60 || true
+		dmesg 2>/dev/null | grep -iE 'wsa881|wcd934|soundwire|sdm845|asoc|q6afe|q6asm|w737_audio:' | grep -v 'avc:' | tail -n 60 || true
 		echo "=== iw reg get ==="
 		/system/bin/iw reg get 2>&1 || true
 	} >/mnt/vendor/bootlogs/hw-diag.log 2>&1 || true

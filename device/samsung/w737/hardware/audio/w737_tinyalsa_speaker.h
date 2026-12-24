@@ -9,8 +9,13 @@
 #include <tinyalsa/mixer.h>
 #include <tinyalsa/pcm.h>
 
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
 #include <cerrno>
 #include <charconv>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -21,8 +26,27 @@
 
 namespace w737 {
 
+// Logs to logcat, and to the kernel log through stderr (stdio_to_kmsg in init.w737.rc), because on
+// 20b4fad nothing this service logged ever reached logd.
 inline void log_audio(const std::string& message) {
     __android_log_write(ANDROID_LOG_INFO, "w737_audio", message.c_str());
+    std::fprintf(stderr, "w737_audio: %s\n", message.c_str());
+}
+
+// __android_log_write() reports success even if logd cannot be reached, so check the socket directly.
+inline void log_logd_status() {
+    const int fd = ::socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    int error = fd < 0 ? errno : 0;
+    if (fd >= 0) {
+        sockaddr_un address{};
+        address.sun_family = AF_UNIX;
+        std::strcpy(address.sun_path, "/dev/socket/logdw");
+        if (::connect(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
+            error = errno;
+        }
+        ::close(fd);
+    }
+    log_audio(std::string("service started, logd socket: ") + (error == 0 ? "ok" : strerror(error)));
 }
 
 // Owns the mixer. Nothing is written until the first playback, and then only if every control of the

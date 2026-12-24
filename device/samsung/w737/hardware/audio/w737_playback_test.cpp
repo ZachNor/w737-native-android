@@ -95,7 +95,9 @@ void test_pcm_config() {
     check(w737::kPlaybackPeriodCount >= 2 && w737::kPlaybackPeriodCount <= 8, "2-8 periods");
     const int period_bytes = w737::kPlaybackPeriodFrames * w737::kPlaybackFrameBytes;
     check(period_bytes >= 128 && period_bytes <= 65536, "period size within driver limits");
-    check(w737::kPlaybackStartFrames <= w737::kPlaybackBufferFrames, "playback can start");
+    check(w737::kPlaybackStartFrames == 4 * w737::kPlaybackPeriodFrames &&
+                  w737::kPlaybackStartFrames == w737::kPlaybackBufferFrames,
+          "playback starts with all 4 periods queued");
 }
 
 void test_volume() {
@@ -137,6 +139,11 @@ void test_underrun() {
     check(once.play() == w737::kPlaybackPeriodFrames, "underrun recovers");
     check(once.device.prepares == 1 && once.playback.xruns() == 1, "underrun prepares once");
     check(once.device.played == once.data, "nothing lost after an underrun");
+    check(once.device.starts == 0, "an underrun only refills, it does not force a start");
+    once.now += SpeakerPlayback::kXrunWindowMs;
+    once.device.writes = {-EPIPE};
+    check(once.play() == w737::kPlaybackPeriodFrames && once.playback.is_open(),
+          "a later isolated underrun recovers too");
 
     Fixture poll;
     poll.device.writes = {-EAGAIN};
@@ -147,6 +154,139 @@ void test_underrun() {
     Fixture forever;
     forever.device.default_write = -EPIPE;
     check(forever.play() == 0 && !forever.playback.is_open(), "endless underruns give up");
+    check(forever.device.prepares == 1, "endless underruns restart the PCM once");
+}
+
+// The failure seen on 20b4fad: every write succeeds until the PCM starts, then it underruns again.
+void test_underrun_loop() {
+    Fixture f;
+    const int minutes = 10;
+    for (int i = 0; i < minutes * 60 * 50; ++i) {
+        if (i % 4 == 3) f.device.writes = {-EPIPE};
+        f.play();
+        f.now += 20;
+    }
+    // Mutes of 10, 20, 40, 80, 160, 160... s: each round may open once and restart once.
+    check(f.device.opens <= 8, "an underrun loop is cut off with a growing mute time");
+    check(f.device.prepares <= f.device.opens, "at most one restart per open");
+
+    Fixture mute;
+    mute.device.writes = {-EPIPE, 100, -EPIPE};
+    check(mute.play() == 100 && !mute.playback.is_open(), "a successful write does not reset the guard");
+    mute.now += SpeakerPlayback::kMinMuteMs - 1;
+    check(mute.play() == 0 && mute.device.opens == 1, "silent during the mute time");
+    mute.playback.on_command(w737::StreamCommand::kStandby);
+    check(mute.play() == 0 && mute.device.opens == 1, "standby does not cancel the mute time");
+    mute.now += 1;
+    check(mute.play() == w737::kPlaybackPeriodFrames && mute.device.opens == 2, "plays again afterwards");
+}
+
+// Model of the PCM: starts by itself at a threshold, and the DSP then takes two periods at once.
+class DspModel final : public w737::PcmDevice {
+public:
+    explicit DspModel(int start_frames) : start_frames_(start_frames) {}
+    int starts = 0;
+    int xruns = 0;
+
+    bool open(std::string*) override { return true; }
+    int write(const void*, int frames) override {
+        if (xrun_) return -EPIPE;
+        const int n = std::min(frames, w737::kPlaybackBufferFrames - queued_);
+        if (n == 0) return -EAGAIN;
+        queued_ += n;
+        if (!running_ && queued_ >= start_frames_) {
+            running_ = true;
+            ++starts;
+            take(2 * w737::kPlaybackPeriodFrames);
+        }
+        return n;
+    }
+    int wait(int) override {
+        tick();
+        return xrun_ ? -EPIPE : 1;
+    }
+    int prepare() override {
+        queued_ = 0;
+        running_ = xrun_ = false;
+        return 0;
+    }
+    void start() override { running_ = true; }
+    int queued_frames() override { return queued_; }
+    void stop() override { prepare(); }
+    void close() override { prepare(); }
+    void tick() {
+        if (running_) take(w737::kPlaybackPeriodFrames);
+    }
+
+private:
+    void take(int frames) {
+        queued_ -= frames;
+        if (queued_ <= 0) {
+            queued_ = 0;
+            running_ = false;
+            xrun_ = true;
+            ++xruns;
+        }
+    }
+    int start_frames_;
+    int queued_ = 0;
+    bool running_ = false;
+    bool xrun_ = false;
+};
+
+void test_start_threshold() {
+    const std::vector<int8_t> period(w737::kPlaybackPeriodFrames * w737::kPlaybackFrameBytes);
+    const std::atomic<bool> stop{false};
+    const auto run = [&](DspModel* dsp) {
+        int64_t now = 0;
+        SpeakerPlayback playback(dsp, [&] { return now; }, [](const std::string&) {});
+        for (int i = 0; i < 500; ++i, now += 20) {
+            playback.write(period.data(), w737::kPlaybackPeriodFrames, stop);
+            dsp->tick();
+        }
+    };
+    DspModel fixed(w737::kPlaybackStartFrames);
+    run(&fixed);
+    check(fixed.xruns == 0 && fixed.starts == 1, "a full buffer survives the DSP prefetch");
+    DspModel old(2 * w737::kPlaybackPeriodFrames);
+    run(&old);
+    check(old.xruns == 2, "the old threshold underruns and is then muted");
+}
+
+// What StreamHalAidl::standby() sends to an active output.
+void test_standby_sequence() {
+    using w737::StreamCommand;
+    using w737::StreamState;
+    Fixture f;
+    StreamState state = StreamState::kStandby;
+    const auto send = [&](StreamCommand command) {
+        f.playback.on_command(command);
+        state = w737::next_stream_state(false, state, command);
+        return state;
+    };
+    check(send(StreamCommand::kStart) == StreamState::kIdle, "start");
+    f.play();
+    check(send(StreamCommand::kBurst) == StreamState::kActive, "burst");
+    check(send(StreamCommand::kPause) == StreamState::kPaused, "pause");
+    check(send(StreamCommand::kFlush) == StreamState::kIdle, "flush of an output ends in IDLE");
+    check(f.playback.is_open() && f.device.closes == 0, "flush keeps the PCM open");
+    check(send(StreamCommand::kStandby) == StreamState::kStandby, "standby");
+    check(!f.playback.is_open() && f.device.closes == 1, "standby closes the PCM");
+    check(w737::next_stream_state(true, StreamState::kPaused, StreamCommand::kFlush) ==
+                  StreamState::kStandby, "flush of an input ends in STANDBY");
+    check(w737::next_stream_state(false, StreamState::kActive, StreamCommand::kDrain) ==
+                  StreamState::kIdle, "drain of an output ends in IDLE");
+}
+
+void test_peak() {
+    check(w737::peak_dbfs(0) == -96 && w737::peak_dbfs(32768) == 0, "peak range");
+    check(w737::peak_dbfs(58) == -55, "peak level");
+    Fixture f;
+    std::fill(f.data.begin(), f.data.end(), static_cast<int8_t>(0));
+    f.data[2] = 0x18;
+    f.data[3] = static_cast<int8_t>(0xfc);  // -1000
+    f.play();
+    check(f.playback.peak() == 1000, "peak uses the absolute sample value");
 }
 
 void test_errors() {
@@ -155,7 +295,7 @@ void test_errors() {
     check(missing.play() == 0 && missing.play() == 0, "missing card drops audio");
     check(missing.device.opens == 1, "open is not retried immediately");
     missing.device.open_ok = true;
-    missing.now += SpeakerPlayback::kRetryMs;
+    missing.now += SpeakerPlayback::kMinMuteMs;
     check(missing.play() == w737::kPlaybackPeriodFrames, "open is retried later");
 
     Fixture io_error;
@@ -256,6 +396,10 @@ int main(int argc, char** argv) {
     test_volume();
     test_buffers();
     test_underrun();
+    test_underrun_loop();
+    test_start_threshold();
+    test_standby_sequence();
+    test_peak();
     test_errors();
     test_lifecycle();
     test_mixer_paths(argv[1]);
