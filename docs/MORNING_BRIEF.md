@@ -134,4 +134,42 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\install\install-ph
 - **Chuyển tuyến:** đóng PCM, tắt đường cũ và đọc lại, rồi mới bật đường mới. Nếu tắt lỗi thì im lặng. Âm mà Android muốn phát ra cả hai, như báo thức, chỉ ra loa.
 - **Cần theo dõi:** một lần đóng mic mất 488 ms khi tai nghe mở cùng lúc (thường dưới 60 ms); không kẹt. Khi chuyển tuyến, dòng log `PCM closed` ghi tên đường mới thay vì đường vừa đóng.
 - **Khôi phục:** trên Debian, `/root/w737-backup-pre-3783c54/` giữ `ef5df6d` (bản PASS trước đó), `/root/w737-backup-pre-d0fcef8/` giữ `05a0fc8`, `/root/w737-backup-pre-20b4fad/` giữ `29375ac`. `/root/w737-backup-pre-ef5df6d/` giữ `d0fcef8` (mic lỗi, đừng dùng).
-- **Chưa có:** mic của headset, Bluetooth HAL.
+- **Chưa có ở bản này:** mic của headset, Bluetooth HAL (xem mục 9).
+
+## 9. Trạng Thái Trên Máy Thật: `dced8b2` + `a5cf573` — Bluetooth Chặng 1 PASS (2026-12-24)
+
+**Bản đang chạy:**
+
+| Thành phần | Bản | SHA-256 |
+|---|---|---|
+| `vendor.img` | `dced8b2` (fingerprint `PHASE2A/1`) | `b0e6006039a3a60741d5b13ba3e558474df2c1d38f4501e19cc6200f1e0032bc` |
+| `initramfs` | `a5cf573` | `30d1144cbc216caf645e8f6cc807993262fcf84505a6ffd52db863945559d71a` |
+| Kernel/DTB | `6.12.107-w737-v2-gd8fafa67fbac` | không đổi |
+
+Debian vẫn là mục GRUB mặc định; vào Android 16 bằng one-shot.
+
+- **Bluetooth HAL (`09879b2`) — PASS:** AIDL `IBluetoothHci/default` v1. Dùng MAC gốc từ DPP, lưu bền vững tại `/mnt/vendor/persist/bluetooth/bdaddr`. ACL giới hạn ở 1023 byte. Bật/tắt 10/10 lần sạch.
+- **Thiết bị Bluetooth — PASS:** chuột BLE (HOGP) và tay cầm PS4 DualShock 4 (Classic HID) chạy song song, tự nối lại; ghép được điện thoại Android mà không rớt thiết bị nào. 0 crash, 0 `Frame reassembly failed`.
+- **Mic khi Bluetooth hoạt động — PASS:** `hw:0,1` thu 0 overrun, `close_ms` 159, không có timeout `0x10bcd`.
+- **Chống kẹt boot animation (bắt buộc) — PASS:** tay cầm đã ghép tự nối ở giây 35,4, boot xong ở giây 40,3 (tính từ lúc kernel chạy). MAC giữ nguyên sau reboot.
+- **`tmpfs /dev` (`a5cf573`) — PASS:** `/dev` được bàn giao dạng `tmpfs` như AOSP trước `switch_root`, nên `EventHub` không còn bị `Permission denied` với thiết bị cắm nóng. QEMU CI có thêm lượt boot kiểm tra bước bàn giao này.
+- **Health HAL (`ab401e0`, `dced8b2`) — PASS:** bản trước lấy pin tay cầm (5%) làm pin máy và làm Android tắt nguồn. Nay bỏ qua mọi `power_supply` có `scope=Device`, và `batteryCapacityLevel` luôn là `UNSUPPORTED` để Android tự quyết định theo % pin thật. Đã thử lại với tay cầm 5%: máy không tắt.
+
+**Khôi phục (trên Debian):**
+- `/root/w737-backup-pre-dced8b2/`: `vendor.img` bản `09879b2`. Bản này còn lỗi tắt máy khi nối tay cầm yếu pin.
+- `/root/w737-backup-pre-a5cf573/`: `initramfs` trước `a5cf573`. Bản này còn lỗi quyền của thiết bị cắm nóng.
+- `/root/w737-backup-pre-09879b2/`: `vendor.img` bản `3783c54` (audio có dây PASS, chưa có Bluetooth).
+
+**Còn mở:**
+- **Hạn chót 04/01/2027:** artifact kernel của CI run `50835357437` hết hạn. Sau đó workflow QEMU/initramfs không tải được module; phải lưu bản sao hoặc build lại kernel trước ngày này.
+- Pin máy ở vùng 0–5% chưa thử thực tế.
+- Loa mở lại chậm khoảng 0,35–0,4 giây sau khi nghỉ (ước tính từ log). Có lần mất tiếng 2–3 giây đầu của quảng cáo trong trình duyệt, chưa rõ nguyên nhân; kiểm lại cùng Venus/Codec2.
+- ADB qua mDNS đôi lúc nhận máy muộn sau khi có Wi-Fi, chưa rõ nguyên nhân.
+- SELinux vẫn permissive.
+
+**Việc kế tiếp:**
+1. Đo `logcat` chỉ-đọc 2 phút với APK TikTok và TV360, kết hợp khảo sát nhanh phần cứng **Camera** (`CAMSS`/V4L2) xem kernel hiện tại đã nhận cảm biến tới đâu.
+2. Lưu/ghim lại bộ artifact kernel CI (`50835357437`) trước hạn chót `04/01/2027`.
+3. Các HAL lõi còn lại: Sensors (tự động xoay), Venus/Codec2, Bluetooth Audio Chặng 2 (A2DP/HFP — bắt buộc lặp lại bài test chống kẹt boot animation), và **Camera**.
+4. Các mảng phần cứng mở rộng: Vân tay, Wi-Fi 5 GHz, USB-C/microSD, S Pen, 4G LTE/GPS, Deep Sleep.
+5. Pha khóa nền & tương thích app: SELinux Enforcing (đã gom sơ bộ 61 nhóm `avc: denied`, danh sách chưa đầy đủ), GMS, Widevine L3, Play Integrity; sau khi ổn định mới đảo GRUB mặc định sang Android 16.
