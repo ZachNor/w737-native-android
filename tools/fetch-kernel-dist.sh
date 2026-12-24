@@ -22,7 +22,9 @@ die() {
 lock_value() {
 	local values
 	values="$(sed -n "s/^$1=//p" "$LOCK_FILE")"
-	[ -n "$values" ] && [ "$(wc -l <<<"$values")" -eq 1 ] || die "$LOCK_FILE: expected one $1= line"
+	if [ -z "$values" ] || [ "$(wc -l <<<"$values")" -ne 1 ]; then
+		die "$LOCK_FILE: expected one $1= line"
+	fi
 	printf '%s\n' "$values"
 }
 
@@ -39,7 +41,9 @@ if [ "${1:-}" = "--check-lock" ]; then
 	exit 0
 fi
 
-[ "$#" -eq 1 ] && [ -n "$1" ] || die "usage: fetch-kernel-dist.sh DEST_DIR | --check-lock"
+if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+	die "usage: fetch-kernel-dist.sh DEST_DIR | --check-lock"
+fi
 DEST="$1"
 if [ -e "$DEST" ] && [ -n "$(ls -A -- "$DEST")" ]; then
 	die "$DEST is not empty"
