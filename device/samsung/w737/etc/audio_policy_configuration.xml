@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <!-- Samsung Galaxy Book2 (SM-W737PZ) Audio Policy Configuration -->
-<!-- Locks SLIMbus capture to 48kHz 2ch S16_LE to prevent ADSP CMD_CLOSE (0x10bcd) wedge -->
+<!-- Reference only: with the AIDL HAL, ports, profiles and routes come from w737_audio_service.cpp. -->
+<!-- Both must keep capture at 48 kHz 2ch S16_LE, the only format the SLIMbus route supports. -->
 <audioPolicyConfiguration version="7.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <globalConfiguration speaker_drc_enabled="false" />
 

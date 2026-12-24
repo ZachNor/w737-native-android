@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Samsung Galaxy Book2 (SM-W737PZ / WCD934x + Q6ASM SLIMbus) TinyALSA Mixer Paths -->
 <!-- Translated from the ALSA UCM2 profile Book2/HiFi.conf and the amixer state of Debian v1. -->
-<!-- The Audio HAL applies only the "speaker" path, and only if every control in it exists. -->
+<!-- The Audio HAL applies only the "speaker" and "builtin-mic" paths, each at its first use and only if every control in it exists. -->
 <mixer>
     <!-- Safe default / reset state -->
     <ctl name="SLIMBUS_0_RX Audio Mixer MultiMedia1" value="0" />
@@ -83,6 +83,7 @@
         <ctl name="ADC MUX1" value="DMIC" />
         <ctl name="DMIC MUX0" value="DMIC0" />
         <ctl name="DMIC MUX1" value="DMIC2" />
+        <!-- 84 = 0 dB, so this is +16 dB. The HAL logs clipped samples at every PCM close. -->
         <ctl name="DEC0 Volume" value="100" />
         <ctl name="DEC1 Volume" value="100" />
     </path>
