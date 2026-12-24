@@ -92,13 +92,45 @@ function Get-LatestGreenRunId {
     return [string]$runs[0].databaseId
 }
 
-Write-Host "=== [1/6] Resolving latest GREEN CI artifacts (Kernel + Vendor + Initramfs) ===" -ForegroundColor Cyan
-$KernelRun = Get-LatestGreenRunId -WorkflowFile 'kernel-6.12.yml' -Branch 'main'
+# Downloads the kernel build pinned in kernel-dist.lock (public release, no login) into $Destination.
+function Get-PinnedKernel {
+    param([string]$Destination)
+    $lock = @{}
+    Get-Content (Join-Path $RepoRoot 'kernel-dist.lock') | Where-Object { $_ -match '^([A-Z0-9_]+)=(\S+)$' } | ForEach-Object {
+        if ($lock.ContainsKey($Matches[1])) { throw "kernel-dist.lock: duplicate $($Matches[1])" }
+        $lock[$Matches[1]] = $Matches[2]
+    }
+    foreach ($key in @('KERNEL_RELEASE', 'SHA256', 'URL')) {
+        if (-not $lock.ContainsKey($key)) { throw "kernel-dist.lock: missing $key" }
+    }
+    if ($lock.SHA256 -cnotmatch '^[0-9a-f]{64}$') { throw "kernel-dist.lock: invalid SHA256" }
+    if ($lock.URL -notmatch '^https://\S+\.zip$') { throw "kernel-dist.lock: URL must be an https:// link to a .zip" }
+
+    $zip = "$Destination.zip"
+    New-Item -ItemType Directory -Path (Split-Path -Parent $Destination) -Force | Out-Null
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $ProgressPreference = 'SilentlyContinue'
+    Invoke-WebRequest -UseBasicParsing -Uri $lock.URL -OutFile $zip
+    $actual = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -ne $lock.SHA256) {
+        Remove-Item -Force $zip
+        throw "SHA-256 mismatch for the pinned kernel zip (expected $($lock.SHA256), got $actual)"
+    }
+    Expand-Archive -Path $zip -DestinationPath $Destination
+    Remove-Item -Force $zip
+    if (-not (Test-Path (Join-Path $Destination 'SHA256SUMS'))) { throw "The pinned kernel zip has no SHA256SUMS." }
+    if ((Get-Content (Join-Path $Destination 'SOURCE.txt')) -cnotcontains "KERNEL_RELEASE=$($lock.KERNEL_RELEASE)") {
+        throw "The pinned kernel zip is not kernel $($lock.KERNEL_RELEASE)."
+    }
+    Write-Host "  [OK] Pinned kernel $($lock.KERNEL_RELEASE), zip SHA-256 verified." -ForegroundColor Green
+}
+
+Write-Host "=== [1/6] Resolving latest GREEN CI artifacts (Vendor + Initramfs) ===" -ForegroundColor Cyan
 $VendorRun = Get-LatestGreenRunId -WorkflowFile 'vendor-phase2a.yml' -Branch 'phase2a-alpha'
 $SmokeRun  = Get-LatestGreenRunId -WorkflowFile 'qemu-phase2a-smoke.yml' -Branch 'phase2a-alpha'
 
 if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir }
-New-Item -ItemType Directory -Path (Join-Path $OutDir 'kernel'), (Join-Path $OutDir 'vendor'), (Join-Path $OutDir 'initramfs') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $OutDir 'vendor'), (Join-Path $OutDir 'initramfs') -Force | Out-Null
 
 function Verify-Sha256Sums {
     param([string]$SearchDir, [string]$Label)
@@ -126,9 +158,8 @@ function Verify-Sha256Sums {
     }
 }
 
-Write-Host "=== [2/6] Downloading & verifying CI artifacts locally ===" -ForegroundColor Cyan
-& $GhExe run download $KernelRun --repo $Repo --dir (Join-Path $OutDir 'kernel')
-if ($LASTEXITCODE -ne 0) { throw "Failed downloading kernel artifact." }
+Write-Host "=== [2/6] Downloading & verifying the pinned kernel and CI artifacts locally ===" -ForegroundColor Cyan
+Get-PinnedKernel -Destination (Join-Path $OutDir 'kernel')
 & $GhExe run download $VendorRun --repo $Repo --dir (Join-Path $OutDir 'vendor')
 if ($LASTEXITCODE -ne 0) { throw "Failed downloading vendor artifact." }
 & $GhExe run download $SmokeRun  --repo $Repo --dir (Join-Path $OutDir 'initramfs')

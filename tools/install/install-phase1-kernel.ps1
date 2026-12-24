@@ -4,7 +4,8 @@
     for Samsung Galaxy Book2 (SM-W737PZ).
 
 .DESCRIPTION
-    Downloads the latest GREEN GitHub Actions artifact from workflow 'kernel-6.12.yml',
+    Downloads the kernel build pinned in kernel-dist.lock (or, with -RunId, the artifact of that
+    'kernel-6.12.yml' run),
     verifies SHA256SUMS and PE64 header patching locally via tools/pe/w737-pe-patch.py check,
     verifies grub-editenv round-trip safety on 4096B/sector FAT32 W737A_EFI (HCTL 0:0:0:0 part 5),
     stages the Phase 1 kernel + v2 DTB + modules side-by-side WITHOUT modifying Windows 11
@@ -170,35 +171,62 @@ if ($VerifyOnly) {
     exit 0
 }
 
-$GhExe = Resolve-Tool 'gh' @('C:\Program Files\GitHub CLI\gh.exe')
 $PythonExe = Resolve-Tool 'python' @(
     "$env:LOCALAPPDATA\Python\bin\python.exe",
     "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe",
     "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe"
 )
 
-Write-Host "=== [1/5] Resolving latest GREEN Phase 1 Kernel 6.12.107 artifact from $Repo ===" -ForegroundColor Cyan
-if ([string]::IsNullOrWhiteSpace($RunId)) {
-    $runJson = & $GhExe run list --repo $Repo --workflow kernel-6.12.yml --branch main --status success --limit 1 --json databaseId,headSha,createdAt,url
-    if ($LASTEXITCODE -ne 0) { throw "gh run list failed." }
-    $runs = $runJson | ConvertFrom-Json
-    if (-not $runs -or $runs.Count -eq 0) {
-        throw "No successful kernel-6.12.yml workflow run found on main."
+# Downloads the kernel build pinned in kernel-dist.lock (public release, no login) into $Destination.
+function Get-PinnedKernel {
+    param([string]$Destination)
+    $lock = @{}
+    Get-Content (Join-Path $RepoRoot 'kernel-dist.lock') | Where-Object { $_ -match '^([A-Z0-9_]+)=(\S+)$' } | ForEach-Object {
+        if ($lock.ContainsKey($Matches[1])) { throw "kernel-dist.lock: duplicate $($Matches[1])" }
+        $lock[$Matches[1]] = $Matches[2]
     }
-    $RunId = [string]$runs[0].databaseId
-    Write-Host ("  Using Run #{0} (commit {1}, {2})" -f $RunId, $runs[0].headSha.Substring(0, 7), $runs[0].url) -ForegroundColor Green
+    foreach ($key in @('KERNEL_RELEASE', 'SHA256', 'URL')) {
+        if (-not $lock.ContainsKey($key)) { throw "kernel-dist.lock: missing $key" }
+    }
+    if ($lock.SHA256 -cnotmatch '^[0-9a-f]{64}$') { throw "kernel-dist.lock: invalid SHA256" }
+    if ($lock.URL -notmatch '^https://\S+\.zip$') { throw "kernel-dist.lock: URL must be an https:// link to a .zip" }
+
+    $zip = "$Destination.zip"
+    New-Item -ItemType Directory -Path (Split-Path -Parent $Destination) -Force | Out-Null
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $ProgressPreference = 'SilentlyContinue'
+    Invoke-WebRequest -UseBasicParsing -Uri $lock.URL -OutFile $zip
+    $actual = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -ne $lock.SHA256) {
+        Remove-Item -Force $zip
+        throw "SHA-256 mismatch for the pinned kernel zip (expected $($lock.SHA256), got $actual)"
+    }
+    Expand-Archive -Path $zip -DestinationPath $Destination
+    Remove-Item -Force $zip
+    if (-not (Test-Path (Join-Path $Destination 'SHA256SUMS'))) { throw "The pinned kernel zip has no SHA256SUMS." }
+    if ((Get-Content (Join-Path $Destination 'SOURCE.txt')) -cnotcontains "KERNEL_RELEASE=$($lock.KERNEL_RELEASE)") {
+        throw "The pinned kernel zip is not kernel $($lock.KERNEL_RELEASE)."
+    }
+    Write-Host "  [OK] Pinned kernel $($lock.KERNEL_RELEASE), zip SHA-256 verified." -ForegroundColor Green
 }
 
 if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir }
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 
-Write-Host "=== [2/5] Downloading artifact from Run #$RunId -> $OutDir ===" -ForegroundColor Cyan
-& $GhExe run download $RunId --repo $Repo --dir $OutDir
-if ($LASTEXITCODE -ne 0) { throw "gh run download failed for Run #$RunId." }
-
-$ArtifactDir = Get-ChildItem -Path $OutDir -Directory | Select-Object -First 1
-if (-not $ArtifactDir) { $ArtifactDir = Get-Item $OutDir }
-$WorkDir = $ArtifactDir.FullName
+if ([string]::IsNullOrWhiteSpace($RunId)) {
+    Write-Host "=== [1-2/5] Downloading the pinned kernel -> $OutDir ===" -ForegroundColor Cyan
+    $WorkDir = Join-Path $OutDir 'kernel'
+    Get-PinnedKernel -Destination $WorkDir
+}
+else {
+    Write-Host "=== [1-2/5] Downloading artifact from Run #$RunId (not the pinned kernel) -> $OutDir ===" -ForegroundColor Cyan
+    $GhExe = Resolve-Tool 'gh' @('C:\Program Files\GitHub CLI\gh.exe')
+    & $GhExe run download $RunId --repo $Repo --dir $OutDir
+    if ($LASTEXITCODE -ne 0) { throw "gh run download failed for Run #$RunId." }
+    $ArtifactDir = Get-ChildItem -Path $OutDir -Directory -Filter 'w737-kernel-*' | Select-Object -First 1
+    if (-not $ArtifactDir) { throw "Run #$RunId has no kernel artifact." }
+    $WorkDir = $ArtifactDir.FullName
+}
 
 $ImageEfi = Join-Path $WorkDir 'Image.efi'
 $V2Dtb = Join-Path $WorkDir 'dtbs\sdm850-samsung-w737-v2.dtb'

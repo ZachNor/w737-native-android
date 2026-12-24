@@ -7,6 +7,8 @@ on:
       - 'device/samsung/w737/**'
       - 'tools/phase2a/**'
       - 'tools/fetch-sources.sh'
+      - 'tools/fetch-kernel-dist.sh'
+      - 'kernel-dist.lock'
       - 'sources-vendor.lock'
       - '.github/actions/build-vendor-image/**'
       - '.github/workflows/qemu-phase2a-smoke.yml'
@@ -15,13 +17,15 @@ on:
       - 'device/samsung/w737/**'
       - 'tools/phase2a/**'
       - 'tools/fetch-sources.sh'
+      - 'tools/fetch-kernel-dist.sh'
+      - 'kernel-dist.lock'
       - 'sources-vendor.lock'
       - '.github/actions/build-vendor-image/**'
       - '.github/workflows/qemu-phase2a-smoke.yml'
   workflow_dispatch:
     inputs:
       kernel_run_id:
-        description: 'Optional kernel-6.12.yml run ID (defaults to latest green run on current branch, fallback main)'
+        description: 'Optional kernel-6.12.yml run ID, to test another kernel (default: the build pinned in kernel-dist.lock)'
         required: false
         default: ''
 
@@ -111,6 +115,7 @@ jobs:
             python3 \
             qemu-system-arm \
             shellcheck \
+            unzip \
             zstd
 
       - name: ShellCheck smoke-test scripts
@@ -124,28 +129,22 @@ jobs:
           name: w737-vendor-smoke-${{ github.run_id }}
           path: build/vendor-dist
 
-      - name: Download latest GREEN Phase 1 Kernel 6.12.107 artifact
+      - name: Fetch the kernel build (pinned in kernel-dist.lock unless a run ID is given)
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_RUN_ID: ${{ github.event.inputs.kernel_run_id }}
         run: |
-          RUN_ID="${INPUT_RUN_ID}"
-          if [ -z "$RUN_ID" ] && [ -n "${GITHUB_REF_NAME:-}" ]; then
-            RUN_ID="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow kernel-6.12.yml --branch "${GITHUB_REF_NAME}" --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
-          fi
-          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
-            RUN_ID="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow kernel-6.12.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
-          fi
-          test -n "$RUN_ID" && test "$RUN_ID" != "null"
-          echo "Using Kernel 6.12.107 artifact from Run #${RUN_ID}"
-          mkdir -p build/kdist
-          gh run download "$RUN_ID" --repo "${GITHUB_REPOSITORY}" --dir build/kdist
-          SUB="$(find build/kdist -mindepth 1 -maxdepth 1 -type d | head -n 1 || true)"
-          if [ -n "$SUB" ] && [ -f "$SUB/Image.efi" ]; then
-            echo "KDIST_DIR=$SUB" >> "$GITHUB_ENV"
+          KDIST_DIR="build/kdist"
+          if [ -z "$INPUT_RUN_ID" ]; then
+            bash tools/fetch-kernel-dist.sh "$KDIST_DIR"
           else
-            echo "KDIST_DIR=build/kdist" >> "$GITHUB_ENV"
+            echo "Using the kernel-6.12.yml artifact of run #${INPUT_RUN_ID} instead of the pinned build"
+            gh run download "$INPUT_RUN_ID" --repo "${GITHUB_REPOSITORY}" --pattern 'w737-kernel-*' --dir "build/kdist-run"
+            KDIST_DIR="$(find "build/kdist-run" -mindepth 1 -maxdepth 1 -type d -name 'w737-kernel-*' | head -n 1)"
+            (cd "$KDIST_DIR" && sha256sum --check --strict --quiet SHA256SUMS)
           fi
+          cat "$KDIST_DIR/SOURCE.txt"
+          echo "KDIST_DIR=$KDIST_DIR" >> "$GITHUB_ENV"
 
       - name: Build Android 16 UEFI first-stage initramfs (ARM64)
         run: bash tools/phase2a/build-android-initramfs.sh "$KDIST_DIR/modules.tar.zst" out/qemu-smoke/initramfs-android16-w737.cpio.gz

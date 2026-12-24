@@ -5,11 +5,13 @@ on:
     branches: [main, master]
     paths:
       - 'tools/rescue/**'
+      - 'tools/fetch-kernel-dist.sh'
+      - 'kernel-dist.lock'
       - '.github/workflows/rescue-usb.yml'
   workflow_dispatch:
     inputs:
       kernel_run_id:
-        description: 'Optional kernel-6.12.yml run ID (defaults to latest green run on main)'
+        description: 'Optional kernel-6.12.yml run ID, to test another kernel (default: the build pinned in kernel-dist.lock)'
         required: false
         default: ''
 
@@ -46,31 +48,28 @@ jobs:
             mtools \
             zstd \
             python3 \
-            shellcheck
+            shellcheck \
+            unzip
 
       - name: ShellCheck rescue USB builder script
         run: shellcheck -x -P SCRIPTDIR -s bash tools/rescue/*.sh
 
-      - name: Resolve & download latest GREEN Phase 1 Kernel 6.12.107 artifact
+      - name: Fetch the kernel build (pinned in kernel-dist.lock unless a run ID is given)
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_RUN_ID: ${{ github.event.inputs.kernel_run_id }}
         run: |
-          RUN_ID="${INPUT_RUN_ID}"
-          if [ -z "$RUN_ID" ]; then
-            RUN_ID="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow kernel-6.12.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
-          fi
-          test -n "$RUN_ID" && test "$RUN_ID" != "null"
-          echo "Downloading kernel-6.12.yml artifact from Run #${RUN_ID}..."
-          mkdir -p "$RUNNER_TEMP/kdist"
-          gh run download "$RUN_ID" --repo "${GITHUB_REPOSITORY}" --dir "$RUNNER_TEMP/kdist"
-          # Unwrap single artifact subdirectory if present
-          SUB="$(find "$RUNNER_TEMP/kdist" -mindepth 1 -maxdepth 1 -type d | head -n 1 || true)"
-          if [ -n "$SUB" ] && [ -f "$SUB/Image.efi" ]; then
-            echo "KDIST_DIR=$SUB" >> "$GITHUB_ENV"
+          KDIST_DIR="$RUNNER_TEMP/kdist"
+          if [ -z "$INPUT_RUN_ID" ]; then
+            bash tools/fetch-kernel-dist.sh "$KDIST_DIR"
           else
-            echo "KDIST_DIR=$RUNNER_TEMP/kdist" >> "$GITHUB_ENV"
+            echo "Using the kernel-6.12.yml artifact of run #${INPUT_RUN_ID} instead of the pinned build"
+            gh run download "$INPUT_RUN_ID" --repo "${GITHUB_REPOSITORY}" --pattern 'w737-kernel-*' --dir "$RUNNER_TEMP/kdist-run"
+            KDIST_DIR="$(find "$RUNNER_TEMP/kdist-run" -mindepth 1 -maxdepth 1 -type d -name 'w737-kernel-*' | head -n 1)"
+            (cd "$KDIST_DIR" && sha256sum --check --strict --quiet SHA256SUMS)
           fi
+          cat "$KDIST_DIR/SOURCE.txt"
+          echo "KDIST_DIR=$KDIST_DIR" >> "$GITHUB_ENV"
 
       - name: Build blob-free Debian ARM64 Rescue USB image with Linux 6.12.107
         run: sudo bash tools/rescue/build-rescue-usb.sh "$KDIST_DIR" out/rescue-usb
