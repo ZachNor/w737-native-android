@@ -140,6 +140,7 @@ for bin64 in \
 	"$STAGE/bin/qrtr-ns" \
 	"$STAGE/bin/rmtfs" \
 	"$STAGE/bin/tqftpserv" \
+	"$STAGE/bin/hw/wpa_supplicant" \
 	"$STAGE/lib64/libhexagonrpc.so" \
 	"$STAGE/bin/hexagonrpcd"; do
 	[ -f "$bin64" ] || die "Expected AArch64 ELF missing: $bin64"
@@ -324,6 +325,7 @@ for sef in \
 	install -m 0644 "$DEV_DIR/etc/selinux/$sef" "$STAGE/etc/selinux/$sef"
 done
 install -m 0644 "$DEV_DIR/etc/wifi/wpa_supplicant.conf" "$STAGE/etc/wifi/wpa_supplicant.conf"
+install -m 0644 "$DEV_DIR/etc/wifi/wpa_supplicant_overlay.conf" "$STAGE/etc/wifi/wpa_supplicant_overlay.conf"
 for perm_xml in "$DEV_DIR"/etc/permissions/*.xml; do
 	[ -f "$perm_xml" ] || die "No permission XML files found under $DEV_DIR/etc/permissions"
 	install -m 0644 "$perm_xml" "$STAGE/etc/permissions/$(basename "$perm_xml")"
@@ -409,6 +411,22 @@ for idc_name in ("Vendor_06cb_Product_5810.idc", "Vendor_2d1f_Product_005d.idc")
     for req in ("device.internal = 1", "touch.deviceType = touchScreen", "touch.orientationAware = 1"):
         assert req in idc_txt, f"Missing '{req}' in {idc_name}"
 print("  [IDC OK] Both touch (06CB:5810) and Wacom W9013 (2D1F:005D) enforce Native Android 16 Palm Rejection")
+
+supp = [
+    hal for hal in ET.parse(stage / "etc/vintf/manifest.xml").getroot().findall("hal")
+    if hal.findtext("name") == "android.hardware.wifi.supplicant"
+]
+assert len(supp) == 1 and supp[0].get("format") == "aidl", "manifest.xml must declare one AIDL wifi.supplicant HAL"
+assert supp[0].findtext("version") == "4", "wifi.supplicant must be declared as V4 (the version it is compiled against)"
+assert supp[0].findtext("fqname") == "ISupplicant/default", "wifi.supplicant must declare ISupplicant/default"
+wpa_bin = (stage / "bin/hw/wpa_supplicant").read_bytes()
+assert b"b6b6f91847316363ec67aa204f584aa141692277" in wpa_bin, "wpa_supplicant lacks the frozen ISupplicant V4 hash"
+assert "interface aidl android.hardware.wifi.supplicant.ISupplicant/default" in (
+    stage / "etc/init/init.w737.rc"
+).read_text(encoding="utf-8"), "init.w737.rc must register the wpa_supplicant AIDL interface"
+for wconf in ("wpa_supplicant.conf", "wpa_supplicant_overlay.conf"):
+    assert (stage / "etc/wifi" / wconf).is_file(), f"Missing /vendor/etc/wifi/{wconf}"
+print("  [WIFI OK] wpa_supplicant ISupplicant V4 binary, configs, init service and VINTF entry agree")
 
 wifi_perm = stage / "etc/permissions/android.hardware.wifi.xml"
 assert wifi_perm.is_file(), "Missing /vendor/etc/permissions/android.hardware.wifi.xml"

@@ -18,8 +18,10 @@ kmsg-log)
 
 logcat-log)
 	mkdir -p /mnt/vendor/bootlogs
+	rm -f /mnt/vendor/bootlogs/logcat.log.*
 	: >/mnt/vendor/bootlogs/logcat.log
-	exec /system/bin/logcat -b all -v threadtime -f /mnt/vendor/bootlogs/logcat.log
+	# Rotate at 4 MiB and keep 3 old files: at most ~16 MiB per boot
+	exec /system/bin/logcat -b all -v threadtime -r 4096 -n 3 -f /mnt/vendor/bootlogs/logcat.log
 	;;
 
 dmesg-snap)
@@ -46,6 +48,24 @@ boot)
 			printf 'on' >"$d" 2>/dev/null || true
 		fi
 	done
+
+	# The modem needs rmtfs (QMI 14) and tqftpserv (4096) while it boots: wait up to 15 s for both
+	i=0
+	modem_deps=0
+	while [ "$i" -lt 15 ]; do
+		svcs="$(LD_LIBRARY_PATH="/vendor/lib64" timeout 2 /vendor/bin/qrtr-lookup 2>/dev/null | awk '{print $1}')"
+		if printf '%s\n' "$svcs" | grep -qx 14 && printf '%s\n' "$svcs" | grep -qx 4096; then
+			modem_deps=1
+			break
+		fi
+		i=$((i + 1))
+		sleep 1
+	done
+	if [ "$modem_deps" -ne 1 ]; then
+		echo "w737-boot-tune: rmtfs/tqftpserv not on QRTR after 15s, MSS not started" >/dev/kmsg
+		exit 1
+	fi
+	echo "w737-boot-tune: rmtfs+tqftpserv on QRTR after ${i}s, starting MSS" >/dev/kmsg
 
 	# Start Qualcomm MSS remoteproc (4080000.remoteproc) for WCN3990 Wi-Fi if stopped
 	for r in /sys/class/remoteproc/remoteproc*; do
@@ -167,7 +187,13 @@ post-boot)
 		LD_LIBRARY_PATH="/vendor/lib64" /vendor/bin/qrtr-lookup 2>&1 || true
 		echo "=== wifi/modem daemons ==="
 		# shellcheck disable=SC2009
-		ps -A 2>/dev/null | grep -E 'qrtr|rmtfs|tqftpserv|wificond|hexagonrpcd' || true
+		ps -A 2>/dev/null | grep -E 'qrtr|rmtfs|tqftpserv|wificond|hexagonrpcd|wpa_supplicant|pd-mapper' || true
+		echo "=== wlan0 ==="
+		ip link show wlan0 2>&1 || true
+		echo "=== tqftpserv readwrite dir ==="
+		ls -la /data/vendor/tmp/tqftpserv 2>&1 || true
+		echo "=== dmesg wifi/modem ==="
+		dmesg 2>/dev/null | grep -iE 'ath10k|wlfw|tqftp|rmtfs|pd_mapper|4080000|w737-boot-tune:' | grep -v 'avc:' | tail -n 80 || true
 		echo "=== rmtfs by-name ==="
 		ls -la /dev/w737-rmtfs-by-name /dev/block/by-name 2>&1 || true
 	} >/mnt/vendor/bootlogs/hw-diag.log 2>&1 || true

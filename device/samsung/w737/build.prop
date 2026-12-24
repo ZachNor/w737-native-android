@@ -29,6 +29,9 @@ ro.opengles.version=196610
 # Native Android 16 S Pen Stylus UX (paired with Vendor_06cb_Product_5810 & Vendor_2d1f_Product_005d IDCs)
 persist.debug.input.force_enable_stylus_pointer_icon=true
 
+# Wi-Fi (WCN3990 ath10k_snoc)
+wifi.interface=wlan0
+
 # Audio (single-stage volume, WCD934x 25 steps)
 ro.config.media_vol_steps=25
 

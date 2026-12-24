@@ -38,6 +38,12 @@
         <fqname>IAllocator/default</fqname>
     </hal>
 
+    <hal format="aidl">
+        <name>android.hardware.wifi.supplicant</name>
+        <version>4</version>
+        <fqname>ISupplicant/default</fqname>
+    </hal>
+
     <hal format="native">
         <name>mapper</name>
         <version>5.0</version>
@@ -51,6 +57,5 @@
          android.hardware.power (IPower/default v5)
          android.hardware.camera.provider (ICameraProvider/libcamera/0 v3)
          android.hardware.media.c2 (IComponentStore/v4l2 v1)
-         android.hardware.bluetooth (IBluetoothHci/default v1)
-         android.hardware.wifi.supplicant (ISupplicant/default v3) -->
+         android.hardware.bluetooth (IBluetoothHci/default v1) -->
 </manifest>

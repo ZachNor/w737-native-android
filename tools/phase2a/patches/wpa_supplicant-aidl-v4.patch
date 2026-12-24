@@ -1,0 +1,17 @@
+Build the AIDL service against the frozen ISupplicant V4 interface.
+
+ISupplicant.setCurrentUserIdentity() exists only in the unfrozen V5 interface. The GSI's
+compatibility matrix for FCM 202504 accepts V3-V4, so this service must be V4. The method stays
+as an ordinary member that nothing calls; it just no longer overrides a V4 interface method.
+
+--- a/wpa_supplicant/aidl/vendor/supplicant.h
++++ b/wpa_supplicant/aidl/vendor/supplicant.h
+@@ -73,7 +73,7 @@
+ 	::ndk::ScopedAStatus isDebugShowKeysEnabled(bool* _aidl_return) override;
+ 	::ndk::ScopedAStatus setConcurrencyPriority(IfaceType in_type) override;
+ 	::ndk::ScopedAStatus terminate() override;
+-	::ndk::ScopedAStatus setCurrentUserIdentity(int32_t in_userId) override;
++	::ndk::ScopedAStatus setCurrentUserIdentity(int32_t in_userId);
+ 
+ private:
+ 	// Corresponding worker functions for the AIDL methods.

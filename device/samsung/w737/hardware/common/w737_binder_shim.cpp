@@ -92,6 +92,29 @@ void ABinderProcess_joinThreadPool(void) {
     }
 }
 
+binder_status_t ABinderProcess_setupPolling(int* fd) {
+    using Fn = binder_status_t (*)(int*);
+    static Fn fn = []() -> Fn {
+        void* h = get_binder_ndk_handle();
+        return h ? reinterpret_cast<Fn>(::dlsym(h, "ABinderProcess_setupPolling")) : nullptr;
+    }();
+    if (!fn) {
+        *fd = -1;
+        return STATUS_UNKNOWN_ERROR;
+    }
+    return fn(fd);
+}
+
+binder_status_t ABinderProcess_handlePolledCommands(void) {
+    using Fn = binder_status_t (*)(void);
+    static Fn fn = []() -> Fn {
+        void* h = get_binder_ndk_handle();
+        return h ? reinterpret_cast<Fn>(::dlsym(h, "ABinderProcess_handlePolledCommands"))
+                 : nullptr;
+    }();
+    return fn ? fn() : STATUS_UNKNOWN_ERROR;
+}
+
 void AParcel_markSensitive(const AParcel* parcel) {
     using Fn = void (*)(const AParcel*);
     static Fn fn = []() -> Fn {

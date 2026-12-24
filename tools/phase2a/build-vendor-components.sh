@@ -6,6 +6,7 @@
 #   - libcamera 0.7.2 Android Camera HAL v3 (simple + softISP + static deps)
 #   - linux-msm qrtr 1.2 + rmtfs 1.3 + tqftpserv 1.3
 #   - linux-msm hexagonrpc 0.5.0 (libhexagonrpc + hexagonrpcd)
+#   - wpa_supplicant (LineageOS 23.2, AIDL ISupplicant V4) via build-wpa-supplicant.sh
 #
 # Usage:
 #   bash tools/phase2a/build-vendor-components.sh <NDK_ROOT> <API_LEVEL> <SOURCES_DIR> <STAGE_DIR> <WORK_DIR>
@@ -772,6 +773,8 @@ if [ -x "$HOST_AIDL" ] && "$HOST_AIDL" --help 2>&1 | grep -q 'ndk'; then
 	gen_pkg_host "$AIDL_GEN" android/hardware/gatekeeper 1
 	gen_pkg_host "$AIDL_GEN" android/hardware/health 3 3bab6273a5491102b29c9d7a1f0efa749533f46d
 	gen_pkg_host "$AIDL_GEN" android/hardware/light 2 c8b1e8ebb88c57dcb2c350a8d9b722e77dd864c8
+	gen_pkg_host "$AIDL_GEN" android/hardware/wifi/common 2 44fb0463d3472a4652918312515607dca49fce56
+	gen_pkg_host "$AIDL_GEN" android/hardware/wifi/supplicant 4 b6b6f91847316363ec67aa204f584aa141692277
 	gen_pkg_host "$AIDL_GEN" android/hardware/common/fmq 1
 	gen_pkg_host "$AIDL_GEN" android/media/audio/common 4 af71e6ae2c6861fc2b09bb477e7285e6777cd41c
 	gen_pkg_host "$AIDL_GEN" android/media/audio/eraser 1 d0f24b98624bc07be92c5dc38302f967c522ff14
@@ -831,6 +834,8 @@ else
 			gen_pkg android/hardware/gatekeeper 1
 			gen_pkg android/hardware/health 3
 			gen_pkg android/hardware/light 2
+			gen_pkg android/hardware/wifi/common 2
+			gen_pkg android/hardware/wifi/supplicant 4
 			gen_pkg android/hardware/common/fmq 1
 			gen_pkg android/media/audio/common 4
 			gen_pkg android/media/audio/eraser 1
@@ -935,12 +940,17 @@ while IFS= read -r f; do AUDIO_AIDL_SRCS+=("$f"); done < <(find \
 	"$AIDL_GEN/src/android/media/audio/eraser" \
 	"$AIDL_GEN/src/android/hardware/audio" \
 	-name '*.cpp' | sort)
+WIFI_AIDL_SRCS=()
+while IFS= read -r f; do WIFI_AIDL_SRCS+=("$f"); done < <(find \
+	"$AIDL_GEN/src/android/hardware/wifi" \
+	-name '*.cpp' | sort)
 
 build_aidl_lib "$WORK_DIR/libw737_keymint_aidl.a" "$WORK_DIR/obj-km-aidl" "${KEYMINT_AIDL_SRCS[@]}"
 build_aidl_lib "$WORK_DIR/libw737_gfx_aidl.a" "$WORK_DIR/obj-gfx-aidl" "${COMMON_AIDL_SRCS[@]}" "${GRAPHICS_AIDL_SRCS[@]}"
 build_aidl_lib "$WORK_DIR/libw737_health_aidl.a" "$WORK_DIR/obj-health-aidl" "${HEALTH_AIDL_SRCS[@]}"
 build_aidl_lib "$WORK_DIR/libw737_light_aidl.a" "$WORK_DIR/obj-light-aidl" "${LIGHT_AIDL_SRCS[@]}"
 build_aidl_lib "$WORK_DIR/libw737_audio_aidl.a" "$WORK_DIR/obj-audio-aidl" "${AUDIO_AIDL_SRCS[@]}"
+build_aidl_lib "$WORK_DIR/libw737_wifi_aidl.a" "$WORK_DIR/obj-wifi-aidl" "${WIFI_AIDL_SRCS[@]}"
 
 # 8a. Software AIDL KeyMint V4 + SecureClock V1 + SharedSecret V1 + Gatekeeper V1
 "$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
@@ -1012,6 +1022,9 @@ normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.lights-aidl-servic
 	-o "$STAGE_DIR/bin/hw/android.hardware.audio-service.w737"
 "$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/android.hardware.audio-service.w737" 2>/dev/null || true
 normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.audio-service.w737"
+
+# 8b4. wpa_supplicant with the AIDL ISupplicant V4 control interface
+bash "$SCRIPT_DIR/build-wpa-supplicant.sh" "$NDK_BIN" "$API_LEVEL" "$SOURCES_DIR" "$STAGE_DIR" "$WORK_DIR"
 
 # 8c. Native Stable-C IMapper V5 SP-HAL (64-bit & 32-bit, zero binder/cutils deps)
 "$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIC -shared -static-libstdc++ \
@@ -1230,9 +1243,9 @@ for clib in libc++.so libbase.so libui.so android.hardware.graphics.composer3-V4
 done
 
 rm -rf "$AIDL_GEN" "$AIDL_HWC3" "$HWC3_COMPAT_OUT" "$AOSPLESS_INC" \
-	"$WORK_DIR/obj-km-aidl" "$WORK_DIR/obj-gfx-aidl" "$WORK_DIR/obj-health-aidl" "$WORK_DIR/obj-light-aidl" "$WORK_DIR/obj-audio-aidl" \
+	"$WORK_DIR/obj-km-aidl" "$WORK_DIR/obj-gfx-aidl" "$WORK_DIR/obj-health-aidl" "$WORK_DIR/obj-light-aidl" "$WORK_DIR/obj-audio-aidl" "$WORK_DIR/obj-wifi-aidl" \
 	"$WORK_DIR/libw737_keymint_aidl.a" "$WORK_DIR/libw737_gfx_aidl.a" \
-	"$WORK_DIR/libw737_health_aidl.a" "$WORK_DIR/libw737_light_aidl.a" "$WORK_DIR/libw737_audio_aidl.a" \
+	"$WORK_DIR/libw737_health_aidl.a" "$WORK_DIR/libw737_light_aidl.a" "$WORK_DIR/libw737_audio_aidl.a" "$WORK_DIR/libw737_wifi_aidl.a" \
 	"$WORK_DIR/w737_binder_shim.o" "$WORK_DIR/libw737_binder_shim.a"
 
 printf 'build-vendor-components: OK\n'
