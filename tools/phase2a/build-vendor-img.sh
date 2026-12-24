@@ -47,10 +47,12 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/light/w737_light_ser
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/sensors/w737_sensors_service.cpp" -o "$WORK/host-sensors-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/camera/w737_camera_vcm_ctl.cpp" -o "$WORK/host-vcm-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_volume_groups_test.cpp" -o "$WORK/host-volume-groups-test"
+g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_playback_test.cpp" -o "$WORK/host-playback-test"
 "$WORK/host-light-test" --self-test
 "$WORK/host-sensors-test" --self-test
 "$WORK/host-vcm-test" --self-test
 "$WORK/host-volume-groups-test"
+"$WORK/host-playback-test" "$DEV_DIR/etc/mixer_paths_w737.xml"
 
 printf '=== [3/8] Cross-compiling W737 native ARM64/ARM32 Bionic HALs ===\n'
 make -C "$DEV_DIR/hardware" \

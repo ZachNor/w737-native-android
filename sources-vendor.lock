@@ -17,3 +17,4 @@ openssl-3.5.0.tar.gz 344d0a79f1a9b08029b0744e2cc401a43f9c90acd1044d09a530b4885a8
 zlib-1.3.1.tar.gz 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23 https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz
 libnl-3.11.0.tar.gz 2a56e1edefa3e68a7c00879496736fdbf62fc94ed3232c0baba127ecfa76874d https://github.com/thom311/libnl/releases/download/libnl3_11_0/libnl-3.11.0.tar.gz
 wpa_supplicant_8-bf7826dac3.tar.gz f3c330aea8e3c519f0570c2b9d6c3707b3661397fb272ebca92cfdba3fbe6818 https://github.com/LineageOS/android_external_wpa_supplicant_8/archive/bf7826dac312fb055c19ca7e638ba2e908cd97f8.tar.gz
+tinyalsa-2.0.0.tar.gz 573ae0b2d3480851c1d2a12503ead2beea27f92d44ed47b74b553ba947994ef1 https://github.com/tinyalsa/tinyalsa/archive/refs/tags/v2.0.0.tar.gz

@@ -4,6 +4,8 @@
 // android.hardware.audio.effect.IFactory/default with memfd-backed FMQ streams so
 // audioserver, AudioFlinger, and AudioService start cleanly without HIDL.
 
+#include "w737_playback.h"
+#include "w737_tinyalsa_speaker.h"
 #include "w737_volume_groups.h"
 
 #include <aidl/android/hardware/audio/common/AudioOffloadMetadata.h>
@@ -591,13 +593,20 @@ class W737StreamWorker {
 public:
     W737StreamWorker(bool is_input, int32_t sample_rate, int32_t frame_size_bytes,
                      int64_t buffer_frames, int32_t port_config_id,
-                     std::function<void(int32_t)> on_close)
+                     std::function<void(int32_t)> on_close,
+                     std::unique_ptr<w737::PcmDevice> speaker = nullptr)
         : is_input_(is_input),
           sample_rate_(sample_rate > 0 ? sample_rate : 48000),
           frame_size_bytes_(frame_size_bytes > 0 ? frame_size_bytes : 4),
           buffer_frames_(buffer_frames > 0 ? buffer_frames : 960),
           port_config_id_(port_config_id),
-          on_close_(std::move(on_close)) {}
+          on_close_(std::move(on_close)),
+          speaker_(std::move(speaker)) {
+        if (speaker_) {
+            playback_ = std::make_unique<w737::SpeakerPlayback>(
+                    speaker_.get(), [] { return monotonic_now_ns() / 1'000'000; }, w737::log_audio);
+        }
+    }
 
     ~W737StreamWorker() { shutdown(); }
 
@@ -625,7 +634,10 @@ public:
         out_desc->bufferSizeFrames = buffer_frames_;
         out_desc->audio.set<StreamDescriptor::AudioBuffer::Tag::fmq>(std::move(audio_desc));
 
-        worker_ = std::thread(&W737StreamWorker::loop, this);
+        worker_ = std::thread([this] {
+            loop();
+            if (playback_) playback_->close();
+        });
         return true;
     }
 
@@ -648,21 +660,33 @@ private:
         reply->status = 0;
         reply->fmqByteCount = fmq_bytes;
         const int64_t now_ns = monotonic_now_ns();
-        reply->observable.frames = total_frames_;
+        // Frames still queued in the PCM have not been heard yet. Never report going backwards.
+        const int64_t queued = playback_ ? playback_->queued_frames() : 0;
+        presented_frames_ = std::max(presented_frames_, total_frames_ - queued);
+        reply->observable.frames = presented_frames_;
         reply->observable.timeNs = now_ns;
-        reply->hardware.frames = total_frames_;
+        reply->hardware.frames = presented_frames_;
         reply->hardware.timeNs = now_ns;
-        reply->latencyMs = 20;
+        reply->latencyMs = playback_ && playback_->is_open()
+                                   ? w737::kPlaybackBufferFrames * 1000 / w737::kPlaybackRate
+                                   : 20;
         reply->xrunFrames = 0;
         reply->state = state_;
     }
 
-    void paceFrames(int64_t frames) {
+    // Sends frames to the speaker. Whatever the device did not take is paced like a null sink.
+    void playFrames(const int8_t* data, int64_t frames) {
+        const int played =
+                playback_ ? playback_->write(data, static_cast<int>(frames), stop_) : 0;
+        paceFrames(frames - played);
+    }
+
+    void paceFrames(int64_t frames, int64_t max_us = 40'000) {
         if (frames <= 0) {
             return;
         }
         int64_t us = (frames * 1'000'000LL) / sample_rate_;
-        us = std::clamp<int64_t>(us, 1000, 40'000);
+        us = std::clamp<int64_t>(us, 1000, max_us);
         int64_t waited = 0;
         while (waited < us && !stop_.load(std::memory_order_acquire)) {
             const int64_t chunk = std::min<int64_t>(4000, us - waited);
@@ -733,7 +757,7 @@ private:
                                 const int64_t frames =
                                         static_cast<int64_t>(to_read / static_cast<size_t>(frame_size_bytes_));
                                 total_frames_ += frames;
-                                paceFrames(frames);
+                                playFrames(scratch.data(), frames);
                             }
                         }
                     }
@@ -754,18 +778,26 @@ private:
                             }
                             if (data_mq_.read(scratch.data(), avail_r)) {
                                 data_mq_.wake(kFmqNotFull);
-                                total_frames_ += static_cast<int64_t>(
+                                const int64_t frames = static_cast<int64_t>(
                                         avail_r / static_cast<size_t>(frame_size_bytes_));
+                                total_frames_ += frames;
+                                if (playback_) playFrames(scratch.data(), frames);
                             }
+                        }
+                        if (playback_) {
+                            paceFrames(playback_->begin_drain(), 100'000);
+                            playback_->stop();
                         }
                     }
                     state_ = is_input_ ? StreamDescriptor::State::STANDBY
                                        : StreamDescriptor::State::IDLE;
                     break;
                 case Tag::pause:
+                    if (playback_) playback_->stop();
                     state_ = StreamDescriptor::State::PAUSED;
                     break;
                 case Tag::flush: {
+                    if (playback_) playback_->stop();
                     const size_t avail_r = data_mq_.availableToReadBytes();
                     if (avail_r > 0) {
                         if (scratch.size() < avail_r) {
@@ -779,6 +811,7 @@ private:
                     break;
                 }
                 case Tag::standby:
+                    if (playback_) playback_->close();
                     state_ = StreamDescriptor::State::STANDBY;
                     break;
             }
@@ -803,6 +836,9 @@ private:
     std::thread worker_;
     StreamDescriptor::State state_ = StreamDescriptor::State::STANDBY;
     int64_t total_frames_ = 0;
+    int64_t presented_frames_ = 0;
+    std::unique_ptr<w737::PcmDevice> speaker_;
+    std::unique_ptr<w737::SpeakerPlayback> playback_;
 };
 
 class W737StreamOut final : public BnStreamOut {
@@ -830,13 +866,13 @@ public:
         return ndk::ScopedAStatus::ok();
     }
 
-    ndk::ScopedAStatus getHwVolume(std::vector<float>* _aidl_return) override {
-        _aidl_return->assign(2, 1.0f);
-        return ndk::ScopedAStatus::ok();
+    // Stream volume is applied in software by AudioFlinger.
+    ndk::ScopedAStatus getHwVolume(std::vector<float>*) override {
+        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
     }
 
     ndk::ScopedAStatus setHwVolume(const std::vector<float>&) override {
-        return ndk::ScopedAStatus::ok();
+        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
     }
 
     ndk::ScopedAStatus getAudioDescriptionMixLevel(float* _aidl_return) override {
@@ -965,6 +1001,16 @@ AudioProfile make_pcm16_profile() {
             AudioChannelLayout::make<AudioChannelLayout::Tag::layoutMask>(
                     AudioChannelLayout::LAYOUT_STEREO));
     prof.sampleRates = {8000, 11025, 16000, 32000, 44100, 48000};
+    return prof;
+}
+
+// The only format q6asm-dai accepts that the speaker route has been verified with.
+AudioProfile make_speaker_profile() {
+    AudioProfile prof{};
+    prof.format = make_pcm16_format();
+    prof.channelMasks.push_back(AudioChannelLayout::make<AudioChannelLayout::Tag::layoutMask>(
+            AudioChannelLayout::LAYOUT_STEREO));
+    prof.sampleRates = {w737::kPlaybackRate};
     return prof;
 }
 
@@ -1106,6 +1152,7 @@ public:
             }
         }
 
+        const bool is_output = port_it->flags.getTag() == AudioIoFlags::Tag::output;
         bool valid = true;
         bool full = true;
         if (in_requested.flags.has_value()) {
@@ -1127,7 +1174,8 @@ public:
         }
         if (in_requested.sampleRate.has_value()) {
             const int sr = in_requested.sampleRate->value;
-            if (sr == 8000 || sr == 11025 || sr == 16000 || sr == 32000 || sr == 44100 || sr == 48000) {
+            if (sr == w737::kPlaybackRate ||
+                (!is_output && (sr == 8000 || sr == 11025 || sr == 16000 || sr == 32000 || sr == 44100))) {
                 base.sampleRate = in_requested.sampleRate;
             } else {
                 valid = false;
@@ -1138,7 +1186,8 @@ public:
         if (in_requested.channelMask.has_value()) {
             if (in_requested.channelMask->getTag() == AudioChannelLayout::Tag::layoutMask) {
                 const int lm = in_requested.channelMask->get<AudioChannelLayout::Tag::layoutMask>();
-                if (lm == AudioChannelLayout::LAYOUT_MONO || lm == AudioChannelLayout::LAYOUT_STEREO) {
+                if (lm == AudioChannelLayout::LAYOUT_STEREO ||
+                    (!is_output && lm == AudioChannelLayout::LAYOUT_MONO)) {
                     base.channelMask = in_requested.channelMask;
                 } else {
                     valid = false;
@@ -1265,6 +1314,9 @@ public:
         }
         const int32_t sr = cfg.sampleRate.has_value() ? cfg.sampleRate->value : 48000;
         const int32_t frame_bytes = compute_channel_count(cfg.channelMask) * compute_pcm_bytes(cfg.format);
+        if (sr != w737::kPlaybackRate || frame_bytes != w737::kPlaybackFrameBytes) {
+            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+        }
         std::weak_ptr<StreamRegistry> weak_reg = stream_registry_;
         auto worker = std::make_shared<W737StreamWorker>(
                 false, sr, frame_bytes, in_args.bufferSizeFrames, in_args.portConfigId,
@@ -1273,7 +1325,8 @@ public:
                         std::lock_guard<std::mutex> lk(reg->mu);
                         reg->streams.erase(pcid);
                     }
-                });
+                },
+                std::make_unique<w737::TinyAlsaSpeaker>(speaker_mixer_));
         if (!worker->start(&_aidl_return->desc)) {
             return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
         }
@@ -1305,6 +1358,7 @@ public:
     ndk::ScopedAStatus setMasterMute(bool in_mute) override {
         std::lock_guard<std::mutex> lk(mu_);
         master_mute_ = in_mute;
+        speaker_mixer_->set_master_mute(in_mute);
         return ndk::ScopedAStatus::ok();
     }
 
@@ -1317,6 +1371,7 @@ public:
     ndk::ScopedAStatus setMasterVolume(float in_volume) override {
         std::lock_guard<std::mutex> lk(mu_);
         master_volume_ = std::clamp(in_volume, 0.0f, 1.0f);
+        speaker_mixer_->set_master_volume(master_volume_);
         return ndk::ScopedAStatus::ok();
     }
 
@@ -1445,13 +1500,14 @@ private:
         AudioPort prim_out{};
         prim_out.id = next_id_++;
         prim_out.name = "primary output";
-        prim_out.profiles.push_back(std_pcm);
+        prim_out.profiles.push_back(make_speaker_profile());
         prim_out.flags = AudioIoFlags::make<AudioIoFlags::Tag::output>(
                 1 << static_cast<int32_t>(AudioOutputFlags::PRIMARY));
         AudioPortMixExt out_mix{};
         out_mix.usecase.set<AudioPortMixExtUseCase::Tag::unspecified>(false);
-        out_mix.maxOpenStreamCount = 2;
-        out_mix.maxActiveStreamCount = 2;
+        // The speaker PCM has a single subdevice.
+        out_mix.maxOpenStreamCount = 1;
+        out_mix.maxActiveStreamCount = 1;
         prim_out.ext.set<AudioPortExt::Tag::mix>(out_mix);
         ports_.push_back(prim_out);
 
@@ -1516,6 +1572,7 @@ private:
     std::vector<AudioRoute> routes_;
     std::vector<AudioPortConfig> port_configs_;
     std::vector<AudioPatch> patches_;
+    std::shared_ptr<w737::SpeakerMixer> speaker_mixer_ = std::make_shared<w737::SpeakerMixer>();
     std::shared_ptr<StreamRegistry> stream_registry_ = std::make_shared<StreamRegistry>();
 };
 

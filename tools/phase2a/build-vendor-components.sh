@@ -97,13 +97,24 @@ normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.health-service.w73
 "$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/android.hardware.lights-aidl-service.w737" 2>/dev/null || true
 normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.lights-aidl-service.w737"
 
-# 8b3. Native AIDL Audio Core V3 + Effect V3 Service
+# 8b3. Native AIDL Audio Core V3 + Effect V3 Service, with TinyALSA linked in statically
+# (the platform's libtinyalsa.so is not visible to vendor processes). Hardware PCMs only, no plugins.
+extract_tar "$SOURCES_DIR/tinyalsa-2.0.0.tar.gz" "$WORK_DIR/tinyalsa"
+TINYALSA_OBJS=()
+for src in limits mixer mixer_hw pcm pcm_hw; do
+	"$CC64" -O2 -Wall -fPIE -I"$WORK_DIR/tinyalsa/include" \
+		-c "$WORK_DIR/tinyalsa/src/$src.c" -o "$WORK_DIR/tinyalsa/$src.o"
+	TINYALSA_OBJS+=("$WORK_DIR/tinyalsa/$src.o")
+done
+"$AR" rcs "$WORK_DIR/libtinyalsa.a" "${TINYALSA_OBJS[@]}"
 "$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
 	-I"$DEV_DIR/hardware/include" \
 	-I"$AOSPLESS_INC" \
 	-I"$AIDL_GEN/include" \
+	-I"$WORK_DIR/tinyalsa/include" \
 	"$DEV_DIR/hardware/audio/w737_audio_service.cpp" \
 	"$WORK_DIR/libw737_audio_aidl.a" \
+	"$WORK_DIR/libtinyalsa.a" \
 	-lbinder_ndk \
 	"$WORK_DIR/libw737_binder_shim.a" \
 	-llog -ldl \

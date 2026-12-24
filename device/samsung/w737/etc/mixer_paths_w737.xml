@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Samsung Galaxy Book2 (SM-W737PZ / WCD934x + Q6ASM SLIMbus) TinyALSA Mixer Paths -->
-<!-- Translated directly from live-verified ALSA UCM2 Book2/HiFi.conf and amixer state -->
+<!-- Translated from the ALSA UCM2 profile Book2/HiFi.conf and the amixer state of Debian v1. -->
+<!-- The Audio HAL applies only the "speaker" path, and only if every control in it exists. -->
 <mixer>
     <!-- Safe default / reset state -->
     <ctl name="SLIMBUS_0_RX Audio Mixer MultiMedia1" value="0" />
@@ -43,9 +44,9 @@
         <ctl name="SpkrRight COMP Switch" value="1" />
         <ctl name="SpkrLeft BOOST Switch" value="1" />
         <ctl name="SpkrRight BOOST Switch" value="1" />
-        <ctl name="SpkrLeft PA Volume" value="12" />
-        <ctl name="SpkrRight PA Volume" value="12" />
-        <ctl name="Smart Boost Level" value="7" />
+        <!-- UCM writes 12, but the wsa881x driver resets the gain to 8 on every power-up -->
+        <ctl name="SpkrLeft PA Volume" value="8" />
+        <ctl name="SpkrRight PA Volume" value="8" />
     </path>
 
     <!-- Playback: 3.5mm Headphones (Book2 Headset Jack) -->
@@ -60,8 +61,10 @@
         <ctl name="COMP2 Switch" value="1" />
         <ctl name="RX INT1_1 MIX1 INP0" value="RX0" />
         <ctl name="RX INT2_1 MIX1 INP0" value="RX1" />
-        <ctl name="RX INT1_1 DEM MUX" value="CLSH_DSM_OUT" />
-        <ctl name="RX INT2_1 DEM MUX" value="CLSH_DSM_OUT" />
+        <ctl name="RX INT1_1 INTERP" value="RX INT1_1 MIX1" />
+        <ctl name="RX INT2_1 INTERP" value="RX INT2_1 MIX1" />
+        <ctl name="RX INT1 DEM MUX" value="CLSH_DSM_OUT" />
+        <ctl name="RX INT2 DEM MUX" value="CLSH_DSM_OUT" />
         <ctl name="RX HPH Mode" value="Class-H Hi-Fi" />
         <ctl name="HPHL Volume" value="20" />
         <ctl name="HPHR Volume" value="20" />
