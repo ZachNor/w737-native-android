@@ -8,6 +8,7 @@ on:
       - 'tools/phase2a/**'
       - 'tools/fetch-sources.sh'
       - 'sources-vendor.lock'
+      - '.github/actions/build-vendor-image/**'
       - '.github/workflows/vendor-phase2a.yml'
   pull_request:
     paths:
@@ -15,8 +16,18 @@ on:
       - 'tools/phase2a/**'
       - 'tools/fetch-sources.sh'
       - 'sources-vendor.lock'
+      - '.github/actions/build-vendor-image/**'
       - '.github/workflows/vendor-phase2a.yml'
+  schedule:
+    # Weekly clean build. GitHub runs schedules only from the default branch (main); on other
+    # branches the ISO week in the layer cache keys has the same effect on the first push.
+    - cron: '17 3 * * 1'
   workflow_dispatch:
+    inputs:
+      clean_build:
+        description: 'Ignore the cached layers and rebuild everything'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -69,19 +80,11 @@ jobs:
           shellcheck -x -P SCRIPTDIR -s bash tools/phase2a/*.sh tools/install/extract-w737-blobs.sh tools/fetch-sources.sh
           shellcheck -s sh device/samsung/w737/ramdisk/init device/samsung/w737/bin/w737-boot-tune.sh
 
-      - name: Cache pinned open-source vendor tarballs
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+      - name: Build vendor.img (cached thirdparty & aidl layers)
+        uses: ./.github/actions/build-vendor-image
         with:
-          path: build/vendor-sources
-          key: w737-vendor-sources-${{ hashFiles('sources-vendor.lock') }}
-          restore-keys: |
-            w737-vendor-sources-
-
-      - name: Fetch & SHA-256 verify pinned vendor open-source tarballs
-        run: bash tools/fetch-sources.sh vendor
-
-      - name: Cross-compile ARM64/ARM32 HALs, Mesa, drm_hwcomposer, libcamera, QRTR/rmtfs/tqftpserv, hexagonrpcd & package 4Kn vendor.img
-        run: bash tools/phase2a/build-vendor-img.sh out/phase2a-vendor
+          out-dir: out/phase2a-vendor
+          clean: ${{ github.event_name == 'schedule' || inputs.clean_build == true }}
 
       - name: Upload blob-free Phase 2A vendor.img artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

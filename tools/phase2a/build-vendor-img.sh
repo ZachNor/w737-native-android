@@ -9,18 +9,12 @@
 set -euo pipefail
 export LC_ALL=C
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd -P)"
+# shellcheck source=vendor-env.sh
+. "$(dirname -- "${BASH_SOURCE[0]}")/vendor-env.sh"
 
-DEV_DIR="$REPO_ROOT/device/samsung/w737"
 OUT_DIR="${1:-$REPO_ROOT/out/phase2a-vendor}"
 VENDOR_SOURCES_DIR="${VENDOR_SOURCES_DIR:-$REPO_ROOT/build/vendor-sources}"
 VENDOR_IMG_SIZE_MB="${VENDOR_IMG_SIZE_MB:-}"
-
-die() {
-	printf 'build-vendor-img: ERROR: %s\n' "$*" >&2
-	exit 1
-}
 
 mkdir -p "$OUT_DIR"
 WORK="$(mktemp -d "${RUNNER_TEMP:-/tmp}/w737-vendor.XXXXXX")"
@@ -46,44 +40,7 @@ mkdir -p \
 	"$STAGE/firmware"
 
 printf '=== [1/8] Locating Android NDK toolchain (x86_64 -> aarch64/arm32 Bionic) ===\n'
-NDK_ROOT=""
-NDK_BIN=""
-for cand in \
-	"${ANDROID_NDK_LATEST_HOME:-}" \
-	"${ANDROID_NDK_HOME:-}" \
-	"${ANDROID_NDK_ROOT:-}" \
-	/usr/local/lib/android/sdk/ndk/*; do
-	if [ -n "$cand" ] && [ -d "$cand/toolchains/llvm/prebuilt/linux-x86_64/bin" ]; then
-		NDK_ROOT="$cand"
-		NDK_BIN="$cand/toolchains/llvm/prebuilt/linux-x86_64/bin"
-	fi
-done
-
-if [ -n "$NDK_BIN" ]; then
-	# Prefer Android 16 (API 36) / Android 15 (API 35) so ELFs stay 100% compatible with A16 QPR2 GSIs
-	NDK_API=""
-	CXX64=""
-	CXX32=""
-	for api in 36 35 34; do
-		if [ -x "$NDK_BIN/aarch64-linux-android${api}-clang++" ] && [ -x "$NDK_BIN/armv7a-linux-androideabi${api}-clang++" ]; then
-			NDK_API="$api"
-			CXX64="$NDK_BIN/aarch64-linux-android${api}-clang++"
-			CXX32="$NDK_BIN/armv7a-linux-androideabi${api}-clang++"
-			break
-		fi
-	done
-	if [ -z "$CXX64" ]; then
-		CXX64="$(find "$NDK_BIN" -maxdepth 1 -name 'aarch64-linux-android*-clang++' | sort -V | tail -n 1 || true)"
-		CXX32="$(find "$NDK_BIN" -maxdepth 1 -name 'armv7a-linux-androideabi*-clang++' | sort -V | tail -n 1 || true)"
-		NDK_API="$(basename "$CXX64" | sed -n 's/^aarch64-linux-android\([0-9]*\)-clang++$/\1/p')"
-	fi
-	if [ ! -x "$CXX64" ] || [ ! -x "$CXX32" ] || [ -z "$NDK_API" ]; then
-		die "NDK clang++ wrappers missing in $NDK_BIN"
-	fi
-	printf 'Using Android NDK %s (API %s):\n  64-bit: %s\n  32-bit: %s\n' "$NDK_ROOT" "$NDK_API" "$CXX64" "$CXX32"
-else
-	die "Android NDK not found on runner (expected under /usr/local/lib/android/sdk/ndk/*)"
-fi
+find_ndk
 
 printf '=== [2/8] Running host x86_64 C++17 --self-test unit suite on HAL sources ===\n'
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/light/w737_light_service.cpp" -o "$WORK/host-light-test"
