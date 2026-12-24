@@ -4,6 +4,8 @@
 // android.hardware.audio.effect.IFactory/default with memfd-backed FMQ streams so
 // audioserver, AudioFlinger, and AudioService start cleanly without HIDL.
 
+#include "w737_volume_groups.h"
+
 #include <aidl/android/hardware/audio/common/AudioOffloadMetadata.h>
 #include <aidl/android/hardware/audio/common/SinkMetadata.h>
 #include <aidl/android/hardware/audio/common/SourceMetadata.h>
@@ -42,6 +44,8 @@
 #include <aidl/android/media/audio/common/AudioFormatDescription.h>
 #include <aidl/android/media/audio/common/AudioFormatType.h>
 #include <aidl/android/media/audio/common/AudioHalEngineConfig.h>
+#include <aidl/android/media/audio/common/AudioHalVolumeCurve.h>
+#include <aidl/android/media/audio/common/AudioHalVolumeGroup.h>
 #include <aidl/android/media/audio/common/AudioInputFlags.h>
 #include <aidl/android/media/audio/common/AudioIoFlags.h>
 #include <aidl/android/media/audio/common/AudioLatencyMode.h>
@@ -470,6 +474,40 @@ int32_t compute_pcm_bytes(const std::optional<AudioFormatDescription>& fmt) {
     }
 }
 
+// productStrategies stays empty on purpose: the policy engine then uses its own defaults.
+AudioHalEngineConfig make_engine_config() {
+    using ::aidl::android::media::audio::common::AudioHalVolumeCurve;
+    using ::aidl::android::media::audio::common::AudioHalVolumeGroup;
+    using DeviceCategory = AudioHalVolumeCurve::DeviceCategory;
+    static_assert(static_cast<int>(DeviceCategory::HEADSET) == w737::kHeadset);
+    static_assert(static_cast<int>(DeviceCategory::SPEAKER) == w737::kSpeaker);
+    static_assert(static_cast<int>(DeviceCategory::EARPIECE) == w737::kEarpiece);
+    static_assert(static_cast<int>(DeviceCategory::EXT_MEDIA) == w737::kExtMedia);
+    static_assert(static_cast<int>(DeviceCategory::HEARING_AID) == w737::kHearingAid);
+
+    AudioHalEngineConfig config{};
+    for (const auto& def : w737::kVolumeGroups) {
+        AudioHalVolumeGroup group{};
+        group.name = std::string(def.name);
+        group.minIndex = def.min_index;
+        group.maxIndex = def.max_index;
+        for (int category = 0; category < w737::kDeviceCategoryCount; ++category) {
+            AudioHalVolumeCurve curve{};
+            curve.deviceCategory = static_cast<DeviceCategory>(category);
+            const w737::VolumeCurveRef& ref = def.curves[category];
+            for (size_t i = 0; i < ref.count; ++i) {
+                AudioHalVolumeCurve::CurvePoint point{};
+                point.index = static_cast<int8_t>(ref.points[i].index);
+                point.attenuationMb = ref.points[i].attenuation_mb;
+                curve.curvePoints.push_back(point);
+            }
+            group.volumeCurves.push_back(std::move(curve));
+        }
+        config.volumeGroups.push_back(std::move(group));
+    }
+    return config;
+}
+
 class W737Config final : public BnConfig {
 public:
     ndk::ScopedAStatus getSurroundSoundConfig(SurroundSoundConfig* _aidl_return) override {
@@ -478,7 +516,7 @@ public:
     }
 
     ndk::ScopedAStatus getEngineConfig(AudioHalEngineConfig* _aidl_return) override {
-        *_aidl_return = AudioHalEngineConfig{};
+        *_aidl_return = make_engine_config();
         return ndk::ScopedAStatus::ok();
     }
 };

@@ -46,6 +46,7 @@ snd-soc-wcd934x
 q6afe
 q6afe-dai
 q6asm-dai
+snd-soc-wsa881x
 snd-soc-sdm845
 
 # Stage 6: Wi-Fi (WCN3990 ath10k_snoc) & Bluetooth (btqca / hci_uart)

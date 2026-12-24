@@ -196,6 +196,16 @@ post-boot)
 		dmesg 2>/dev/null | grep -iE 'ath10k|wlfw|tqftp|rmtfs|pd_mapper|4080000|w737-boot-tune:' | grep -v 'avc:' | tail -n 80 || true
 		echo "=== rmtfs by-name ==="
 		ls -la /dev/w737-rmtfs-by-name /dev/block/by-name 2>&1 || true
+		echo "=== asound cards ==="
+		cat /proc/asound/cards 2>&1 || true
+		echo "=== asound pcm ==="
+		cat /proc/asound/pcm 2>&1 || true
+		echo "=== dmesg audio ==="
+		dmesg 2>/dev/null | grep -iE 'wsa881|wcd934|soundwire|sdm845|asoc|q6afe|q6asm' | grep -v 'avc:' | tail -n 60 || true
+		echo "=== iw reg get ==="
+		/system/bin/iw reg get 2>&1 || true
 	} >/mnt/vendor/bootlogs/hw-diag.log 2>&1 || true
+	# Let adb (shell uid) read the report without root
+	chmod 0644 /mnt/vendor/bootlogs/hw-diag.log 2>/dev/null || true
 	;;
 esac

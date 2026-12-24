@@ -83,6 +83,17 @@ if command -v depmod >/dev/null 2>&1; then
 	depmod -b "$ROOT" "$KREL"
 fi
 
+# init only logs a warning for a missing module, so catch a typo or an unpackaged driver here
+if command -v modinfo >/dev/null 2>&1; then
+	MISSING=""
+	while IFS= read -r mod; do
+		case "$mod" in '' | \#*) continue ;; esac
+		modinfo -b "$ROOT" -k "$KREL" "$mod" >/dev/null 2>&1 || MISSING="$MISSING $mod"
+	done <"$RAMDISK_SRC/etc/w737-modules.load"
+	[ -z "$MISSING" ] || die "w737-modules.load lists modules not in $KREL:$MISSING"
+	printf 'w737-modules.load: every listed module exists in %s\n' "$KREL"
+fi
+
 # Verify zero proprietary firmware blobs crept in
 BAD="$(find "$ROOT" -type f \( -name '*.mbn' -o -name '*.mdt' -o -name 'ipa_fws.elf' -o -name 'msadp' \) 2>/dev/null || true)"
 [ -z "$BAD" ] || die "proprietary blob found in initramfs: $BAD"
