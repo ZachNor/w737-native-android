@@ -93,6 +93,29 @@ private:
     int64_t clipped_[kCaptureChannels] = {};
 };
 
+// Notices a PCM that delivers audio faster than it can be recorded, i.e. the same data over and over.
+//
+// Counts how far the data is ahead of the clock. A real PCM can only get ahead by one hardware buffer
+// (80 ms), read at once after the reader was late; the rest of the limit is margin. Time counts 25%
+// extra, so that a codec clock slightly faster than the CPU clock never adds up to a false alarm.
+class CaptureRateGuard {
+public:
+    static constexpr int64_t kLimitUs = 250'000;
+
+    // `frames` were read by `now_us`, counted from the start of the PCM. Returns false if too fast.
+    bool add(int frames, int64_t now_us) {
+        const int64_t elapsed = now_us - last_us_;
+        last_us_ = now_us;
+        ahead_us_ = std::max<int64_t>(0, ahead_us_ - elapsed - elapsed / 4);
+        ahead_us_ += int64_t{frames} * 1'000'000 / kCaptureRate;
+        return ahead_us_ <= kLimitUs;
+    }
+
+private:
+    int64_t last_us_ = 0;
+    int64_t ahead_us_ = 0;
+};
+
 // Errors are returned as negative errno values. Only the capture thread calls this.
 class CapturePcm {
 public:
@@ -300,15 +323,25 @@ private:
     // Returns the reason if the PCM failed, or an empty string if the session was stopped.
     std::string read_until_stopped(Token token, CaptureLevels* levels, int* xruns) {
         std::vector<int16_t> period(static_cast<size_t>(kCapturePeriodFrames) * kCaptureChannels);
-        auto last_data = Clock::now();
+        const auto begin = Clock::now();
+        CaptureRateGuard rate_guard;
+        auto last_data = begin;
         auto last_xrun = Clock::time_point::min();
         while (is_active(token)) {
             int n = pcm_->read(period.data(), kCapturePeriodFrames);
             if (n > 0) {
                 n = std::min(n, kCapturePeriodFrames);
                 levels->add(period.data(), n);
-                push(token, period.data(), n);
                 last_data = Clock::now();
+                const int64_t now_us =
+                        std::chrono::duration_cast<std::chrono::microseconds>(last_data - begin).count();
+                if (!rate_guard.add(n, now_us)) {
+                    drop_ring(token);  // it holds the same bad data
+                    return "data faster than real time, " +
+                           std::to_string(levels->frames() * 1000 / kCaptureRate) + " ms of audio in " +
+                           std::to_string(now_us / 1000) + " ms";
+                }
+                push(token, period.data(), n);
                 continue;
             }
             if (n == 0 || n == -EAGAIN) {
@@ -381,6 +414,11 @@ private:
     void add_lost(int frames) {
         std::lock_guard<std::mutex> lock(mu_);
         lost_frames_ += frames;
+    }
+
+    void drop_ring(Token token) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (token == active_) clear_ring_locked();
     }
 
     void push(Token token, const int16_t* samples, int frames) {

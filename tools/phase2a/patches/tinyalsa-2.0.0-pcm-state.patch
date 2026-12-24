@@ -1,0 +1,17 @@
+pcm_state(): read appl_ptr and avail_min from the kernel, as TinyALSA master does.
+
+With flags 0, SNDRV_PCM_IOCTL_SYNC_PTR writes the cached appl_ptr into the kernel. That cache is stale
+after READI/WRITEI, so every pcm_readi() rewound the PCM and returned the same period again.
+
+--- a/src/pcm.c
++++ b/src/pcm.c
+@@ -1404,7 +1404,8 @@
+ 
+ int pcm_state(struct pcm *pcm)
+ {
+-    int err = pcm_sync_ptr(pcm, 0);
++    // Update the state only. Do not sync HW sync.
++    int err = pcm_sync_ptr(pcm, SNDRV_PCM_SYNC_PTR_APPL | SNDRV_PCM_SYNC_PTR_AVAIL_MIN);
+     if (err < 0)
+         return err;
+ 

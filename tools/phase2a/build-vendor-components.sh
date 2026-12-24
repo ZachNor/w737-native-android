@@ -22,7 +22,7 @@ WORK_DIR="$5"
 [ -d "$SOURCES_DIR" ] || die "SOURCES_DIR not found: $SOURCES_DIR"
 [ -d "$STAGE_DIR" ] || die "STAGE_DIR not found: $STAGE_DIR"
 [ -d "$WORK_DIR" ] || die "WORK_DIR not found: $WORK_DIR"
-require_tools make patchelf tar
+require_tools g++ gcc make patch patchelf tar
 
 for layer in thirdparty aidl; do
 	bash "$SCRIPT_DIR/build-vendor-layer.sh" ensure "$layer"
@@ -101,6 +101,15 @@ normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.lights-aidl-servic
 # (the platform's libtinyalsa.so is not visible to vendor processes). Hardware PCMs only: plugins stay
 # disabled, but pcm_close() still references snd_card_plugin.c.
 extract_tar "$SOURCES_DIR/tinyalsa-2.0.0.tar.gz" "$WORK_DIR/tinyalsa"
+patch -d "$WORK_DIR/tinyalsa" -p1 --forward --fuzz=0 <"$SCRIPT_DIR/patches/tinyalsa-2.0.0-pcm-state.patch"
+# Run the patched PCM code on the build host against a simulated kernel.
+for src in limits pcm snd_card_plugin; do
+	gcc -O2 -I"$WORK_DIR/tinyalsa/include" -c "$WORK_DIR/tinyalsa/src/$src.c" -o "$WORK_DIR/tinyalsa/host-$src.o"
+done
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -I"$WORK_DIR/tinyalsa/include" -I"$WORK_DIR/tinyalsa/src" \
+	"$DEV_DIR/hardware/audio/w737_tinyalsa_pcm_test.cpp" "$WORK_DIR"/tinyalsa/host-{limits,pcm,snd_card_plugin}.o \
+	-ldl -o "$WORK_DIR/host-tinyalsa-pcm-test"
+"$WORK_DIR/host-tinyalsa-pcm-test"
 TINYALSA_OBJS=()
 for src in limits mixer mixer_hw pcm pcm_hw snd_card_plugin; do
 	"$CC64" -O2 -Wall -fPIE -I"$WORK_DIR/tinyalsa/include" \

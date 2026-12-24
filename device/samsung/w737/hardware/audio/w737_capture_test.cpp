@@ -405,6 +405,61 @@ void test_stall() {
     check(f.logged("no data from the DSP") && !f.mic->wedged(), "a stall is not a wedge");
 }
 
+void test_rate_guard() {
+    constexpr int64_t kPeriodUs = 20'000;
+    w737::CaptureRateGuard drift;
+    bool ok = true;
+    int64_t now = 0;
+    for (int i = 0; i < 24 * 3600 * 50; ++i) ok &= drift.add(kPeriod, now += kPeriodUs - 20);
+    check(ok, "a codec clock 0.1% fast is fine for 24 hours");
+
+    // The reader stalls again and again, then empties the full hardware buffer at once.
+    w737::CaptureRateGuard bursts;
+    now = 0;
+    for (int i = 0; i < 1000; ++i) {
+        now += 4 * kPeriodUs;
+        for (int p = 0; p < w737::kCapturePeriodCount; ++p) ok &= bursts.add(kPeriod, now);
+    }
+    now += 2'000'000;
+    for (int p = 0; p < 2 * w737::kCapturePeriodCount; ++p) ok &= bursts.add(kPeriod, now);
+    check(ok, "late reads of a full buffer are fine, even two in a row");
+
+    w737::CaptureRateGuard loop;
+    int periods = 0;
+    while (periods < 100 && loop.add(kPeriod, periods * 200)) ++periods;
+    check(periods >= 12 && periods <= 13, "a data loop trips after 250 ms of audio");
+    w737::CaptureRateGuard twice;
+    periods = 0;
+    while (periods < 1000 && twice.add(kPeriod, periods * kPeriodUs / 2)) ++periods;
+    check(periods < 60, "double speed trips within a second");
+}
+
+void test_late_reader() {
+    Fixture f;
+    const auto token = f.mic->start();
+    for (int i = 0; i < 6; ++i) {
+        sleep_ms(80);
+        f.fill_ring(7, 4);  // a full hardware buffer at once
+        for (int p = 0; p < 4; ++p) check(f.read(token) == kPeriod && f.all(7), "bursts are delivered");
+    }
+    check(f.device->get(&Device::closes) == 0 && !f.logged("faster than real time"),
+          "reading in bursts does not close the PCM");
+}
+
+void test_data_loop() {
+    Fixture f;
+    const auto token = f.mic->start();
+    f.device->feed(1234, 2000);
+    check(eventually([&] { return f.device->get(&Device::closes) == 1; }), "a data loop closes the PCM");
+    check(f.logged("mic capture: data faster than real time"), "the data loop is logged");
+    for (int i = 0; i < 10; ++i) check(f.read(token) == kPeriod && f.all(0), "then the app gets silence");
+    check(f.device->get(&Device::reads) <= 13, "it is cut within 250 ms of audio");
+    f.mic->stop(token);
+    f.mic->start();
+    sleep_ms(30);
+    check(f.device->get(&Device::opens) == 1 && !f.mic->wedged(), "no reopen before the backoff");
+}
+
 void test_no_spin() {
     for (const bool ready_but_empty : {false, true}) {
         Fixture f;
@@ -444,6 +499,9 @@ int main(int argc, char** argv) {
     test_overrun();
     test_ring_overflow();
     test_stall();
+    test_rate_guard();
+    test_late_reader();
+    test_data_loop();
     test_no_spin();
     if (failures != 0) return 1;
     std::printf("w737_capture_test: OK\n");
