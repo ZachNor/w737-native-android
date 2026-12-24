@@ -323,7 +323,7 @@ fi
 # Build and sign W737FrameworkOverlay.apk. Unlike the overlay above it must work: without it Android
 # never sees the headphone jack. Android ignores overlays without a signature, and needs an
 # uncompressed, 4-byte aligned resources.arsc.
-[ -x "$AAPT2" ] && [ -f "$ANDROID_JAR" ] || die "aapt2/android.jar not found"
+if [ ! -x "$AAPT2" ] || [ ! -f "$ANDROID_JAR" ]; then die "aapt2/android.jar not found"; fi
 SDK_TOOLS="$(dirname "$AAPT2")"
 OVERLAY_SRC="$DEV_DIR/overlays/W737FrameworkOverlay"
 OVERLAY_APK="$STAGE/overlay/W737FrameworkOverlay.apk"
