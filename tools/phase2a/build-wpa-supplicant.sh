@@ -49,10 +49,14 @@ extract_tar() {
 printf '=== [wpa_supplicant 1/3] libnl 3.11.0 (static, nl + genl only) ===\n'
 NL_SRC="$WORK_DIR/src-libnl"
 extract_tar "$SOURCES_DIR/libnl-3.11.0.tar.gz" "$NL_SRC"
+# Bionic implements pthreads in libc and the NDK ships no libpthread, but libnl's configure
+# insists on -lpthread. An empty archive satisfies it without disabling libnl's locking.
+mkdir -p "$NL_SRC/stub-lib"
+"$NDK_BIN/llvm-ar" rc "$NL_SRC/stub-lib/libpthread.a"
 (
 	cd "$NL_SRC"
 	CC="$CC64" AR="$NDK_BIN/llvm-ar" RANLIB="$NDK_BIN/llvm-ranlib" STRIP="$NDK_BIN/llvm-strip" \
-		CFLAGS="-O2 -fPIC" \
+		CFLAGS="-O2 -fPIC" LDFLAGS="-L$NL_SRC/stub-lib" \
 		./configure --host=aarch64-linux-android --prefix=/usr \
 		--disable-shared --enable-static --disable-cli --disable-debug
 	make -j"$NPROC" lib/libnl-3.la lib/libnl-genl-3.la
@@ -88,6 +92,8 @@ INCS+=("-I$NL_SRC/include" "-I$CROSS_PREFIX/include")
 COMMON=(-O2 -fPIE -DANDROID "@$OBJ/defines.rsp" "${INCS[@]}")
 
 printf '=== [wpa_supplicant 3/3] Compiling %d C files + AIDL control interface ===\n' "${#C_SRCS[@]}"
+# Compile both halves before failing, so that one CI run reports every compile error.
+compile_rc=0
 (
 	cd "$WPA"
 	export CC64
@@ -99,6 +105,9 @@ printf '=== [wpa_supplicant 3/3] Compiling %d C files + AIDL control interface =
 			shift 2
 			"$CC64" "$@" -c "$src" -o "$obj"
 		' _ {} "$OBJ" "${COMMON[@]}"
+) || compile_rc=1
+(
+	cd "$WPA"
 	export CXX64
 	# shellcheck disable=SC2016 # expanded by the inner bash
 	printf '%s\0' aidl/vendor/*.cpp |
@@ -112,7 +121,8 @@ printf '=== [wpa_supplicant 3/3] Compiling %d C files + AIDL control interface =
 			-I"$HW_DIR/include" \
 			-I"$WORK_DIR/aospless-inc" \
 			-I"$WORK_DIR/aidl-gen/include"
-)
+) || compile_rc=1
+[ "$compile_rc" -eq 0 ] || die "wpa_supplicant compilation failed (see errors above)"
 
 OUT="$STAGE_DIR/bin/hw/wpa_supplicant"
 "$CXX64" -pie -static-libstdc++ -o "$OUT" \
