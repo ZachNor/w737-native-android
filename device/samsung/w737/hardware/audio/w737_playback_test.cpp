@@ -348,13 +348,13 @@ void test_gain_readback() {
         *value = it->second;
         return true;
     };
-    check(w737::describe_speaker_gains(read) ==
+    check(w737::describe_gains(w737::kSpeakerGainControls, read) ==
                   "RX7 Digital Volume=84 (+0.0 dB), RX8 Digital Volume=74 (-10.0 dB), "
                   "RX7 Mix Digital Volume=84 (+0.0 dB), RX8 Mix Digital Volume=0 (-84.0 dB), "
                   "SpkrLeft PA Volume=8 (+12.0 dB), SpkrRight PA Volume=12 (+18.0 dB)",
           "gain readback text");
     raw.erase("SpkrLeft PA Volume");
-    check(w737::describe_speaker_gains(read).find("SpkrLeft PA Volume=unreadable, SpkrRight") !=
+    check(w737::describe_gains(w737::kSpeakerGainControls, read).find("SpkrLeft PA Volume=unreadable, SpkrRight") !=
                   std::string::npos, "a missing control is reported, not hidden");
 }
 

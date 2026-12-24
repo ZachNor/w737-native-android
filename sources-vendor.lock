@@ -18,3 +18,6 @@ zlib-1.3.1.tar.gz 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df
 libnl-3.11.0.tar.gz 2a56e1edefa3e68a7c00879496736fdbf62fc94ed3232c0baba127ecfa76874d https://github.com/thom311/libnl/releases/download/libnl3_11_0/libnl-3.11.0.tar.gz
 wpa_supplicant_8-bf7826dac3.tar.gz f3c330aea8e3c519f0570c2b9d6c3707b3661397fb272ebca92cfdba3fbe6818 https://github.com/LineageOS/android_external_wpa_supplicant_8/archive/bf7826dac312fb055c19ca7e638ba2e908cd97f8.tar.gz
 tinyalsa-2.0.0.tar.gz 573ae0b2d3480851c1d2a12503ead2beea27f92d44ed47b74b553ba947994ef1 https://github.com/tinyalsa/tinyalsa/archive/refs/tags/v2.0.0.tar.gz
+# The public AOSP test key. It signs our resource overlay: Android ignores unsigned ones.
+aosp-testkey.pk8 495675d32e89a149d5abe191f4e9c0e218b9068714e9b53a7c91e164a0741a23 https://raw.githubusercontent.com/LineageOS/android_build/88b607994a148f4af5bffee163e39ce8296750c6/target/product/security/testkey.pk8
+aosp-testkey.x509.pem a4384ba815b9499a5ce349b4e33c1755278873fe2eac150a068823f526e6dbde https://raw.githubusercontent.com/LineageOS/android_build/88b607994a148f4af5bffee163e39ce8296750c6/target/product/security/testkey.x509.pem

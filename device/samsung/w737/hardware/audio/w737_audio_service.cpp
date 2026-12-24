@@ -137,6 +137,7 @@ using ::aidl::android::hardware::common::fmq::SynchronizedReadWrite;
 using ::aidl::android::media::audio::common::AudioChannelLayout;
 using ::aidl::android::media::audio::common::AudioDevice;
 using ::aidl::android::media::audio::common::AudioDeviceAddress;
+using ::aidl::android::media::audio::common::AudioDeviceDescription;
 using ::aidl::android::media::audio::common::AudioDeviceType;
 using ::aidl::android::media::audio::common::AudioDualMonoMode;
 using ::aidl::android::media::audio::common::AudioFormatDescription;
@@ -1044,17 +1045,72 @@ public:
         return ndk::ScopedAStatus::ok();
     }
 
-    ndk::ScopedAStatus connectExternalDevice(const AudioPort&, AudioPort* _aidl_return) override {
-        *_aidl_return = AudioPort{};
-        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
-    }
-
-    ndk::ScopedAStatus disconnectExternalDevice(int32_t) override {
-        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
-    }
-
-    ndk::ScopedAStatus prepareToDisconnectExternalDevice(int32_t) override {
+    // Something was plugged into the 3.5 mm jack. Follows Module.cpp of the AOSP example HAL: the new
+    // port is a copy of the template with its own ID, and gets a copy of the template's route.
+    ndk::ScopedAStatus connectExternalDevice(const AudioPort& in_templateIdAndAdditionalData,
+                                             AudioPort* _aidl_return) override {
+        std::lock_guard<std::mutex> lk(mu_);
+        const int32_t template_id = in_templateIdAndAdditionalData.id;
+        const auto it = std::find_if(ports_.begin(), ports_.end(),
+                                     [&](const AudioPort& p) { return p.id == template_id; });
+        if (it == ports_.end() || !connected_ports_.can_connect(template_id) ||
+            in_templateIdAndAdditionalData.ext.getTag() != AudioPortExt::Tag::device) {
+            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+        }
+        AudioPort port = *it;
+        port.id = next_id_++;
+        port.ext.get<AudioPortExt::Tag::device>().device.address =
+                in_templateIdAndAdditionalData.ext.get<AudioPortExt::Tag::device>().device.address;
+        connected_ports_.connect(template_id, port.id);
+        ports_.push_back(port);
+        std::vector<AudioRoute> added;
+        for (const AudioRoute& route : routes_) {
+            if (route.sinkPortId != template_id) continue;
+            added.push_back(route);
+            added.back().sinkPortId = port.id;
+        }
+        routes_.insert(routes_.end(), added.begin(), added.end());
+        w737::log_audio(port.name + " connected, port " + std::to_string(port.id));
+        *_aidl_return = port;
         return ndk::ScopedAStatus::ok();
+    }
+
+    ndk::ScopedAStatus disconnectExternalDevice(int32_t in_portId) override {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!connected_ports_.disconnect(in_portId)) {
+            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+        }
+        // The framework releases patches and configs first. Drop any that are left, because nothing
+        // could ever remove them afterwards.
+        std::vector<int32_t> configs;
+        for (const AudioPortConfig& c : port_configs_) {
+            if (c.portId == in_portId) configs.push_back(c.id);
+        }
+        const auto uses_port = [&](const AudioPatch& p) {
+            return std::any_of(p.sinkPortConfigIds.begin(), p.sinkPortConfigIds.end(), [&](int32_t id) {
+                return std::find(configs.begin(), configs.end(), id) != configs.end();
+            });
+        };
+        patches_.erase(std::remove_if(patches_.begin(), patches_.end(), uses_port), patches_.end());
+        port_configs_.erase(std::remove_if(port_configs_.begin(), port_configs_.end(),
+                                           [&](const AudioPortConfig& c) { return c.portId == in_portId; }),
+                            port_configs_.end());
+        routes_.erase(std::remove_if(routes_.begin(), routes_.end(),
+                                     [&](const AudioRoute& r) { return r.sinkPortId == in_portId; }),
+                      routes_.end());
+        ports_.erase(std::remove_if(ports_.begin(), ports_.end(),
+                                    [&](const AudioPort& p) { return p.id == in_portId; }),
+                     ports_.end());
+        // The output does not change here: the framework sends a new patch for whatever plays next.
+        w737::log_audio("port " + std::to_string(in_portId) + " disconnected");
+        return ndk::ScopedAStatus::ok();
+    }
+
+    ndk::ScopedAStatus prepareToDisconnectExternalDevice(int32_t in_portId) override {
+        std::lock_guard<std::mutex> lk(mu_);
+        return connected_ports_.is_connected(in_portId)
+                       ? ndk::ScopedAStatus::ok()
+                       : ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
     }
 
     ndk::ScopedAStatus getAudioPatches(std::vector<AudioPatch>* _aidl_return) override {
@@ -1239,6 +1295,7 @@ public:
                 patch.latenciesMs.assign(patch.sinkPortConfigIds.size(), 20);
             }
             *it = patch;
+            selectOutputLocked(patch);
             *_aidl_return = patch;
             return ndk::ScopedAStatus::ok();
         }
@@ -1250,6 +1307,7 @@ public:
             patch.latenciesMs.assign(patch.sinkPortConfigIds.size(), 20);
         }
         patches_.push_back(patch);
+        selectOutputLocked(patch);
         *_aidl_return = patch;
         return ndk::ScopedAStatus::ok();
     }
@@ -1467,6 +1525,23 @@ private:
         return false;
     }
 
+    // Follows the sinks of a playback patch. Patches of the microphone have no such sink.
+    void selectOutputLocked(const AudioPatch& patch) {
+        bool speaker = false;
+        bool wired = false;
+        for (const int32_t id : patch.sinkPortConfigIds) {
+            AudioPortConfig config{};
+            if (!findConfigLocked(id, &config)) continue;
+            const auto port = std::find_if(ports_.begin(), ports_.end(),
+                                           [&](const AudioPort& p) { return p.id == config.portId; });
+            if (port == ports_.end() || port->ext.getTag() != AudioPortExt::Tag::device) continue;
+            const AudioDeviceType type = port->ext.get<AudioPortExt::Tag::device>().device.type.type;
+            speaker |= type == AudioDeviceType::OUT_SPEAKER;
+            wired |= type == AudioDeviceType::OUT_HEADPHONE || type == AudioDeviceType::OUT_HEADSET;
+        }
+        if (const auto route = w737::choose_output(speaker, wired)) card_mixer_->select_output(*route);
+    }
+
     void initTopology() {
         // Port 1: Speaker output device
         AudioPort speaker{};
@@ -1526,6 +1601,26 @@ private:
         route_out.sinkPortId = speaker.id;
         routes_.push_back(route_out);
 
+        // Ports 5 and 6: templates for the 3.5 mm jack. A headset still records with the built-in
+        // microphones, so there is no input port for it.
+        for (const auto& [name, type] : {std::pair{"Wired Headphones", AudioDeviceType::OUT_HEADPHONE},
+                                         std::pair{"Wired Headset", AudioDeviceType::OUT_HEADSET}}) {
+            AudioPort jack{};
+            jack.id = next_id_++;
+            jack.name = name;
+            jack.flags = AudioIoFlags::make<AudioIoFlags::Tag::output>(0);
+            AudioPortDeviceExt jack_ext{};
+            jack_ext.device.type.type = type;
+            jack_ext.device.type.connection = AudioDeviceDescription::CONNECTION_ANALOG;
+            jack.ext.set<AudioPortExt::Tag::device>(jack_ext);
+            ports_.push_back(jack);
+            connected_ports_.add_template(jack.id);
+            AudioRoute route{};
+            route.sourcePortIds = {prim_out.id};
+            route.sinkPortId = jack.id;
+            routes_.push_back(route);
+        }
+
         AudioRoute route_in{};
         route_in.sourcePortIds = {mic.id};
         route_in.sinkPortId = prim_in.id;
@@ -1566,6 +1661,7 @@ private:
     float master_volume_ = 1.0f;
     std::vector<AudioPort> ports_;
     std::vector<AudioRoute> routes_;
+    w737::ConnectedPorts connected_ports_;
     std::vector<AudioPortConfig> port_configs_;
     std::vector<AudioPatch> patches_;
     std::shared_ptr<w737::CardMixer> card_mixer_ = std::make_shared<w737::CardMixer>();

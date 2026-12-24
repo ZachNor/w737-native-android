@@ -48,12 +48,14 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/sensors/w737_sensors
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/camera/w737_camera_vcm_ctl.cpp" -o "$WORK/host-vcm-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_volume_groups_test.cpp" -o "$WORK/host-volume-groups-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_playback_test.cpp" -o "$WORK/host-playback-test"
+g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_output_route_test.cpp" -o "$WORK/host-output-route-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread "$DEV_DIR/hardware/audio/w737_capture_test.cpp" -o "$WORK/host-capture-test"
 "$WORK/host-light-test" --self-test
 "$WORK/host-sensors-test" --self-test
 "$WORK/host-vcm-test" --self-test
 "$WORK/host-volume-groups-test"
 "$WORK/host-playback-test" "$DEV_DIR/etc/mixer_paths_w737.xml"
+"$WORK/host-output-route-test" "$DEV_DIR/etc/mixer_paths_w737.xml"
 "$WORK/host-capture-test" "$DEV_DIR/etc/mixer_paths_w737.xml"
 
 printf '=== [3/8] Cross-compiling W737 native ARM64/ARM32 Bionic HALs ===\n'
@@ -317,6 +319,39 @@ else
 	printf 'WARN: aapt2/android.jar not found; staging raw RRO manifest under vendor/overlay/W737ApertureOverlay/\n' >&2
 	cp -a "$DEV_DIR/overlays/W737ApertureOverlay" "$STAGE/overlay/"
 fi
+
+# Build and sign W737FrameworkOverlay.apk. Unlike the overlay above it must work: without it Android
+# never sees the headphone jack. Android ignores overlays without a signature, and needs an
+# uncompressed, 4-byte aligned resources.arsc.
+[ -x "$AAPT2" ] && [ -f "$ANDROID_JAR" ] || die "aapt2/android.jar not found"
+SDK_TOOLS="$(dirname "$AAPT2")"
+OVERLAY_SRC="$DEV_DIR/overlays/W737FrameworkOverlay"
+OVERLAY_APK="$STAGE/overlay/W737FrameworkOverlay.apk"
+OVERLAY_WORK="$WORK/framework-overlay"
+mkdir -p "$OVERLAY_WORK"
+"$AAPT2" compile --dir "$OVERLAY_SRC/res" -o "$OVERLAY_WORK/res.zip"
+"$AAPT2" link -I "$ANDROID_JAR" --manifest "$OVERLAY_SRC/AndroidManifest.xml" \
+	--min-sdk-version 36 --target-sdk-version 36 -0 arsc \
+	-o "$OVERLAY_WORK/unaligned.apk" "$OVERLAY_WORK/res.zip"
+"$SDK_TOOLS/zipalign" -f 4 "$OVERLAY_WORK/unaligned.apk" "$OVERLAY_WORK/unsigned.apk"
+"$SDK_TOOLS/apksigner" sign \
+	--key "$VENDOR_SOURCES_DIR/aosp-testkey.pk8" --cert "$VENDOR_SOURCES_DIR/aosp-testkey.x509.pem" \
+	--v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
+	--out "$OVERLAY_APK" "$OVERLAY_WORK/unsigned.apk"
+chmod 0644 "$OVERLAY_APK"
+"$SDK_TOOLS/zipalign" -c 4 "$OVERLAY_APK" || die "$OVERLAY_APK is not aligned"
+"$SDK_TOOLS/apksigner" verify --verbose --min-sdk-version 36 "$OVERLAY_APK" >"$OVERLAY_WORK/verify.txt" ||
+	die "$OVERLAY_APK does not verify"
+grep -E '^Verified using v[23] scheme.*true' "$OVERLAY_WORK/verify.txt" || die "$OVERLAY_APK has no v2/v3 signature"
+"$AAPT2" dump resources "$OVERLAY_APK" >"$OVERLAY_WORK/resources.txt"
+grep -A1 'bool/config_useDevInputEventForAudioJack' "$OVERLAY_WORK/resources.txt" | grep -q 'true' ||
+	die "$OVERLAY_APK does not enable the headphone jack"
+python3 - "$OVERLAY_APK" <<'PYAPK'
+import sys, zipfile
+info = zipfile.ZipFile(sys.argv[1]).getinfo("resources.arsc")
+assert info.compress_type == zipfile.ZIP_STORED, "resources.arsc must not be compressed"
+PYAPK
+printf 'Built %s, sha256 %s\n' "$(basename "$OVERLAY_APK")" "$(sha256sum "$OVERLAY_APK" | cut -d' ' -f1)"
 
 printf '=== [7/8] Validating XMLs, Codec2 rules, Native S Pen IDCs & zero-blob gate ===\n'
 python3 - "$STAGE" <<'PYVALIDATE'

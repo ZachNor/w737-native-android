@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// TinyALSA implementation of the speaker PCM device.
+// TinyALSA implementation of the playback PCM, which feeds the speakers or the headphones.
 #pragma once
 
 #include "w737_playback.h"
@@ -21,7 +21,9 @@ public:
 
     bool open(std::string* error) override {
         // The codec needs its SLIMbus channels assigned before the PCM is configured.
-        const int card = mixer_->route_speaker(error);
+        route_ = mixer_->selected_output();
+        gains_logged_ = false;
+        const int card = mixer_->route_output(route_, error);
         if (card < 0) return false;
         pcm_config config{};
         config.channels = kPlaybackChannels;
@@ -71,10 +73,16 @@ public:
         // The amplifier driver rewrites its gain on power-up, so read it again once, while still on.
         if (pcm_ != nullptr && pcm_is_ready(pcm_) && !gains_logged_) {
             gains_logged_ = true;
-            mixer_->log_speaker_gains("after playback");
+            mixer_->log_output_gains("after playback");
         }
         if (pcm_ != nullptr) pcm_close(pcm_);
         pcm_ = nullptr;
+    }
+
+    const char* name() override { return route_name(route_); }
+
+    bool take_route_change() override {
+        return std::exchange(route_, mixer_->selected_output()) != route_;
     }
 
 private:
@@ -82,6 +90,7 @@ private:
 
     std::shared_ptr<CardMixer> mixer_;
     pcm* pcm_ = nullptr;
+    OutputRoute route_ = OutputRoute::kSpeaker;
     bool gains_logged_ = false;
 };
 

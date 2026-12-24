@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Samsung Galaxy Book2 (SM-W737PZ / WCD934x + Q6ASM SLIMbus) TinyALSA Mixer Paths -->
 <!-- Translated from the ALSA UCM2 profile Book2/HiFi.conf and the amixer state of Debian v1. -->
-<!-- The Audio HAL applies only the "speaker" and "builtin-mic" paths, each at its first use and only if every control in it exists. -->
+<!-- The Audio HAL applies "speaker", "headphones" and "builtin-mic", each only if every control in it exists. Before it turns one output on, it applies the "-off" path of the other and reads it back. The defaults below and "headset-mic" are not used. -->
 <mixer>
     <!-- Safe default / reset state -->
     <ctl name="SLIMBUS_0_RX Audio Mixer MultiMedia1" value="0" />
@@ -49,6 +49,17 @@
         <ctl name="SpkrRight PA Volume" value="8" />
     </path>
 
+    <path name="speaker-off">
+        <ctl name="SpkrLeft DAC Switch" value="0" />
+        <ctl name="SpkrRight DAC Switch" value="0" />
+        <ctl name="SpkrLeft BOOST Switch" value="0" />
+        <ctl name="SpkrRight BOOST Switch" value="0" />
+        <ctl name="SpkrLeft COMP Switch" value="0" />
+        <ctl name="SpkrRight COMP Switch" value="0" />
+        <ctl name="RX INT7_1 MIX1 INP0" value="ZERO" />
+        <ctl name="RX INT8_1 MIX1 INP0" value="ZERO" />
+    </path>
+
     <!-- Playback: 3.5mm Headphones (Book2 Headset Jack) -->
     <path name="headphones">
         <ctl name="SLIMBUS_0_RX Audio Mixer MultiMedia1" value="1" />
@@ -66,10 +77,20 @@
         <ctl name="RX INT1 DEM MUX" value="CLSH_DSM_OUT" />
         <ctl name="RX INT2 DEM MUX" value="CLSH_DSM_OUT" />
         <ctl name="RX HPH Mode" value="Class-H Hi-Fi" />
+        <!-- With COMP1/COMP2 on, the compander sets the amplifier gain and HPHL/HPHR Volume has no effect. -->
         <ctl name="HPHL Volume" value="20" />
         <ctl name="HPHR Volume" value="20" />
+        <!-- 84 = 0 dB, so this is -10 dB -->
         <ctl name="RX1 Digital Volume" value="74" />
         <ctl name="RX2 Digital Volume" value="74" />
+    </path>
+
+    <path name="headphones-off">
+        <ctl name="Headphone Jack Switch" value="0" />
+        <ctl name="RX INT1_1 MIX1 INP0" value="ZERO" />
+        <ctl name="RX INT2_1 MIX1 INP0" value="ZERO" />
+        <ctl name="COMP1 Switch" value="0" />
+        <ctl name="COMP2 Switch" value="0" />
     </path>
 
     <!-- Capture: Built-in Stereo DMIC (hw:0,1 MultiMedia2 <- SLIMBUS_0_TX, 48kHz 2ch S16_LE) -->

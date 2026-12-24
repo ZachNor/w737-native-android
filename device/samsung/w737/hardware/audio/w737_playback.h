@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Speaker playback logic, independent of AIDL and TinyALSA so it can be tested on the build host.
+// Playback logic for the speakers and the headphones, independent of AIDL and TinyALSA so it can be
+// tested on the build host.
 #pragma once
 
 #include <algorithm>
@@ -60,7 +61,7 @@ inline StreamState next_stream_state(bool is_input, StreamState state, StreamCom
     return state;
 }
 
-// Speaker gain controls, with the raw value that means 0 dB and the step size.
+// Gain controls, with the raw value that means 0 dB and the step size (0 = report the raw value only).
 struct GainControl {
     const char* name;
     int zero_raw;
@@ -71,11 +72,20 @@ inline constexpr GainControl kSpeakerGainControls[] = {
         {"RX7 Mix Digital Volume", 84, 1.0}, {"RX8 Mix Digital Volume", 84, 1.0},
         {"SpkrLeft PA Volume", 0, 1.5},      {"SpkrRight PA Volume", 0, 1.5},
 };
+// While a compander (COMP1/2) is on, it controls the headphone amplifier and the driver ignores
+// HPHL/HPHR Volume. The dB scale the driver gives for those two is not plausible, so none is printed.
+inline constexpr GainControl kHeadphoneGainControls[] = {
+        {"RX1 Digital Volume", 84, 1.0}, {"RX2 Digital Volume", 84, 1.0},
+        {"HPHL Volume", 0, 0.0},         {"HPHR Volume", 0, 0.0},
+        {"COMP1 Switch", 0, 0.0},        {"COMP2 Switch", 0, 0.0},
+};
 
 // Describes the gains returned by read(name, &raw), e.g. "RX7 Digital Volume=84 (+0.0 dB), ...".
-inline std::string describe_speaker_gains(const std::function<bool(const char*, int*)>& read) {
+template <size_t N>
+std::string describe_gains(const GainControl (&controls)[N],
+                           const std::function<bool(const char*, int*)>& read) {
     std::string out;
-    for (const GainControl& control : kSpeakerGainControls) {
+    for (const GainControl& control : controls) {
         if (!out.empty()) out += ", ";
         out += control.name;
         int raw = 0;
@@ -84,8 +94,12 @@ inline std::string describe_speaker_gains(const std::function<bool(const char*, 
             continue;
         }
         char text[48];
-        std::snprintf(text, sizeof(text), "=%d (%+.1f dB)", raw,
-                      (raw - control.zero_raw) * control.db_per_step);
+        if (control.db_per_step == 0.0) {
+            std::snprintf(text, sizeof(text), "=%d", raw);
+        } else {
+            std::snprintf(text, sizeof(text), "=%d (%+.1f dB)", raw,
+                          (raw - control.zero_raw) * control.db_per_step);
+        }
         out += text;
     }
     return out;
@@ -118,6 +132,9 @@ public:
     virtual int queued_frames() = 0;                         // written but not yet played
     virtual void stop() = 0;                                 // drop queued audio
     virtual void close() = 0;
+    virtual const char* name() { return "speaker"; }         // the output last opened, for the log
+    // Whether another output was selected since the last open() or the last call.
+    virtual bool take_route_change() { return false; }
 };
 
 // Feeds one output stream into a PcmDevice. If the device fails, audio is dropped and the caller
@@ -144,6 +161,11 @@ public:
 
     // Returns the number of frames that reached the device. The caller must pace the rest.
     int write(const int8_t* data, int frames, const std::atomic<bool>& stop) {
+        if (device_->take_route_change()) {
+            // Never change the mixer under a running PCM: close it, and open() then switches.
+            close();
+            muted_until_ms_ = 0;  // that was the other output
+        }
         if (!ensure_open()) return 0;
         int done = 0;
         int stalled_ms = 0;
@@ -182,7 +204,7 @@ public:
             const bool repeated = last_xrun_ms_ >= 0 && now - last_xrun_ms_ < kXrunWindowMs;
             last_xrun_ms_ = now;
             if (repeated) return fail("repeated underruns", error, done);
-            log_("speaker underrun, refilling");
+            log_(name() + " underrun, refilling");
             // Only prepares the PCM: it starts again once kPlaybackStartFrames are queued.
             const int prepared = device_->prepare();
             if (prepared < 0) return fail("prepare failed", prepared, done);
@@ -219,7 +241,7 @@ public:
         device_->close();
         open_ = false;
         // The peak shows whether the software volume really attenuated the samples.
-        log_("speaker PCM closed: " + std::to_string(written_) + " frames, peak " +
+        log_(name() + " PCM closed: " + std::to_string(written_) + " frames, peak " +
              std::to_string(peak_dbfs(peak_)) + " dBFS, " + std::to_string(xruns_) + " underruns");
         xruns_ = 0;
     }
@@ -229,6 +251,8 @@ public:
     int peak() const { return peak_; }
 
 private:
+    std::string name() { return device_->name(); }
+
     bool ensure_open() {
         if (open_) return true;
         const int64_t now = clock_();
@@ -239,18 +263,18 @@ private:
             opened_at_ms_ = now;
             written_ = 0;
             peak_ = 0;
-            log_("speaker PCM open: period " + std::to_string(kPlaybackPeriodFrames) + ", buffer " +
+            log_(name() + " PCM open: period " + std::to_string(kPlaybackPeriodFrames) + ", buffer " +
                  std::to_string(kPlaybackBufferFrames) + ", start at " +
                  std::to_string(kPlaybackStartFrames) + " frames");
         } else {
-            log_("speaker PCM open failed: " + error);
+            log_(name() + " PCM open failed: " + error);
             mute(now);
         }
         return open_;
     }
 
     int fail(const char* what, int error, int done) {
-        log_(std::string("speaker playback: ") + what + " (" + std::to_string(error) + ")");
+        log_(name() + " playback: " + what + " (" + std::to_string(error) + ")");
         const int64_t now = clock_();
         if (now - opened_at_ms_ >= kStableMs) mute_ms_ = kMinMuteMs;
         close();
@@ -260,7 +284,7 @@ private:
 
     void mute(int64_t now) {
         muted_until_ms_ = now + mute_ms_;
-        log_("speaker muted for " + std::to_string(mute_ms_ / 1000) + " s");
+        log_(name() + " muted for " + std::to_string(mute_ms_ / 1000) + " s");
         mute_ms_ = std::min(mute_ms_ * 2, kMaxMuteMs);
     }
 
