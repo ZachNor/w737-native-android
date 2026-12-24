@@ -121,6 +121,17 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\install\install-ph
 - **Không cần keep-alive:** PCM thu đóng khi app dừng thu và ADSP không kẹt trên kernel `6.12.107`.
 - **Full-duplex — PASS:** loa 0 underrun, dừng bên nào trước cũng được.
 - **Lỗi đã sửa:** `pcm_state()` của TinyALSA 2.0.0 ghi `appl_ptr` cũ vào kernel, làm mic trả về một period lặp mãi ở `d0fcef8`. Bản vá áp lúc build, theo nhánh `master` của TinyALSA.
-- **Còn lại, gộp vào bản sau:** một tiếng pop ngay đầu bản thu, và mic trái clip nhẹ ở `DEC0 = 100`.
+- **Đã sửa ở `3783c54` (mục 8):** một tiếng pop ngay đầu bản thu, và mic trái clip nhẹ ở `DEC0 = 100`.
 - **Khôi phục:** trên Debian, `/root/w737-backup-pre-ef5df6d/` giữ `d0fcef8` (mic lỗi, đừng dùng), `/root/w737-backup-pre-d0fcef8/` giữ `05a0fc8` (bản PASS trước đó), `/root/w737-backup-pre-20b4fad/` giữ `29375ac`.
-- **Chưa có:** tai nghe 3.5 mm, Bluetooth HAL.
+- **Tai nghe 3,5 mm:** xem mục 8.
+
+## 8. Trạng Thái Trên Máy Thật: `3783c54` — Toàn Bộ Audio Có Dây PASS (2026-12-24)
+
+- **Loa — PASS:** 0 underrun, đủ 6 gain đọc lại đúng, PCM đóng sạch, hai chip WSA881x tự ngủ khi hết phát.
+- **Microphone — PASS:** HAL xóa 100 ms đầu rồi fade-in 20 ms, nên hết tiếng pop. `DEC0 = 96`, `DEC1 = 100`, 0 clip, 0 overrun. Vẫn dùng mic trong máy khi cắm headset TRRS.
+- **Tai nghe 3,5 mm — PASS (nghe thử thật):** rõ, cân bằng hai bên, không có tiếng bụp. Cắm/rút khi đang phát chuyển đúng giữa loa và tai nghe, không kêu cùng lúc. Gain `RX1`/`RX2` = 74 (-10 dB).
+- **Cách nhận jack:** overlay `org.w737.overlay.framework` (ký v3 bằng khóa test công khai của AOSP) bật `config_useDevInputEventForAudioJack`.
+- **Chuyển tuyến:** đóng PCM, tắt đường cũ và đọc lại, rồi mới bật đường mới. Nếu tắt lỗi thì im lặng. Âm mà Android muốn phát ra cả hai, như báo thức, chỉ ra loa.
+- **Cần theo dõi:** một lần đóng mic mất 488 ms khi tai nghe mở cùng lúc (thường dưới 60 ms); không kẹt. Khi chuyển tuyến, dòng log `PCM closed` ghi tên đường mới thay vì đường vừa đóng.
+- **Khôi phục:** trên Debian, `/root/w737-backup-pre-3783c54/` giữ `ef5df6d` (bản PASS trước đó), `/root/w737-backup-pre-d0fcef8/` giữ `05a0fc8`, `/root/w737-backup-pre-20b4fad/` giữ `29375ac`. `/root/w737-backup-pre-ef5df6d/` giữ `d0fcef8` (mic lỗi, đừng dùng).
+- **Chưa có:** mic của headset, Bluetooth HAL.
