@@ -12,6 +12,10 @@ ro.vendor.product.cpu.abilist32=
 ro.product.cpu.abilist=arm64-v8a
 ro.product.cpu.abilist64=arm64-v8a
 ro.product.cpu.abilist32=
+# PackageManager re-derives app ABIs only when a partition fingerprint changes. Bump the number after
+# changing the ABI or zygote settings; otherwise multi-arch system apps such as WebView keep the ABI
+# stored in an existing /data and cannot start.
+ro.vendor.build.fingerprint=w737/w737/w737:16/PHASE2A/1:userdebug/dev-keys
 ro.crypto.state=unencrypted
 sys.use_memfd=true
 # Phase 2A kernel omits CONFIG_VSOCKETS; stop traced from crash-looping on AF_VSOCK

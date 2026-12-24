@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
@@ -57,6 +58,37 @@ inline StreamState next_stream_state(bool is_input, StreamState state, StreamCom
             return StreamState::kStandby;
     }
     return state;
+}
+
+// Speaker gain controls, with the raw value that means 0 dB and the step size.
+struct GainControl {
+    const char* name;
+    int zero_raw;
+    double db_per_step;
+};
+inline constexpr GainControl kSpeakerGainControls[] = {
+        {"RX7 Digital Volume", 84, 1.0},     {"RX8 Digital Volume", 84, 1.0},
+        {"RX7 Mix Digital Volume", 84, 1.0}, {"RX8 Mix Digital Volume", 84, 1.0},
+        {"SpkrLeft PA Volume", 0, 1.5},      {"SpkrRight PA Volume", 0, 1.5},
+};
+
+// Describes the gains returned by read(name, &raw), e.g. "RX7 Digital Volume=84 (+0.0 dB), ...".
+inline std::string describe_speaker_gains(const std::function<bool(const char*, int*)>& read) {
+    std::string out;
+    for (const GainControl& control : kSpeakerGainControls) {
+        if (!out.empty()) out += ", ";
+        out += control.name;
+        int raw = 0;
+        if (!read(control.name, &raw)) {
+            out += "=unreadable";
+            continue;
+        }
+        char text[48];
+        std::snprintf(text, sizeof(text), "=%d (%+.1f dB)", raw,
+                      (raw - control.zero_raw) * control.db_per_step);
+        out += text;
+    }
+    return out;
 }
 
 // Level of a 16-bit sample peak in dBFS, -96 for silence.

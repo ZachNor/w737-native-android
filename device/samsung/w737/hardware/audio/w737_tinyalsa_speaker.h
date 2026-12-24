@@ -89,7 +89,14 @@ public:
         apply_volume_locked();
         log_audio("speaker route applied on card " + std::to_string(card_) + " (" +
                   std::to_string(settings.size()) + " controls)");
+        log_gains_locked("after routing");
         return card_;
+    }
+
+    // Logs the gains the driver reports. They can come from its register cache.
+    void log_gains(const char* when) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (routed_) log_gains_locked(when);
     }
 
     void set_master_volume(float volume) {
@@ -157,6 +164,16 @@ private:
             if (mixer_ctl_set_value(ctl, i, value) < 0) return false;
         }
         return true;
+    }
+
+    void log_gains_locked(const char* when) {
+        const auto read = [this](const char* name, int* raw) {
+            mixer_ctl* ctl = mixer_get_ctl_by_name(mixer_.get(), name);
+            if (ctl == nullptr) return false;
+            *raw = mixer_ctl_get_value(ctl, 0);
+            return *raw >= 0;
+        };
+        log_audio(std::string("gains ") + when + ": " + describe_speaker_gains(read));
     }
 
     void apply_volume_locked() {
@@ -233,6 +250,11 @@ public:
     void stop() override { pcm_stop(pcm_); }
 
     void close() override {
+        // The amplifier driver rewrites its gain on power-up, so read it again once, while still on.
+        if (pcm_ != nullptr && pcm_is_ready(pcm_) && !gains_logged_) {
+            gains_logged_ = true;
+            mixer_->log_gains("after playback");
+        }
         if (pcm_ != nullptr) pcm_close(pcm_);
         pcm_ = nullptr;
     }
@@ -242,6 +264,7 @@ private:
 
     std::shared_ptr<SpeakerMixer> mixer_;
     pcm* pcm_ = nullptr;
+    bool gains_logged_ = false;
 };
 
 }  // namespace w737

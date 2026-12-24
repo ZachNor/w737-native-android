@@ -4,7 +4,7 @@
 // The AIDL audio policy path never reads audio_policy_volumes.xml, so a group missing here ends up
 // with a 0..0 index range, which crashes Settings > Sound & vibration. Curves are the AOSP defaults
 // (services/audiopolicy/config, lineage-23.2); index ranges match AudioService's defaults, with
-// music at ro.config.media_vol_steps. Group names must match the stream names used by the policy
+// music at ro.config.media_vol_steps. Only music on the speaker has its own curve. Group names must match the stream names used by the policy
 // engine's default product strategies.
 //
 // Plain C++17 without AIDL types, so w737_volume_groups_test.cpp can check it on the build host.
@@ -43,6 +43,9 @@ constexpr VolumeCurveRef curve(const VolumePoint (&points)[N]) {
 inline constexpr VolumePoint kVoiceCallHeadsetCurve[] = {{0, -4200}, {33, -2800}, {66, -1400}, {100, 0}};
 inline constexpr VolumePoint kVoiceCallSpeakerCurve[] = {{0, -2400}, {33, -1600}, {66, -800}, {100, 0}};
 inline constexpr VolumePoint kMediaCurve[] = {{1, -5800}, {20, -4000}, {60, -1700}, {100, 0}};
+// The AOSP media curve is inaudible on these speakers below about 40 %, so this one is raised by
+// up to 15 dB at the bottom. Full volume stays at 0 dB.
+inline constexpr VolumePoint kMusicSpeakerCurve[] = {{1, -4200}, {25, -2400}, {50, -1450}, {75, -650}, {100, 0}};
 inline constexpr VolumePoint kNonMutableHearingAidCurve[] = {{0, -12700}, {20, -8000}, {60, -4000}, {100, 0}};
 inline constexpr VolumePoint kSystemHeadsetCurve[] = {{1, -3000}, {33, -2600}, {66, -2200}, {100, -1800}};
 inline constexpr VolumePoint kSystemCurve[] = {{1, -2400}, {33, -1800}, {66, -1200}, {100, -600}};
@@ -66,7 +69,7 @@ inline constexpr VolumeGroupDef kVolumeGroups[] = {
         {"AUDIO_STREAM_RING", 0, 7,
          {curve(kHeadsetCurve), curve(kRingSpeakerCurve), curve(kHeadsetCurve), curve(kExtMediaCurve), curve(kHearingAidCurve)}},
         {"AUDIO_STREAM_MUSIC", 0, 25,
-         {curve(kMediaCurve), curve(kMediaCurve), curve(kMediaCurve), curve(kMediaCurve), curve(kHearingAidCurve)}},
+         {curve(kMediaCurve), curve(kMusicSpeakerCurve), curve(kMediaCurve), curve(kMediaCurve), curve(kHearingAidCurve)}},
         {"AUDIO_STREAM_ALARM", 1, 7,
          {curve(kNonMutableHeadsetCurve), curve(kAlarmSpeakerCurve), curve(kNonMutableHeadsetCurve), curve(kNonMutableExtCurve), curve(kNonMutableHearingAidCurve)}},
         {"AUDIO_STREAM_NOTIFICATION", 0, 7,

@@ -336,6 +336,28 @@ void test_lifecycle() {
     check(f.play() == w737::kPlaybackPeriodFrames && f.device.opens == 2, "reopen after standby");
 }
 
+void test_gain_readback() {
+    std::map<std::string, int> raw = {
+            {"RX7 Digital Volume", 84},     {"RX8 Digital Volume", 74},
+            {"RX7 Mix Digital Volume", 84}, {"RX8 Mix Digital Volume", 0},
+            {"SpkrLeft PA Volume", 8},      {"SpkrRight PA Volume", 12},
+    };
+    const auto read = [&](const char* name, int* value) {
+        const auto it = raw.find(name);
+        if (it == raw.end()) return false;
+        *value = it->second;
+        return true;
+    };
+    check(w737::describe_speaker_gains(read) ==
+                  "RX7 Digital Volume=84 (+0.0 dB), RX8 Digital Volume=74 (-10.0 dB), "
+                  "RX7 Mix Digital Volume=84 (+0.0 dB), RX8 Mix Digital Volume=0 (-84.0 dB), "
+                  "SpkrLeft PA Volume=8 (+12.0 dB), SpkrRight PA Volume=12 (+18.0 dB)",
+          "gain readback text");
+    raw.erase("SpkrLeft PA Volume");
+    check(w737::describe_speaker_gains(read).find("SpkrLeft PA Volume=unreadable, SpkrRight") !=
+                  std::string::npos, "a missing control is reported, not hidden");
+}
+
 void test_mixer_paths(const char* file_name) {
     std::ifstream file(file_name);
     const std::string xml((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -402,6 +424,7 @@ int main(int argc, char** argv) {
     test_peak();
     test_errors();
     test_lifecycle();
+    test_gain_readback();
     test_mixer_paths(argv[1]);
     if (failures != 0) return 1;
     std::printf("w737_playback_test: OK\n");
