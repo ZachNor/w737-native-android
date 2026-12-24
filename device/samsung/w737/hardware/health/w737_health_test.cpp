@@ -43,6 +43,7 @@ struct HealthInfo {
 namespace {
 
 namespace fs = std::filesystem;
+using w737::BatteryCapacityLevel;
 using w737::BatteryStatus;
 using w737::HealthInfo;
 using Attributes = std::map<std::string, std::string>;
@@ -139,12 +140,28 @@ void test_sysfs_values_are_trimmed() {
     check(sysfs.read().batteryLevel == 90, "trailing whitespace does not hide the scope");
 }
 
+void test_shutdown_is_left_to_android() {
+    for (int level = 0; level <= 100; ++level) {
+        for (const char* status : {"Discharging", "Charging", "Not charging", "Full"}) {
+            FakeSysfs sysfs;
+            sysfs.add("sbs-7-000b", system_battery(level, status));
+            const HealthInfo info = sysfs.read();
+            check(info.batteryLevel == level, "the level is passed on unchanged");
+            check(info.batteryCapacityLevel == BatteryCapacityLevel::UNSUPPORTED,
+                  "no capacity level is derived from the percentage");
+        }
+    }
+    check(FakeSysfs().read().batteryCapacityLevel == BatteryCapacityLevel::UNSUPPORTED,
+          "the fallback without a battery has no capacity level either");
+}
+
 }  // namespace
 
 int main() {
     test_peripherals_are_ignored();
     test_system_supplies_are_kept();
     test_sysfs_values_are_trimmed();
+    test_shutdown_is_left_to_android();
     if (failures) {
         std::fprintf(stderr, "w737_health_test: %d check(s) FAILED\n", failures);
         return 1;

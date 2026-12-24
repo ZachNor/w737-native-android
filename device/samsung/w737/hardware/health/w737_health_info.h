@@ -99,22 +99,6 @@ inline BatteryHealth parse_battery_health(const std::string& s) {
     return BatteryHealth::GOOD;
 }
 
-inline BatteryCapacityLevel level_to_capacity_enum(int32_t level, BatteryStatus status) {
-    if (status == BatteryStatus::FULL || level >= 100) {
-        return BatteryCapacityLevel::FULL;
-    }
-    if (level <= 5) {
-        return BatteryCapacityLevel::CRITICAL;
-    }
-    if (level <= 15) {
-        return BatteryCapacityLevel::LOW;
-    }
-    if (level >= 85) {
-        return BatteryCapacityLevel::HIGH;
-    }
-    return BatteryCapacityLevel::NORMAL;
-}
-
 inline HealthInfo collect_health_info(const std::string& root = kPowerSupplyRoot) {
     HealthInfo info{};
     info.batteryHealth = BatteryHealth::GOOD;
@@ -123,7 +107,10 @@ inline HealthInfo collect_health_info(const std::string& root = kPowerSupplyRoot
     info.batteryChargeTimeToFullNowSeconds = HealthInfo::BATTERY_CHARGE_TIME_TO_FULL_NOW_SECONDS_UNSUPPORTED;
     info.chargingPolicy = BatteryChargingPolicy::DEFAULT;
     info.chargingState = BatteryChargingState::NORMAL;
-    info.batteryCapacityLevel = BatteryCapacityLevel::UNKNOWN;
+    // With any other value Android ignores the percentage when it decides to shut down: CRITICAL
+    // shuts down at once, even on a charger, and the rest never do. With UNSUPPORTED it shuts down
+    // at 0 % unless the battery is charging.
+    info.batteryCapacityLevel = BatteryCapacityLevel::UNSUPPORTED;
 
     bool found_battery = false;
     DIR* dir = ::opendir(root.c_str());
@@ -186,8 +173,6 @@ inline HealthInfo collect_health_info(const std::string& root = kPowerSupplyRoot
                 if (auto tech = read_sysfs_str(base + "/technology"); tech && !tech->empty()) {
                     info.batteryTechnology = *tech;
                 }
-                info.batteryCapacityLevel =
-                        level_to_capacity_enum(info.batteryLevel, info.batteryStatus);
             }
         }
         ::closedir(dir);
@@ -205,7 +190,6 @@ inline HealthInfo collect_health_info(const std::string& root = kPowerSupplyRoot
         info.batteryFullChargeUah = 5871000;
         info.batteryFullChargeDesignCapacityUah = 5871000;
         info.batteryChargeCounterUah = 5871000;
-        info.batteryCapacityLevel = BatteryCapacityLevel::FULL;
     }
 
     if (info.batteryStatus == BatteryStatus::UNKNOWN) {
