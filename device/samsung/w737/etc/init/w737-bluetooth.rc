@@ -1,0 +1,17 @@
+# Bluetooth HCI HAL. The device address is stored in /mnt/vendor/persist/bluetooth/bdaddr, which is
+# android/persist/bluetooth/bdaddr on W737_A16: one line of text, most significant byte first. The HAL
+# creates it with a random address if it is missing. Like every other file there it survives a data
+# wipe.
+on post-fs-data
+    mkdir /mnt/vendor/persist/bluetooth 0770 bluetooth bluetooth
+    # The file belongs to root if it was copied there from Debian
+    chown bluetooth bluetooth /mnt/vendor/persist/bluetooth/bdaddr
+    chmod 0600 /mnt/vendor/persist/bluetooth/bdaddr
+
+service vendor.w737-bluetooth /vendor/bin/hw/android.hardware.bluetooth-service.w737
+    interface aidl android.hardware.bluetooth.IBluetoothHci/default
+    class hal
+    user bluetooth
+    group bluetooth
+    capabilities NET_ADMIN
+    seclabel u:r:vendor_init:s0

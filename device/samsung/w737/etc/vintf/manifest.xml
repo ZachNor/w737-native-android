@@ -31,6 +31,7 @@
 
     <!-- android.hardware.graphics.composer3 (IComposer/default v4) is declared by /vendor/etc/vintf/manifest/hwc3-drm.xml -->
     <!-- android.hardware.security.keymint / secureclock / sharedsecret / gatekeeper are declared by /vendor/etc/vintf/manifest/w737-keymint.xml -->
+    <!-- android.hardware.bluetooth (IBluetoothHci/default v1) is declared by /vendor/etc/vintf/manifest/w737-bluetooth.xml -->
 
     <hal format="aidl">
         <name>android.hardware.graphics.allocator</name>
@@ -56,6 +57,5 @@
          android.hardware.sensors (ISensors/default v2)
          android.hardware.power (IPower/default v5)
          android.hardware.camera.provider (ICameraProvider/libcamera/0 v3)
-         android.hardware.media.c2 (IComponentStore/v4l2 v1)
-         android.hardware.bluetooth (IBluetoothHci/default v1) -->
+         android.hardware.media.c2 (IComponentStore/v4l2 v1) -->
 </manifest>

@@ -50,6 +50,10 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_volume_gr
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_playback_test.cpp" -o "$WORK/host-playback-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_output_route_test.cpp" -o "$WORK/host-output-route-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread "$DEV_DIR/hardware/audio/w737_capture_test.cpp" -o "$WORK/host-capture-test"
+for sanitizer in address,undefined thread; do
+	g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize="$sanitizer" -fno-sanitize-recover=all \
+		"$DEV_DIR/hardware/bluetooth/w737_bluetooth_test.cpp" -o "$WORK/host-bluetooth-test-${sanitizer%%,*}"
+done
 "$WORK/host-light-test" --self-test
 "$WORK/host-sensors-test" --self-test
 "$WORK/host-vcm-test" --self-test
@@ -57,6 +61,9 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread "$DEV_DIR/hardware/audio/w737_
 "$WORK/host-playback-test" "$DEV_DIR/etc/mixer_paths_w737.xml"
 "$WORK/host-output-route-test" "$DEV_DIR/etc/mixer_paths_w737.xml"
 "$WORK/host-capture-test" "$DEV_DIR/etc/mixer_paths_w737.xml"
+"$WORK/host-bluetooth-test-address" 5
+# ThreadSanitizer cannot run with the address layout randomization of newer kernels.
+setarch "$(uname -m)" -R "$WORK/host-bluetooth-test-thread" 5
 
 printf '=== [3/8] Cross-compiling W737 native ARM64/ARM32 Bionic HALs ===\n'
 make -C "$DEV_DIR/hardware" \
@@ -75,6 +82,7 @@ for bin64 in \
 	"$STAGE/bin/hw/android.hardware.lights-aidl-service.w737" \
 	"$STAGE/bin/hw/android.hardware.health-service.w737" \
 	"$STAGE/bin/hw/android.hardware.audio-service.w737" \
+	"$STAGE/bin/hw/android.hardware.bluetooth-service.w737" \
 	"$STAGE/bin/hw/android.hardware.sensors-service.w737" \
 	"$STAGE/bin/hw/android.hardware.security.keymint-service.w737" \
 	"$STAGE/bin/hw/android.hardware.graphics.allocator-service.w737" \
@@ -268,9 +276,11 @@ install -m 0644 "$DEV_DIR/etc/ueventd.rc" "$STAGE/etc/ueventd.rc"
 install -m 0644 "$DEV_DIR/etc/init/init.w737.rc" "$STAGE/etc/init/init.w737.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-keymint.rc" "$STAGE/etc/init/w737-keymint.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-allocator.rc" "$STAGE/etc/init/w737-allocator.rc"
+install -m 0644 "$DEV_DIR/etc/init/w737-bluetooth.rc" "$STAGE/etc/init/w737-bluetooth.rc"
 install -m 0755 "$DEV_DIR/bin/w737-boot-tune.sh" "$STAGE/bin/w737-boot-tune.sh"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest.xml" "$STAGE/etc/vintf/manifest.xml"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-keymint.xml" "$STAGE/etc/vintf/manifest/w737-keymint.xml"
+install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-bluetooth.xml" "$STAGE/etc/vintf/manifest/w737-bluetooth.xml"
 install -m 0644 "$DEV_DIR/etc/media_codecs.xml" "$STAGE/etc/media_codecs.xml"
 install -m 0644 "$DEV_DIR/etc/media_codecs_v4l2_c2_video.xml" "$STAGE/etc/media_codecs_v4l2_c2_video.xml"
 install -m 0644 "$DEV_DIR/etc/mixer_paths_w737.xml" "$STAGE/etc/mixer_paths_w737.xml"
@@ -365,6 +375,7 @@ assert len(perm_xmls) >= 1, "No permission XML files staged under /vendor/etc/pe
 xml_files = [
     stage / "etc/vintf/manifest.xml",
     stage / "etc/vintf/manifest/w737-keymint.xml",
+    stage / "etc/vintf/manifest/w737-bluetooth.xml",
     stage / "etc/vintf/manifest/hwc3-drm.xml",
     stage / "etc/media_codecs.xml",
     stage / "etc/media_codecs_v4l2_c2_video.xml",
@@ -425,6 +436,18 @@ assert "interface aidl android.hardware.wifi.supplicant.ISupplicant/default" in 
 for wconf in ("wpa_supplicant.conf", "wpa_supplicant_overlay.conf"):
     assert (stage / "etc/wifi" / wconf).is_file(), f"Missing /vendor/etc/wifi/{wconf}"
 print("  [WIFI OK] wpa_supplicant ISupplicant V4 binary, configs, init service and VINTF entry agree")
+
+bt = ET.parse(stage / "etc/vintf/manifest/w737-bluetooth.xml").getroot().findall("hal")
+assert len(bt) == 1 and bt[0].get("format") == "aidl", "w737-bluetooth.xml must declare one AIDL HAL"
+assert bt[0].findtext("name") == "android.hardware.bluetooth" and bt[0].findtext("version") == "1"
+assert bt[0].findtext("fqname") == "IBluetoothHci/default", "bluetooth must declare IBluetoothHci/default"
+assert b"f0eb2eb6d3b970cef8fb1b6e22c4ec39a4da5119" in (
+    stage / "bin/hw/android.hardware.bluetooth-service.w737"
+).read_bytes(), "the Bluetooth HAL lacks the frozen IBluetoothHci V1 hash"
+bt_rc = (stage / "etc/init/w737-bluetooth.rc").read_text(encoding="utf-8")
+for req in ("capabilities NET_ADMIN", "mkdir /mnt/vendor/persist/bluetooth 0770 bluetooth bluetooth"):
+    assert req in bt_rc, f"Missing '{req}' in w737-bluetooth.rc"
+print("  [BT OK] IBluetoothHci V1 binary, init service and VINTF entry agree")
 
 wifi_perm = stage / "etc/permissions/android.hardware.wifi.xml"
 assert wifi_perm.is_file(), "Missing /vendor/etc/permissions/android.hardware.wifi.xml"
