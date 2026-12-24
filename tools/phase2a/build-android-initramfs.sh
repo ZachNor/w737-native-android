@@ -105,4 +105,6 @@ mkdir -p "$(dirname -- "$OUT_IMG")"
 ) | gzip -9n >"$OUT_IMG"
 
 ls -lh "$OUT_IMG"
+# Recorded in the CI log so a downloaded copy can be checked before flashing
+(cd "$(dirname -- "$OUT_IMG")" && sha256sum "$(basename -- "$OUT_IMG")" | tee SHA256SUMS.initramfs)
 printf 'build-android-initramfs: OK (%s, krel=%s)\n' "$OUT_IMG" "$KREL"
