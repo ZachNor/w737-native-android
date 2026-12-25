@@ -80,6 +80,8 @@ if [ -x "$HOST_AIDL" ] && "$HOST_AIDL" --help 2>&1 | grep -q 'ndk'; then
 	gen_pkg_host "$AIDL_GEN" android/hardware/wifi/common 2 44fb0463d3472a4652918312515607dca49fce56
 	gen_pkg_host "$AIDL_GEN" android/hardware/wifi/supplicant 4 b6b6f91847316363ec67aa204f584aa141692277
 	gen_pkg_host "$AIDL_GEN" android/hardware/common/fmq 1
+	gen_pkg_host "$AIDL_GEN" android/hardware/media/bufferpool2 2 c12818c51418fbfc76f1b81eba6678d75cf526c1
+	gen_pkg_host "$AIDL_GEN" android/hardware/media/c2 1 d4c3897135ef9475dee2021ac39a41ae79c7690e
 	gen_pkg_host "$AIDL_GEN" android/media/audio/common 4 af71e6ae2c6861fc2b09bb477e7285e6777cd41c
 	gen_pkg_host "$AIDL_GEN" android/media/audio/eraser 1 d0f24b98624bc07be92c5dc38302f967c522ff14
 	gen_pkg_host "$AIDL_GEN" android/hardware/audio/common 4 0ee71d2de1a8f272238a96f6da793744e6dd3e60
@@ -140,6 +142,8 @@ else
 			gen_pkg android/hardware/light 2
 			gen_pkg android/hardware/bluetooth 1
 			gen_pkg android/hardware/sensors 3
+			gen_pkg android/hardware/media/bufferpool2 2
+			gen_pkg android/hardware/media/c2 1
 			gen_pkg android/hardware/wifi/common 2
 			gen_pkg android/hardware/wifi/supplicant 4
 			gen_pkg android/hardware/common/fmq 1
@@ -249,6 +253,11 @@ while IFS= read -r f; do SENSORS_AIDL_SRCS+=("$f"); done < <(find \
 	"$AIDL_GEN/src/android/hardware/common" \
 	"$AIDL_GEN/src/android/hardware/sensors" \
 	-name '*.cpp' | sort)
+CODEC2_AIDL_SRCS=()
+while IFS= read -r f; do CODEC2_AIDL_SRCS+=("$f"); done < <(find \
+	"$AIDL_GEN/src/android/hardware/common" \
+	"$AIDL_GEN/src/android/hardware/media" \
+	-name '*.cpp' | sort)
 AUDIO_AIDL_SRCS=()
 while IFS= read -r f; do AUDIO_AIDL_SRCS+=("$f"); done < <(find \
 	"$AIDL_GEN/src/android/hardware/common" \
@@ -267,6 +276,7 @@ build_aidl_lib "$LAYER_DIR/libw737_health_aidl.a" "$WORK_DIR/obj-health-aidl" "$
 build_aidl_lib "$LAYER_DIR/libw737_light_aidl.a" "$WORK_DIR/obj-light-aidl" "${LIGHT_AIDL_SRCS[@]}"
 build_aidl_lib "$LAYER_DIR/libw737_bluetooth_aidl.a" "$WORK_DIR/obj-bluetooth-aidl" "${BLUETOOTH_AIDL_SRCS[@]}"
 build_aidl_lib "$LAYER_DIR/libw737_sensors_aidl.a" "$WORK_DIR/obj-sensors-aidl" "${SENSORS_AIDL_SRCS[@]}"
+build_aidl_lib "$LAYER_DIR/libw737_codec2_aidl.a" "$WORK_DIR/obj-codec2-aidl" "${CODEC2_AIDL_SRCS[@]}"
 build_aidl_lib "$LAYER_DIR/libw737_audio_aidl.a" "$WORK_DIR/obj-audio-aidl" "${AUDIO_AIDL_SRCS[@]}"
 build_aidl_lib "$LAYER_DIR/libw737_wifi_aidl.a" "$WORK_DIR/obj-wifi-aidl" "${WIFI_AIDL_SRCS[@]}"
 

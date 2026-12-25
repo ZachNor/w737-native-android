@@ -50,12 +50,17 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_playback_
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_output_route_test.cpp" -o "$WORK/host-output-route-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread "$DEV_DIR/hardware/audio/w737_capture_test.cpp" -o "$WORK/host-capture-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/health/w737_health_test.cpp" -o "$WORK/host-health-test"
+# The AOSP Codec2 headers need Clang. They take addresses of members of null objects, hence no-sanitize=null.
+HOST_CLANG="$(command -v clang++-18 || command -v clang++ || true)"
+[ -n "$HOST_CLANG" ] || die "clang++ not found (needed for the Codec2 host test)"
 for sanitizer in address,undefined thread; do
 	g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize="$sanitizer" -fno-sanitize-recover=all \
 		"$DEV_DIR/hardware/bluetooth/w737_bluetooth_test.cpp" -o "$WORK/host-bluetooth-test-${sanitizer%%,*}"
 	g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize="$sanitizer" -fno-sanitize-recover=all \
 		"$DEV_DIR/hardware/sensors/w737_sensors_test.cpp" -o "$WORK/host-sensors-test-${sanitizer%%,*}"
-	g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize="$sanitizer" -fno-sanitize-recover=all \
+	"$HOST_CLANG" -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread \
+		-fsanitize="$sanitizer" -fno-sanitize-recover=all -fno-sanitize=null \
+		-isystem "$DEV_DIR/hardware/codec2/aosp_c2_headers" \
 		"$DEV_DIR/hardware/codec2/w737_codec2_test.cpp" -o "$WORK/host-codec2-test-${sanitizer%%,*}"
 done
 "$WORK/host-light-test" --self-test
@@ -292,6 +297,7 @@ install -m 0644 "$DEV_DIR/etc/vintf/manifest.xml" "$STAGE/etc/vintf/manifest.xml
 install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-keymint.xml" "$STAGE/etc/vintf/manifest/w737-keymint.xml"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-bluetooth.xml" "$STAGE/etc/vintf/manifest/w737-bluetooth.xml"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-sensors.xml" "$STAGE/etc/vintf/manifest/w737-sensors.xml"
+install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-codec2.xml" "$STAGE/etc/vintf/manifest/w737-codec2.xml"
 install -m 0644 "$DEV_DIR/etc/media_codecs.xml" "$STAGE/etc/media_codecs.xml"
 install -m 0644 "$DEV_DIR/etc/media_codecs_v4l2_c2_video.xml" "$STAGE/etc/media_codecs_v4l2_c2_video.xml"
 install -m 0644 "$DEV_DIR/etc/mixer_paths_w737.xml" "$STAGE/etc/mixer_paths_w737.xml"
@@ -388,6 +394,7 @@ xml_files = [
     stage / "etc/vintf/manifest/w737-keymint.xml",
     stage / "etc/vintf/manifest/w737-bluetooth.xml",
     stage / "etc/vintf/manifest/w737-sensors.xml",
+    stage / "etc/vintf/manifest/w737-codec2.xml",
     stage / "etc/vintf/manifest/hwc3-drm.xml",
     stage / "etc/media_codecs.xml",
     stage / "etc/media_codecs_v4l2_c2_video.xml",
@@ -430,15 +437,35 @@ mc_root = ET.fromstring(mc_xml.encode("utf-8"))
 for inc in mc_root.iter("Include"):
     href = inc.get("href")
     assert (stage / "etc" / href).is_file(), f"media_codecs.xml includes {href}, which is not staged"
-    # Venus codecs may be advertised only together with the service that provides them.
-    assert href != "media_codecs_v4l2_c2_video.xml", "c2.v4l2.* codecs have no IComponentStore service yet"
 for codec in mc_root.iter("MediaCodec"):
     if codec.get("name").startswith("c2.android."):
         assert codec.get("update") == "true", f"{codec.get('name')}: without update=true Android refuses the entry"
-for codec in ET.fromstring(v4l2_xml.encode("utf-8")).iter("MediaCodec"):
-    if codec.get("name").endswith(".decoder"):
-        limit = codec.find("Limit[@name='concurrent-instances']")
-        assert limit is not None and limit.get("max") == "4", f"{codec.get('name')} must allow 4 instances"
+assert [i.get("href") for i in mc_root.iter("Include")] == ["media_codecs_v4l2_c2_video.xml"]
+venus = list(ET.fromstring(v4l2_xml.encode("utf-8")).iter("MediaCodec"))
+assert [c.get("name") for c in venus] == [f"c2.v4l2.{c}.decoder" for c in ("avc", "hevc", "vp9")], "Venus decoders"
+for codec in venus:
+    limits = {limit.get("name"): limit for limit in codec.findall("Limit")}
+    assert codec.get("rank") == "100", f"{codec.get('name')} must come before the software decoders"
+    assert limits["concurrent-instances"].get("max") == "4", f"{codec.get('name')} must allow 4 instances"
+    assert (limits["size"].get("min"), limits["size"].get("max")) == ("96x96", "4096x4096")
+
+# The declaration, the init service and the binary belong together: Android waits for a declared codec service.
+codec2 = ET.parse(stage / "etc/vintf/manifest/w737-codec2.xml").getroot().findall("hal")
+assert len(codec2) == 1 and codec2[0].get("format") == "aidl", "w737-codec2.xml must declare one AIDL HAL"
+assert codec2[0].findtext("name") == "android.hardware.media.c2" and codec2[0].findtext("version") == "1"
+assert codec2[0].findtext("fqname") == "IComponentStore/default", "codec2 must declare IComponentStore/default"
+c2_bin = (stage / "bin/hw/android.hardware.media.c2-service.w737").read_bytes()
+for package, digest in (("c2 V1", b"d4c3897135ef9475dee2021ac39a41ae79c7690e"),
+                        ("bufferpool2 V2", b"c12818c51418fbfc76f1b81eba6678d75cf526c1")):
+    assert digest in c2_bin, f"the Codec2 service lacks the frozen hash of {package}"
+codec2_rc = (stage / "etc/init/init.w737.rc").read_text(encoding="utf-8").split("service vendor.w737-codec2 ", 1)[1]
+codec2_rc = codec2_rc.split("\n\n", 1)[0]
+for req in ("interface aidl android.hardware.media.c2.IComponentStore/default", "class hal", "user mediacodec",
+            "group camera mediacodec"):
+    assert req in codec2_rc, f"vendor.w737-codec2: missing '{req}'"
+assert "oneshot" not in codec2_rc and "disabled" not in codec2_rc, "vendor.w737-codec2 must start and restart"
+props = (stage / "build.prop").read_text(encoding="utf-8").splitlines()
+assert "debug.stagefright.c2-poolmask=0x50000" in props, "the Codec2 service needs c2-poolmask 0x50000"
 
 ueventd = (stage / "etc/ueventd.rc").read_text(encoding="utf-8")
 for node in ("/dev/video12", "/dev/video13"):
@@ -447,7 +474,7 @@ probe_rc = (stage / "etc/init/init.w737.rc").read_text(encoding="utf-8").split("
 probe_rc = probe_rc.split("\n\n", 1)[0]
 for req in ("--probe", "user mediacodec", "group camera mediacodec", "disabled", "oneshot"):
     assert req in probe_rc, f"vendor.w737-venus-probe: missing '{req}'"
-print("  [CODEC OK] media_codecs.xml, Venus limits, ueventd.rc and the Venus probe service agree")
+print("  [CODEC OK] Codec2 V1 binary, init services, VINTF entry, codec XMLs, pool mask and ueventd.rc agree")
 
 for idc_name in ("Vendor_06cb_Product_5810.idc", "Vendor_2d1f_Product_005d.idc"):
     idc_txt = (stage / "usr/idc" / idc_name).read_text(encoding="utf-8")

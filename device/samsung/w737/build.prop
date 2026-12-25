@@ -41,7 +41,8 @@ ro.config.media_vol_steps=25
 
 # Video Hardware Codec2 (Venus c2.v4l2 + mediaswcodec preserved for xHE-AAC / SW fallback)
 media.c2.hal.selection=aidl
-debug.stagefright.c2-poolmask=0xffffff
+# ION (16) + BUFFERQUEUE (18), the AOSP default. The Venus service needs GRALLOC (17) and BLOB (19) to be off.
+debug.stagefright.c2-poolmask=0x50000
 persist.vendor.v4l2_codec2.rank.decoder=1
 ro.vendor.v4l2_codec2.decode_concurrent_instances=4
 

@@ -31,6 +31,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -40,6 +41,16 @@
 #include <vector>
 
 namespace w737::codec2 {
+
+inline std::string Format(const char* format, ...) __attribute__((format(printf, 1, 2)));
+inline std::string Format(const char* format, ...) {
+    char text[512];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(text, sizeof(text), format, args);
+    va_end(args);
+    return text;
+}
 
 // Not every videodev2.h in use has all of these names.
 inline constexpr uint32_t Fourcc(char a, char b, char c, char d) {
@@ -72,6 +83,8 @@ public:
     virtual void Close(int fd) = 0;
     virtual int Ioctl(int fd, unsigned int request, void* arg) = 0;
     virtual int Poll(int fd, short events, int timeout_ms, short* revents) = 0;
+    // poll() on several descriptors. fds[0] is the V4L2 device or has fd -1; the others are always real.
+    virtual int PollMany(struct pollfd* fds, size_t count, int timeout_ms) = 0;
     virtual void* Map(int fd, size_t size, int64_t offset) = 0;  // nullptr on failure
     virtual void Unmap(void* address, size_t size) = 0;
     virtual int AllocDmaBuf(uint64_t size) = 0;
@@ -99,6 +112,11 @@ public:
         p.events = events;
         const int rc = ::poll(&p, 1, timeout_ms);
         *revents = p.revents;
+        if (rc < 0) return errno == EINTR ? 0 : -errno;
+        return rc;
+    }
+    int PollMany(struct pollfd* fds, size_t count, int timeout_ms) override {
+        const int rc = ::poll(fds, static_cast<nfds_t>(count), timeout_ms);
         if (rc < 0) return errno == EINTR ? 0 : -errno;
         return rc;
     }
@@ -293,14 +311,24 @@ private:
 };
 
 struct DecodedFrame {
-    std::shared_ptr<CaptureBuffer> buffer;
-    uint32_t generation = 0;  // with index: argument of ReleaseFrame()
+    std::shared_ptr<CaptureBuffer> buffer;  // nullptr with DecoderConfig::external_capture
+    uint32_t generation = 0;                // with index: argument of ReleaseFrame()
     uint32_t index = 0;
     int64_t timestamp_us = 0;
     uint32_t coded_width = 0, coded_height = 0;
     uint32_t stride = 0, uv_offset = 0;
     int32_t crop_left = 0, crop_top = 0;
     uint32_t crop_width = 0, crop_height = 0;
+    // V4L2_COLORSPACE_*, V4L2_YCBCR_ENC_*, V4L2_QUANTIZATION_*, V4L2_XFER_FUNC_*; 0 is "default", i.e. unknown.
+    uint32_t colorspace = 0, ycbcr_enc = 0, quantization = 0, xfer_func = 0;
+};
+
+// The capture queue after a resolution change.
+struct CaptureFormat {
+    DecodedFrame frame;  // geometry and colours that every picture will have
+    uint64_t pixel_bytes = 0;
+    uint32_t min_buffers = 0;  // what the driver asks for
+    uint32_t slots = 0;
 };
 
 class DecoderClient {
@@ -310,7 +338,10 @@ public:
     virtual bool OnFrame(const DecodedFrame& frame) = 0;
     // Every frame of the stream has been delivered. status is -ETIMEDOUT if the firmware never confirmed it.
     virtual void OnEndOfStream(int status) = 0;
-    virtual void OnFormatChanged(uint32_t /*coded_width*/, uint32_t /*coded_height*/, uint32_t /*buffers*/) {}
+    // The old capture buffers are out of the driver; with external_capture every slot is empty again.
+    virtual void OnFormatChanged(const CaptureFormat& /*format*/) {}
+    // The picture of this input is damaged and will not come.
+    virtual void OnFrameLost(int64_t /*timestamp_us*/) {}
 };
 
 struct DecoderConfig {
@@ -321,6 +352,9 @@ struct DecoderConfig {
     uint32_t input_buffer_size = 2u << 20;
     uint32_t extra_capture_buffers = 4;  // above the driver's minimum, for frames held by the client
     Nv12Layout (*layout)(uint32_t width, uint32_t height) = ReferenceNv12Layout;
+    // The client supplies the capture buffers with QueueCaptureSlot(), one by one and at any time after
+    // OnFormatChanged(). The queue streams from the start, also with fewer buffers than it has slots.
+    bool external_capture = false;
     bool map_capture = false;
     int capture_fill = -1;  // 0..255: fill new capture buffers with this byte (needs map_capture)
     int last_timeout_ms = 500;
@@ -397,6 +431,11 @@ public:
 
     // One access unit. -EAGAIN: no free input buffer, call Process() first.
     int QueueInput(const uint8_t* data, size_t size, int64_t timestamp_us) {
+        return QueueInput(nullptr, 0, data, size, timestamp_us);
+    }
+
+    // The same with other data, such as parameter sets, in front of it.
+    int QueueInput(const uint8_t* prefix, size_t prefix_size, const uint8_t* data, size_t size, int64_t timestamp_us) {
         if (error_ != 0) return error_;
         if (fd_ < 0) return -EBADF;
         if (draining_) return -EBUSY;
@@ -404,14 +443,15 @@ public:
         if (data == nullptr || size == 0) return -EINVAL;
         const auto in = std::find_if(inputs_.begin(), inputs_.end(), [](const Input& i) { return !i.queued; });
         if (in == inputs_.end()) return -EAGAIN;
-        if (size > in->length) return -EMSGSIZE;
+        if (size > in->length || prefix_size > in->length - size) return -EMSGSIZE;
         if (stopped_) {
             const int rc = Resume();
             if (rc < 0) return rc;
         }
-        std::memcpy(in->address, data, size);
+        if (prefix_size > 0) std::memcpy(in->address, prefix, prefix_size);
+        std::memcpy(in->address + prefix_size, data, size);
         Buffer b(kOutput, V4L2_MEMORY_MMAP, static_cast<uint32_t>(in - inputs_.begin()));
-        b.plane.bytesused = static_cast<uint32_t>(size);
+        b.plane.bytesused = static_cast<uint32_t>(prefix_size + size);
         b.plane.length = static_cast<uint32_t>(in->length);
         b.v4l2.timestamp.tv_sec = static_cast<decltype(b.v4l2.timestamp.tv_sec)>(timestamp_us / 1000000);
         b.v4l2.timestamp.tv_usec = static_cast<decltype(b.v4l2.timestamp.tv_usec)>(timestamp_us % 1000000);
@@ -472,10 +512,7 @@ public:
             FinishDrain(0);
             return 0;
         }
-        short events = POLLPRI;
-        // Asking for a queue that has no buffers makes the driver report POLLERR.
-        if (InputsQueued() > 0) events |= POLLOUT;
-        if (capture_streaming_ && !last_seen_ && CapturesQueued() > 0) events |= POLLIN;
+        const short events = PollEvents();
         short revents = 0;
         int rc = ops_.Poll(fd_, events, timeout_ms, &revents);
         if (rc < 0) return Fail(rc, "poll");
@@ -490,6 +527,8 @@ public:
         }
         if ((rc = AdvanceFormatChange()) < 0) return rc;
         if (last_seen_ && !change_pending_ && draining_) FinishDrain(0);
+        // Without a buffer to write to the firmware cannot finish, however long the client keeps them all.
+        if (draining_ && capture_streaming_ && CapturesQueued() == 0) ExtendDrain();
         if (draining_ && ops_.NowMs() >= drain_deadline_ms_) FinishDrain(-ETIMEDOUT);
         return error_;
     }
@@ -501,6 +540,35 @@ public:
         if (error_ == 0 && fd_ >= 0 && capture_streaming_ && !change_pending_ && !last_seen_) QueueCapture(index);
     }
 
+    // For a client that waits on several descriptors: poll fd() for PollEvents(), then call Process(0). Call it
+    // also from time to time while HasDeadline().
+    int fd() const { return fd_; }
+    short PollEvents() const {
+        short events = POLLPRI;
+        // Asking for a queue that has no buffers makes the driver report POLLERR.
+        if (InputsQueued() > 0) events = static_cast<short>(events | POLLOUT);
+        if (capture_streaming_ && !last_seen_ && CapturesQueued() > 0) events = static_cast<short>(events | POLLIN);
+        return events;
+    }
+    bool HasDeadline() const { return draining_ || (change_pending_ && capture_streaming_); }
+
+    // external_capture only. A slot is free unless the driver has its buffer.
+    bool CanQueueCapture() const {
+        return error_ == 0 && fd_ >= 0 && capture_streaming_ && !change_pending_ && !last_seen_;
+    }
+    // Gives the driver a DMA-BUF in this slot, a new one or the one it had before. The descriptor must stay
+    // open until the picture comes or OnFormatChanged() is called: a flush queues it again. A picture that
+    // OnFrame() refuses (false) goes back to the driver by itself. -EAGAIN: not now, see CanQueueCapture().
+    int QueueCaptureSlot(uint32_t slot, int dmabuf_fd, uint64_t size) {
+        if (error_ != 0) return error_;
+        if (!config_.external_capture || slot >= captures_.size() || dmabuf_fd < 0 || size > UINT32_MAX) return -EINVAL;
+        if (captures_[slot].owner == Owner::kDriver) return -EBUSY;
+        if (!CanQueueCapture()) return -EAGAIN;
+        captures_[slot].fd = dmabuf_fd;
+        captures_[slot].size = size;
+        return QueueCapture(slot);
+    }
+
     size_t FreeInputs() const { return inputs_.size() - InputsQueued(); }
     int error() const { return error_; }
     const std::string& error_text() const { return error_text_; }
@@ -510,7 +578,7 @@ private:
     static constexpr uint32_t kOutput = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
     static constexpr uint32_t kCapture = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
 
-    enum class Owner { kIdle, kDriver, kClient };
+    enum class Owner { kEmpty, kIdle, kDriver, kClient };  // kEmpty: external_capture, no buffer yet
     struct Input {
         uint8_t* address = nullptr;
         size_t length = 0;
@@ -518,6 +586,8 @@ private:
     };
     struct Capture {
         std::shared_ptr<CaptureBuffer> buffer;
+        int fd = -1;
+        uint64_t size = 0;
         Owner owner = Owner::kIdle;
     };
     // v4l2_buffer with its single plane. Not copyable: v4l2 points to plane.
@@ -643,6 +713,7 @@ private:
                 ++stats_.empty_buffers;
             } else if (failed) {
                 ++stats_.bad_frames;
+                client_.OnFrameLost(Timestamp(b));
             } else {
                 Deliver(index, b);
             }
@@ -663,19 +734,23 @@ private:
         f.buffer = captures_[index].buffer;
         f.generation = generation_;
         f.index = index;
-        f.timestamp_us = static_cast<int64_t>(b.v4l2.timestamp.tv_sec) * 1000000 + b.v4l2.timestamp.tv_usec;
+        f.timestamp_us = Timestamp(b);
         ++stats_.frames;
-        drain_deadline_ms_ = ops_.NowMs() + config_.drain_timeout_ms;  // still making progress
+        ExtendDrain();  // still making progress
         captures_[index].owner = Owner::kClient;  // before the callback, which may already release it
         const bool keep = client_.OnFrame(f);
         if (!keep && captures_[index].owner == Owner::kClient) captures_[index].owner = Owner::kIdle;
     }
 
+    static int64_t Timestamp(const Buffer& b) {
+        return static_cast<int64_t>(b.v4l2.timestamp.tv_sec) * 1000000 + b.v4l2.timestamp.tv_usec;
+    }
+    void ExtendDrain() { drain_deadline_ms_ = ops_.NowMs() + config_.drain_timeout_ms; }
+
     int QueueCapture(uint32_t index) {
-        const CaptureBuffer& buffer = *captures_[index].buffer;
         Buffer b(kCapture, V4L2_MEMORY_DMABUF, index);
-        b.plane.m.fd = buffer.fd();
-        b.plane.length = static_cast<uint32_t>(buffer.size());
+        b.plane.m.fd = captures_[index].fd;
+        b.plane.length = static_cast<uint32_t>(captures_[index].size);
         const int rc = ops_.Ioctl(fd_, VIDIOC_QBUF, b.get());
         if (rc < 0) return Fail(rc, "QBUF(CAPTURE)");
         captures_[index].owner = Owner::kDriver;
@@ -739,6 +814,10 @@ private:
         format_.uv_offset = format_.stride * pix.height;
         format_.crop_width = pix.width;
         format_.crop_height = pix.height;
+        format_.colorspace = pix.colorspace;
+        format_.ycbcr_enc = pix.ycbcr_enc;
+        format_.quantization = pix.quantization;
+        format_.xfer_func = pix.xfer_func;
         struct v4l2_selection sel {};
         sel.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         sel.target = V4L2_SEL_TGT_COMPOSE;
@@ -766,7 +845,12 @@ private:
         uint32_t count = std::min<uint32_t>(stats_.min_capture_buffers + config_.extra_capture_buffers, 32);
         rc = RequestBuffers(kCapture, V4L2_MEMORY_DMABUF, &count);
         if (rc < 0) return Fail(rc, "REQBUFS(CAPTURE)");
-        for (uint32_t i = 0; i < count; ++i) {
+        if (config_.external_capture) {
+            Capture empty;
+            empty.owner = Owner::kEmpty;
+            captures_.assign(count, empty);
+        }
+        for (uint32_t i = 0; i < count && !config_.external_capture; ++i) {
             rc = AddCapture(layout);
             if (rc < 0) return rc;
         }
@@ -777,7 +861,12 @@ private:
         if (rc < 0) return rc;
         rc = StreamOn(kCapture);
         if (rc < 0) return rc;
-        client_.OnFormatChanged(pix.width, pix.height, count);
+        CaptureFormat format;
+        format.frame = format_;
+        format.pixel_bytes = layout.pixel_bytes;
+        format.min_buffers = stats_.min_capture_buffers;
+        format.slots = count;
+        client_.OnFormatChanged(format);
         rc = StartCommand();
         if (rc < 0) return rc;
         return MaybeSendStop();
@@ -801,6 +890,8 @@ private:
         }
         Capture c;
         c.buffer = std::make_shared<CaptureBuffer>(ops_, fd, layout.alloc_size, address);
+        c.fd = fd;
+        c.size = layout.alloc_size;
         captures_.push_back(std::move(c));
         return 0;
     }

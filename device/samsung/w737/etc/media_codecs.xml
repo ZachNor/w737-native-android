@@ -6,9 +6,8 @@
         <Setting name="max-video-encoder-input-buffers" value="12" />
     </Settings>
 
-    <!-- media_codecs_v4l2_c2_video.xml (Venus, c2.v4l2.*) is not included until its IComponentStore service
-         exists: codecs without a service must not be advertised.
-         The software codecs come from /apex/com.android.media.swcodec/etc/media_codecs.xml, which Android reads
+    <Include href="media_codecs_v4l2_c2_video.xml" />
+    <!-- The software codecs come from /apex/com.android.media.swcodec/etc/media_codecs.xml, which Android reads
          before this file. -->
 
     <!-- update="true" is required for a codec that the APEX file already has; without it the entry is refused. -->

@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Model of the Venus decoder driver for tests: the state machine of vdec.c (Linux 6.12, with kernel patch
 // 0005) on top of a firmware that "decodes" the vectors of w737_venus_vectors.h by recognizing them.
-// Time is simulated, so nothing sleeps. One FakeVenus belongs to one thread.
+// Time is simulated, so nothing sleeps, unless real_time is set. The V4l2Ops calls may come from any thread;
+// set the configuration before the first one and read the observations after the last.
 #pragma once
 
+#include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <deque>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -89,26 +93,47 @@ public:
                                           {"/dev/video1", NodeKind::kEncoder},
                                           {"/dev/video2", NodeKind::kDecoder}};
     int open_error = 0;        // for every node
+    bool real_time = false;    // for tests with threads
     bool eager = false;        // the firmware works during every call instead of only during poll()
     bool late_change = false;  // it also works right before STREAMOFF(OUTPUT)
     bool lose_last = false;    // never flag LAST at a resolution change
     bool ten_bit = false;      // the stream decodes to P010
+    uint32_t colorspace = 0;   // reported by G_FMT(CAPTURE), with BT.709 for the other fields
     std::map<unsigned int, int> fail_next;  // request -> errno, once
 
     // ---- Observations ----
     int violations = 0;     // things that would upset the real driver or firmware
     int ignored_stops = 0;  // DEC_CMD_STOP before both queues streamed
     int stops = 0;
-    size_t OpenFds() const { return sessions_.size() + dmabufs_.size(); }
+    size_t OpenFds() const {
+        const std::lock_guard<std::recursive_mutex> lock(mu_);
+        return sessions_.size() + dmabufs_.size();
+    }
     size_t mappings = 0;
     int cameras_opened = 0;
 
+    // For a test that plays the client: the memory behind a DMA-BUF.
+    std::shared_ptr<std::vector<uint8_t>> Memory(int fd) const {
+        const std::lock_guard<std::recursive_mutex> lock(mu_);
+        const auto it = dmabufs_.find(fd);
+        return it == dmabufs_.end() ? nullptr : it->second;
+    }
+    // Another descriptor for the same DMA-BUF.
+    int AddDmaBuf(std::shared_ptr<std::vector<uint8_t>> memory) {
+        const std::lock_guard<std::recursive_mutex> lock(mu_);
+        const int fd = next_fd_++;
+        dmabufs_[fd] = std::move(memory);
+        return fd;
+    }
+
     void BreakSession() {
+        const std::lock_guard<std::recursive_mutex> lock(mu_);
         for (auto& [fd, s] : sessions_) s.error = true;
     }
 
     // ---- V4l2Ops ----
     int Open(const char* path) override {
+        const std::lock_guard<std::recursive_mutex> lock(mu_);
         const auto node = nodes.find(path);
         if (node == nodes.end()) return -ENOENT;
         if (open_error != 0) return -open_error;
@@ -118,9 +143,11 @@ public:
         return fd;
     }
     void Close(int fd) override {
+        const std::lock_guard<std::recursive_mutex> lock(mu_);
         if (sessions_.erase(fd) + dmabufs_.erase(fd) != 1) ++violations;
     }
     void* Map(int fd, size_t size, int64_t offset) override {
+        const std::lock_guard<std::recursive_mutex> lock(mu_);
         const auto memory = dmabufs_.find(fd);
         if (memory != dmabufs_.end()) {
             if (offset != 0 || size > memory->second->size()) return nullptr;
@@ -135,18 +162,25 @@ public:
         ++mappings;
         return m.data();
     }
-    void Unmap(void* /*address*/, size_t /*size*/) override { --mappings; }
-    int AllocDmaBuf(uint64_t size) override {
-        const int fd = next_fd_++;
-        dmabufs_[fd] = std::make_shared<std::vector<uint8_t>>(size);
-        return fd;
+    void Unmap(void* /*address*/, size_t /*size*/) override {
+        const std::lock_guard<std::recursive_mutex> lock(mu_);
+        --mappings;
     }
+    int AllocDmaBuf(uint64_t size) override { return AddDmaBuf(std::make_shared<std::vector<uint8_t>>(size)); }
     void SyncDmaBuf(int fd, uint64_t /*flags*/) override {
+        const std::lock_guard<std::recursive_mutex> lock(mu_);
         if (dmabufs_.count(fd) == 0) ++violations;
     }
-    int64_t NowMs() override { return now_ms_; }
+    int64_t NowMs() override {
+        const std::lock_guard<std::recursive_mutex> lock(mu_);
+        if (!real_time) return now_ms_;
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+                       std::chrono::steady_clock::now().time_since_epoch())
+                .count();
+    }
 
     int Poll(int fd, short events, int timeout_ms, short* revents) override {
+        const std::lock_guard<std::recursive_mutex> lock(mu_);
         *revents = 0;
         const auto it = sessions_.find(fd);
         if (it == sessions_.end()) return -EBADF;
@@ -170,7 +204,26 @@ public:
         return 1;
     }
 
+    // The device is polled every few milliseconds between short waits on the real descriptors.
+    int PollMany(struct pollfd* fds, size_t count, int timeout_ms) override {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(timeout_ms, 0));
+        for (;;) {
+            fds[0].revents = 0;
+            int ready = 0;
+            if (fds[0].fd >= 0) {
+                ready = Poll(fds[0].fd, fds[0].events, 0, &fds[0].revents);
+                if (ready < 0) return ready;
+            }
+            const bool expired = timeout_ms >= 0 && std::chrono::steady_clock::now() >= deadline;
+            const int rc = ::poll(fds + 1, static_cast<nfds_t>(count - 1), ready > 0 || expired ? 0 : 2);
+            if (rc < 0 && errno != EINTR) return -errno;
+            ready += std::max(rc, 0);
+            if (ready > 0 || expired) return ready;
+        }
+    }
+
     int Ioctl(int fd, unsigned int request, void* arg) override {
+        const std::lock_guard<std::recursive_mutex> lock(mu_);
         const auto fault = fail_next.find(request);
         if (fault != fail_next.end()) {
             const int error = fault->second;
@@ -595,6 +648,10 @@ private:
         p.width = s.width;
         p.height = s.height;
         p.num_planes = 1;
+        p.colorspace = colorspace;
+        p.ycbcr_enc = colorspace == 0 ? V4L2_YCBCR_ENC_DEFAULT : V4L2_YCBCR_ENC_709;
+        p.quantization = colorspace == 0 ? V4L2_QUANTIZATION_DEFAULT : V4L2_QUANTIZATION_FULL_RANGE;
+        p.xfer_func = colorspace == 0 ? V4L2_XFER_FUNC_DEFAULT : V4L2_XFER_FUNC_709;
         p.plane_fmt[0].bytesperline = l.stride;
         p.plane_fmt[0].sizeimage = static_cast<uint32_t>(l.pixel_bytes);
         return 0;
@@ -735,6 +792,7 @@ private:
         return -EINVAL;
     }
 
+    mutable std::recursive_mutex mu_;
     int next_fd_ = 100;
     int64_t now_ms_ = 1000;
     std::map<int, Session> sessions_;

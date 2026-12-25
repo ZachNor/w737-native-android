@@ -56,12 +56,14 @@ jobs:
             automake \
             binutils \
             bison \
+            clang-18 \
             cmake \
             e2fsprogs \
             flex \
             g++ \
             gettext \
             glslang-tools \
+            libclang-rt-18-dev \
             libtool \
             linux-libc-dev \
             make \

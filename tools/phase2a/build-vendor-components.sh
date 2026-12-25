@@ -125,14 +125,17 @@ normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.bluetooth-service.
 "$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/android.hardware.sensors-service.w737" 2>/dev/null || true
 normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.sensors-service.w737"
 
-# 8b2d. Venus decoder core (--self-test and --probe; the AIDL Codec2 store follows). The gralloc layout header
-# needs the AIDL enum headers, but no AIDL library.
+# 8b2d. Native AIDL Codec2 V1 Service (Venus hardware video decoders)
 "$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
 	-I"$DEV_DIR/hardware/include" \
 	-I"$AOSPLESS_INC" \
 	-I"$AIDL_GEN/include" \
+	-isystem "$DEV_DIR/hardware/codec2/aosp_c2_headers" \
 	"$DEV_DIR/hardware/codec2/w737_codec2_service.cpp" \
-	-llog -ldl \
+	"$WORK_DIR/libw737_codec2_aidl.a" \
+	-lbinder_ndk \
+	"$WORK_DIR/libw737_binder_shim.a" \
+	-lnativewindow -llog -ldl \
 	-o "$STAGE_DIR/bin/hw/android.hardware.media.c2-service.w737"
 "$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/android.hardware.media.c2-service.w737" 2>/dev/null || true
 normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.media.c2-service.w737"
