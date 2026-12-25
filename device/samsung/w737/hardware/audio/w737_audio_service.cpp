@@ -591,10 +591,11 @@ double read_number(const char* property, double fallback, double low, double hig
 }
 
 // Read when the PCM opens, so the sound of the speakers can be tuned without a new image. A ceiling of 0 turns the
-// protection off.
+// protection and the gain off.
 w737::SpeakerLimits speaker_limits() {
     return {read_number("debug.w737.speaker_ceiling_db", w737::kSpeakerLimits.ceiling_db, -20.0, 0.0),
-            read_number("debug.w737.speaker_highpass_hz", w737::kSpeakerLimits.high_pass_hz, 0.0, 400.0)};
+            read_number("debug.w737.speaker_highpass_hz", w737::kSpeakerLimits.high_pass_hz, 0.0, 400.0),
+            read_number("debug.w737.speaker_gain_db", w737::kSpeakerLimits.gain_db, 0.0, 6.0)};
 }
 
 // The speakers and the headphones, with the PCM they use

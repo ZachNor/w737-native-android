@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Keeps the built-in speakers out of overload: a high-pass filter and a peak limiter for 48 kHz stereo S16.
+// Keeps the built-in speakers out of overload: a high-pass filter, a fixed gain and a peak limiter for 48 kHz
+// stereo S16.
 //
 // Nothing else on this route limits the level: the speaker companders of the WCD934x do nothing in Linux 6.12, and
-// the WSA881x driver sets the amplifier to +12 dB on every power-up. The limiter only turns loud peaks down, for a
-// moment, without steps and with a soft knee, so quiet and medium passages keep their level.
+// the WSA881x driver sets the amplifier to +12 dB on every power-up. The gain makes everything louder; the limiter
+// behind it only turns loud peaks down, for a moment, without steps and with a soft knee.
 #pragma once
 
 #include <algorithm>
@@ -16,6 +17,7 @@ namespace w737 {
 struct SpeakerLimits {
     double ceiling_db = 0.0;     // highest level that comes out, in dBFS; 0 or more turns everything off
     double high_pass_hz = 65.0;  // 0 = no filter
+    double gain_db = 0.0;        // in front of the limiter
 };
 
 class SpeakerProtector {
@@ -32,6 +34,7 @@ public:
         *this = SpeakerProtector{};
         limits_ = limits;
         active_ = limits.ceiling_db < 0.0;
+        pre_gain_ = std::pow(10.0, limits.gain_db / 20.0);
         release_ = static_cast<float>(std::exp(kBlockFrames * 1000.0 / kRate / kReleaseMs));
         if (limits.high_pass_hz <= 0.0) return;
         // Butterworth, second order
@@ -56,7 +59,7 @@ public:
                 int16_t& sample = samples[f * kChannels + c];
                 if (sample >= 32767 || sample <= -32767) ++full_scale_;
                 const int i = pos_ * kChannels + c;
-                blocks_[2][i] = static_cast<float>(high_pass(c, sample));
+                blocks_[2][i] = static_cast<float>(high_pass(c, sample) * pre_gain_);
                 const long out = std::lround(blocks_[0][i] * gain);
                 sample = static_cast<int16_t>(std::clamp(out, -32768L, 32767L));
             }
@@ -116,6 +119,7 @@ private:
     bool active_ = false;
     bool filter_ = false;
     SpeakerLimits limits_;
+    double pre_gain_ = 1.0;
     float release_ = 1.0f;
     double b0_ = 1.0, a1_ = 0.0, a2_ = 0.0;  // b1 = -2 b0, b2 = b0
     double z1_[kChannels] = {}, z2_[kChannels] = {};

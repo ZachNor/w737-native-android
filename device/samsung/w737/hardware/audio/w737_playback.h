@@ -157,7 +157,8 @@ public:
 };
 
 // For the speakers. The amplifier adds 12 dB to the ceiling. -3 dBFS and 120 Hz were clean, but thin and too quiet.
-inline constexpr SpeakerLimits kSpeakerLimits{-1.0, 65.0};
+// Chosen by ear at full volume: without gain a little quiet, +6 dB distorts slightly.
+inline constexpr SpeakerLimits kSpeakerLimits{-1.0, 65.0, 3.0};
 
 // Feeds one output stream into a PcmDevice. If the device fails, audio is dropped and the caller
 // paces the stream itself, so audioserver keeps running.
@@ -278,9 +279,10 @@ public:
         if (protector_.active()) {
             char text[200];
             std::snprintf(text, sizeof(text),
-                          " protection: ceiling %.1f dBFS, high-pass %.0f Hz, active %lld of %lld ms, down to %.1f dB, "
-                          "%lld samples came in at full scale",
-                          protector_.limits().ceiling_db, protector_.limits().high_pass_hz,
+                          " protection: gain %+.1f dB, ceiling %.1f dBFS, high-pass %.0f Hz, active %lld of %lld ms, "
+                          "down to %.1f dB, %lld samples came in at full scale",
+                          protector_.limits().gain_db, protector_.limits().ceiling_db,
+                          protector_.limits().high_pass_hz,
                           static_cast<long long>(protector_.limited_ms()),
                           static_cast<long long>(protector_.total_ms()), protector_.deepest_db(),
                           static_cast<long long>(protector_.full_scale_samples()));
