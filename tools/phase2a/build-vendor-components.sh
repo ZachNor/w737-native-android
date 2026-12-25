@@ -165,7 +165,8 @@ normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.bluetooth-service.
 normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.sensors-service.w737"
 
 # 8b2c2. Native AIDL Wi-Fi V3 Service (interface bookkeeping; the radio belongs to ath10k and wpa_supplicant)
-"$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
+# char16_t in IWifiStaIface pulls in the deprecated std::wstring_convert of binder_to_string.h, as for audio below.
+"$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -Wno-deprecated-declarations -fPIE -pie -static-libstdc++ \
 	-I"$DEV_DIR/hardware/include" \
 	-I"$AOSPLESS_INC" \
 	-I"$AIDL_GEN/include" \
