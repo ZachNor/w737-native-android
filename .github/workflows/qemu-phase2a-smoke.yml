@@ -86,7 +86,7 @@ jobs:
           VENDOR_ARTIFACT_ID: ${{ inputs.artifact_id }}
         run: bash tools/phase2a/qemu-smoke-test.sh build/kdist/Image.efi build/initramfs/initramfs-android16-w737.cpio.gz build/vendor-dist/vendor.img.zst out/qemu-smoke
 
-      - name: Upload QEMU logs, result and the tested initramfs (needed with a new kernel)
+      - name: Upload QEMU logs and result (no images)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -94,6 +94,5 @@ jobs:
           path: |
             out/qemu-smoke/*.log
             out/qemu-smoke/qemu-result.json
-            build/initramfs/initramfs-android16-w737.cpio.gz
           if-no-files-found: warn
           retention-days: 30

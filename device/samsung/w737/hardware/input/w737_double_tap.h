@@ -5,6 +5,7 @@
 #include <linux/input-event-codes.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace w737 {
