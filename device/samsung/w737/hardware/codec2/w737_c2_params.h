@@ -32,6 +32,11 @@
 
 // ---- What AOSP keeps outside the core headers ----
 
+// Enums whose values have no names.
+DEFINE_NO_NAMED_VALUES_FOR(C2BufferData::type_t)
+DEFINE_NO_NAMED_VALUES_FOR(C2Config::profile_t)
+DEFINE_NO_NAMED_VALUES_FOR(C2Config::level_t)
+
 // Names of enum values, used only for descriptions ("API_FOO = (1U << 0)" becomes "api-foo").
 std::vector<C2String> _C2EnumUtils::sanitizeEnumValueNames(const std::vector<C2StringLiteral> names,
                                                           C2StringLiteral prefix) {
