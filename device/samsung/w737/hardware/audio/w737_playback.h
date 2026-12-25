@@ -3,6 +3,8 @@
 // tested on the build host.
 #pragma once
 
+#include "w737_speaker_protector.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -14,6 +16,7 @@
 #include <functional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace w737 {
 
@@ -137,13 +140,32 @@ public:
     virtual bool take_route_change() { return false; }
 };
 
+// Where an output stream goes. Called by the thread of the stream only.
+class OutputPlayback {
+public:
+    virtual ~OutputPlayback() = default;
+    // Returns the number of frames that were taken. The caller must pace the rest.
+    virtual int write(const int8_t* data, int frames, const std::atomic<bool>& stop) = 0;
+    virtual int begin_drain() = 0;    // frames that still have to leave this device
+    virtual int queued_frames() = 0;  // taken, but not heard yet
+    virtual int latency_ms() = 0;
+    virtual void stop() = 0;
+    // Side effects of the commands other than bursts and drains
+    virtual void on_command(StreamCommand command) = 0;
+    virtual void close() = 0;
+    virtual bool is_open() const = 0;
+};
+
+// Highest level for the speakers in dBFS. The amplifier adds 12 dB to it.
+inline constexpr int kSpeakerCeilingDb = -3;
+
 // Feeds one output stream into a PcmDevice. If the device fails, audio is dropped and the caller
 // paces the stream itself, so audioserver keeps running.
 //
 // Every PCM restart reconfigures the SLIMbus port while the amplifiers are on, which is a loud pop at
 // any volume. So a second underrun within kXrunWindowMs, or any other failure, closes the PCM and
 // keeps it silent for a time that doubles with each further failure.
-class SpeakerPlayback {
+class SpeakerPlayback final : public OutputPlayback {
 public:
     using Clock = std::function<int64_t()>;  // monotonic milliseconds
     using Log = std::function<void(const std::string&)>;
@@ -156,17 +178,25 @@ public:
     static constexpr int64_t kMaxMuteMs = 160'000;
     static constexpr int64_t kStableMs = 60'000;  // playing this long resets the mute time
 
-    SpeakerPlayback(PcmDevice* device, Clock clock, Log log)
-        : device_(device), clock_(std::move(clock)), log_(std::move(log)) {}
+    // ceiling_db is asked for the limit of the speakers each time they open; without it nothing is limited.
+    SpeakerPlayback(PcmDevice* device, Clock clock, Log log, std::function<int()> ceiling_db = {})
+        : device_(device), clock_(std::move(clock)), log_(std::move(log)), ceiling_db_(std::move(ceiling_db)) {}
 
     // Returns the number of frames that reached the device. The caller must pace the rest.
-    int write(const int8_t* data, int frames, const std::atomic<bool>& stop) {
+    int write(const int8_t* data, int frames, const std::atomic<bool>& stop) override {
         if (device_->take_route_change()) {
             // Never change the mixer under a running PCM: close it, and open() then switches.
             close();
             muted_until_ms_ = 0;  // that was the other output
         }
         if (!ensure_open()) return 0;
+        if (protector_.active() && frames > 0) {
+            const size_t samples = static_cast<size_t>(frames) * kPlaybackChannels;
+            limited_.resize(samples);
+            std::memcpy(limited_.data(), data, samples * sizeof(int16_t));
+            protector_.process(limited_.data(), frames);
+            data = reinterpret_cast<const int8_t*>(limited_.data());
+        }
         int done = 0;
         int stalled_ms = 0;
         int empty_wakeups = 0;
@@ -213,29 +243,31 @@ public:
     }
 
     // Starts whatever is queued and returns how many frames are still to be played.
-    int begin_drain() {
+    int begin_drain() override {
         if (!open_) return 0;
         const int queued = queued_frames();
         if (queued > 0) device_->start();
         return queued;
     }
 
-    int queued_frames() {
+    int latency_ms() override { return kPlaybackBufferFrames * 1000 / kPlaybackRate; }
+
+    int queued_frames() override {
         return open_ ? std::clamp(device_->queued_frames(), 0, kPlaybackBufferFrames) : 0;
     }
 
-    void stop() {
+    void stop() override {
         if (open_) device_->stop();
     }
 
     // Applies the side effect of a command on the PCM. Bursts and drains go through write() and
     // begin_drain().
-    void on_command(StreamCommand command) {
+    void on_command(StreamCommand command) override {
         if (command == StreamCommand::kPause || command == StreamCommand::kFlush) stop();
         if (command == StreamCommand::kStandby) close();
     }
 
-    void close() {
+    void close() override {
         if (!open_) return;
         device_->stop();
         device_->close();
@@ -243,10 +275,20 @@ public:
         // The peak shows whether the software volume really attenuated the samples.
         log_(name() + " PCM closed: " + std::to_string(written_) + " frames, peak " +
              std::to_string(peak_dbfs(peak_)) + " dBFS, " + std::to_string(xruns_) + " underruns");
+        if (protector_.active()) {
+            char text[160];
+            std::snprintf(text, sizeof(text),
+                          " protection: ceiling %d dBFS, active %lld of %lld ms, down to %.1f dB, %lld samples came "
+                          "in at full scale",
+                          protector_.ceiling_db(), static_cast<long long>(protector_.limited_ms()),
+                          static_cast<long long>(protector_.total_ms()), protector_.deepest_db(),
+                          static_cast<long long>(protector_.full_scale_samples()));
+            log_(name() + text);
+        }
         xruns_ = 0;
     }
 
-    bool is_open() const { return open_; }
+    bool is_open() const override { return open_; }
     int xruns() const { return xruns_; }
     int peak() const { return peak_; }
 
@@ -263,6 +305,7 @@ private:
             opened_at_ms_ = now;
             written_ = 0;
             peak_ = 0;
+            protector_.reset(ceiling_db_ && name() == "speaker" ? ceiling_db_() : 0);
             log_(name() + " PCM open: period " + std::to_string(kPlaybackPeriodFrames) + ", buffer " +
                  std::to_string(kPlaybackBufferFrames) + ", start at " +
                  std::to_string(kPlaybackStartFrames) + " frames");
@@ -299,6 +342,9 @@ private:
     PcmDevice* device_;
     Clock clock_;
     Log log_;
+    std::function<int()> ceiling_db_;
+    SpeakerProtector protector_;
+    std::vector<int16_t> limited_;
     bool open_ = false;
     int xruns_ = 0;
     int peak_ = 0;

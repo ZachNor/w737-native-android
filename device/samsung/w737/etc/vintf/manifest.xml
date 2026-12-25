@@ -21,6 +21,14 @@
         <version>3</version>
         <fqname>IConfig/default</fqname>
         <fqname>IModule/default</fqname>
+        <fqname>IModule/bluetooth</fqname>
+    </hal>
+
+    <!-- A2DP. Served by the audio HAL, because the PCM goes from one interface to the other in memory. -->
+    <hal format="aidl">
+        <name>android.hardware.bluetooth.audio</name>
+        <version>5</version>
+        <fqname>IBluetoothAudioProviderFactory/default</fqname>
     </hal>
 
     <hal format="aidl">

@@ -358,6 +358,84 @@ void test_gain_readback() {
                   std::string::npos, "a missing control is reported, not hidden");
 }
 
+// Loud, quiet and deep tones through the protection of the speakers
+void test_protector() {
+    using w737::SpeakerProtector;
+    constexpr int kFrames = 48000;
+    const auto tone = [](double hz, double level, int frames) {
+        std::vector<int16_t> v;
+        for (int i = 0; i < frames; ++i) {
+            const double phase = 2.0 * 3.14159265358979 * hz * i / 48000.0;
+            const auto x = static_cast<int16_t>(std::lround(level * 32767.0 * std::sin(phase)));
+            v.push_back(x);
+            v.push_back(static_cast<int16_t>(-x));
+        }
+        return v;
+    };
+    const auto peak = [](const std::vector<int16_t>& v, size_t from) {
+        int p = 0;
+        for (size_t i = from; i < v.size(); ++i) p = std::max(p, std::abs(static_cast<int>(v[i])));
+        return p;
+    };
+    const int ceiling = static_cast<int>(std::ceil(32767.0 * std::pow(10.0, -3.0 / 20.0)));
+
+    SpeakerProtector p;
+    auto loud = tone(1000, 1.0, kFrames);
+    p.reset(-3);
+    p.process(loud.data(), kFrames);
+    check(peak(loud, 0) <= ceiling, "never above the ceiling, not even at the start");
+    check(peak(loud, kFrames) >= ceiling * 97 / 100, "but close to it");
+    check(p.full_scale_samples() > 0 && p.limited_ms() > 900, "counted");
+    // A little deeper than the ceiling: the high-pass filter overshoots when a tone starts.
+    check(p.deepest_db() < -2.9 && p.deepest_db() > -5.0, "gain reduction");
+
+    auto quiet = tone(1000, 0.5, kFrames);
+    const int before = peak(quiet, kFrames);
+    p.reset(-3);
+    p.process(quiet.data(), kFrames);
+    check(std::abs(peak(quiet, kFrames) - before) <= before / 100, "quiet sound keeps its level");
+    check(p.limited_ms() == 0, "and is not limited");
+
+    auto deep = tone(40, 0.5, kFrames);
+    p.reset(-3);
+    p.process(deep.data(), kFrames);
+    check(peak(deep, kFrames) < before / 7, "40 Hz is at least 17 dB down");
+
+    // Bursts after silence, in parts of any size, give the same as one piece.
+    std::vector<int16_t> bursts;
+    for (int i = 0; i < 20; ++i) {
+        const auto part = tone(300 + 170 * i, i % 2 == 0 ? 1.0 : 0.02, 700 + 13 * i);
+        bursts.insert(bursts.end(), part.begin(), part.end());
+    }
+    auto pieces = bursts;
+    const int frames = static_cast<int>(bursts.size() / 2);
+    p.reset(-6);
+    p.process(bursts.data(), frames);
+    check(peak(bursts, 0) <= static_cast<int>(std::ceil(32767.0 * std::pow(10.0, -6.0 / 20.0))), "bursts stay below");
+    p.reset(-6);
+    for (int at = 0, n = 1; at < frames; at += n, n = n % 97 + 5) {
+        n = std::min(n, frames - at);
+        p.process(pieces.data() + at * 2, n);
+    }
+    check(pieces == bursts, "independent of the size of the writes");
+
+    // In the playback: only for the speakers, and only if somebody asks for a ceiling
+    for (const int db : {0, -3}) {
+        FakeDevice device;
+        std::vector<std::string> log;
+        const std::atomic<bool> stop{false};
+        SpeakerPlayback playback(&device, [] { return int64_t{0}; }, [&](const std::string& s) { log.push_back(s); },
+                                 [db] { return db; });
+        const auto in = tone(1000, 1.0, 9600);
+        check(playback.write(reinterpret_cast<const int8_t*>(in.data()), 9600, stop) == 9600, "all frames taken");
+        std::vector<int16_t> out(device.played.size() / 2);
+        std::memcpy(out.data(), device.played.data(), device.played.size());
+        check(db == 0 ? out == in : peak(out, 0) <= ceiling && peak(out, 0) > 20000, "limited on the way");
+        playback.close();
+        check((log.back().find("protection: ceiling -3 dBFS") != std::string::npos) == (db != 0), "in the log");
+    }
+}
+
 void test_mixer_paths(const char* file_name) {
     std::ifstream file(file_name);
     const std::string xml((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -425,6 +503,7 @@ int main(int argc, char** argv) {
     test_errors();
     test_lifecycle();
     test_gain_readback();
+    test_protector();
     test_mixer_paths(argv[1]);
     if (failures != 0) return 1;
     std::printf("w737_playback_test: OK\n");

@@ -85,6 +85,7 @@ if [ -x "$HOST_AIDL" ] && "$HOST_AIDL" --help 2>&1 | grep -q 'ndk'; then
 	gen_pkg_host "$AIDL_GEN" android/media/audio/common 4 af71e6ae2c6861fc2b09bb477e7285e6777cd41c
 	gen_pkg_host "$AIDL_GEN" android/media/audio/eraser 1 d0f24b98624bc07be92c5dc38302f967c522ff14
 	gen_pkg_host "$AIDL_GEN" android/hardware/audio/common 4 0ee71d2de1a8f272238a96f6da793744e6dd3e60
+	gen_pkg_host "$AIDL_GEN" android/hardware/bluetooth/audio 5 3ac4a1539dc76abf25f2ade699ee17ba036d7729
 	gen_pkg_host "$AIDL_GEN" android/hardware/audio/core/sounddose 3 afe48eb8c7a7bb735723924a74ed31e0368f57bd
 	gen_pkg_host "$AIDL_GEN" android/hardware/audio/effect 3 bfeb16c941085370dc6b68bcd7aec2dbb9435f49
 	gen_pkg_host "$AIDL_GEN" android/hardware/audio/core 3 eb5f1f5af402830af56b50eb66bdd60fd8cc774e
@@ -150,6 +151,7 @@ else
 			gen_pkg android/media/audio/common 4
 			gen_pkg android/media/audio/eraser 1
 			gen_pkg android/hardware/audio/common 4
+			gen_pkg android/hardware/bluetooth/audio 5
 			gen_pkg android/hardware/audio/core/sounddose 3
 			gen_pkg android/hardware/audio/effect 3
 			gen_pkg android/hardware/audio/core 3
@@ -246,7 +248,7 @@ while IFS= read -r f; do LIGHT_AIDL_SRCS+=("$f"); done < <(find \
 BLUETOOTH_AIDL_SRCS=()
 while IFS= read -r f; do BLUETOOTH_AIDL_SRCS+=("$f"); done < <(find \
 	"$AIDL_GEN/src/android/hardware/bluetooth" \
-	-name '*.cpp' | sort)
+	-maxdepth 1 -name '*.cpp' | sort)
 # android/hardware/common includes common/fmq
 SENSORS_AIDL_SRCS=()
 while IFS= read -r f; do SENSORS_AIDL_SRCS+=("$f"); done < <(find \
@@ -264,6 +266,7 @@ while IFS= read -r f; do AUDIO_AIDL_SRCS+=("$f"); done < <(find \
 	"$AIDL_GEN/src/android/media/audio/common" \
 	"$AIDL_GEN/src/android/media/audio/eraser" \
 	"$AIDL_GEN/src/android/hardware/audio" \
+	"$AIDL_GEN/src/android/hardware/bluetooth/audio" \
 	-name '*.cpp' | sort)
 WIFI_AIDL_SRCS=()
 while IFS= read -r f; do WIFI_AIDL_SRCS+=("$f"); done < <(find \

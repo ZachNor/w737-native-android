@@ -8,6 +8,10 @@ on post-fs-data
     chown bluetooth bluetooth /mnt/vendor/persist/bluetooth/bdaddr
     chmod 0600 /mnt/vendor/persist/bluetooth/bdaddr
 
+# Also when the value comes from /data or from the settings of the GSI; see build.prop.
+on property:persist.bluetooth.system_audio_hal.enabled=true
+    setprop persist.bluetooth.system_audio_hal.enabled false
+
 service vendor.w737-bluetooth /vendor/bin/hw/android.hardware.bluetooth-service.w737
     interface aidl android.hardware.bluetooth.IBluetoothHci/default
     class hal

@@ -2,9 +2,13 @@
 // Native Android 16 AIDL Audio HAL V3 Service for Samsung Galaxy Book2 (SM-W737PZ).
 // Registers android.hardware.audio.core.IConfig/default, IModule/default, and
 // android.hardware.audio.effect.IFactory/default with memfd-backed FMQ streams so
-// audioserver, AudioFlinger, and AudioService start cleanly without HIDL.
+// audioserver, AudioFlinger, and AudioService start cleanly without HIDL. IModule/bluetooth and
+// android.hardware.bluetooth.audio.IBluetoothAudioProviderFactory/default carry A2DP.
 
+#include "w737_bt_provider.h"
+#include "w737_bt_session.h"
 #include "w737_capture.h"
+#include "w737_fmq.h"
 #include "w737_playback.h"
 #include "w737_tinyalsa_mic.h"
 #include "w737_tinyalsa_speaker.h"
@@ -15,6 +19,7 @@
 #include <aidl/android/hardware/audio/common/SourceMetadata.h>
 #include <aidl/android/hardware/audio/core/AudioPatch.h>
 #include <aidl/android/hardware/audio/core/AudioRoute.h>
+#include <aidl/android/hardware/audio/core/BnBluetoothA2dp.h>
 #include <aidl/android/hardware/audio/core/BnConfig.h>
 #include <aidl/android/hardware/audio/core/BnModule.h>
 #include <aidl/android/hardware/audio/core/BnStreamCommon.h>
@@ -36,7 +41,6 @@
 #include <aidl/android/hardware/audio/effect/IEffect.h>
 #include <aidl/android/hardware/audio/effect/Processing.h>
 #include <aidl/android/hardware/common/NativeHandle.h>
-#include <aidl/android/hardware/common/fmq/GrantorDescriptor.h>
 #include <aidl/android/hardware/common/fmq/MQDescriptor.h>
 #include <aidl/android/hardware/common/fmq/SynchronizedReadWrite.h>
 #include <aidl/android/media/audio/common/AudioChannelLayout.h>
@@ -75,11 +79,7 @@
 #include <android/binder_process.h>
 #include <android/binder_stability.h>
 
-#include <fcntl.h>
-#include <linux/futex.h>
-#include <linux/memfd.h>
-#include <sys/mman.h>
-#include <sys/syscall.h>
+#include <sys/system_properties.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -88,10 +88,10 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <iostream>
-#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -108,6 +108,7 @@ using ::aidl::android::hardware::audio::common::SinkMetadata;
 using ::aidl::android::hardware::audio::common::SourceMetadata;
 using ::aidl::android::hardware::audio::core::AudioPatch;
 using ::aidl::android::hardware::audio::core::AudioRoute;
+using ::aidl::android::hardware::audio::core::BnBluetoothA2dp;
 using ::aidl::android::hardware::audio::core::BnConfig;
 using ::aidl::android::hardware::audio::core::BnModule;
 using ::aidl::android::hardware::audio::core::BnStreamCommon;
@@ -131,7 +132,6 @@ using ::aidl::android::hardware::audio::effect::BnFactory;
 using ::aidl::android::hardware::audio::effect::Descriptor;
 using ::aidl::android::hardware::audio::effect::IEffect;
 using ::aidl::android::hardware::audio::effect::Processing;
-using ::aidl::android::hardware::common::fmq::GrantorDescriptor;
 using ::aidl::android::hardware::common::fmq::MQDescriptor;
 using ::aidl::android::hardware::common::fmq::SynchronizedReadWrite;
 using ::aidl::android::media::audio::common::AudioChannelLayout;
@@ -163,276 +163,15 @@ using ::aidl::android::media::audio::common::Int;
 using ::aidl::android::media::audio::common::MicrophoneDynamicInfo;
 using ::aidl::android::media::audio::common::MicrophoneInfo;
 using ::aidl::android::media::audio::common::PcmType;
-
-constexpr uint32_t kFmqSynchronizedReadWrite = 0x01;
-constexpr uint32_t kFmqNotFull = 0x01;
-constexpr uint32_t kFmqNotEmpty = 0x02;
+using ::w737::kFmqNotEmpty;
+using ::w737::kFmqNotFull;
+using ::w737::W737Fmq;
 
 int64_t monotonic_now_ns() {
     struct timespec ts{};
     ::clock_gettime(CLOCK_MONOTONIC, &ts);
     return static_cast<int64_t>(ts.tv_sec) * 1'000'000'000LL + static_cast<int64_t>(ts.tv_nsec);
 }
-
-// Self-contained shared-memory FMQ matching AOSP libfmq MessageQueueBase + EventFlag wire protocol.
-template <typename T>
-class W737Fmq {
-public:
-    W737Fmq() = default;
-    ~W737Fmq() { reset(); }
-
-    W737Fmq(const W737Fmq&) = delete;
-    W737Fmq& operator=(const W737Fmq&) = delete;
-
-    bool init(size_t num_elements) {
-        reset();
-        if (num_elements == 0) {
-            return false;
-        }
-        const size_t ring_bytes = num_elements * sizeof(T);
-        const size_t ev_offset = (16U + ring_bytes + 7U) & ~size_t{7};
-        const size_t total_min = ev_offset + sizeof(uint32_t);
-        const size_t page_sz = static_cast<size_t>(::sysconf(_SC_PAGESIZE));
-        const size_t map_bytes = ((total_min + page_sz - 1U) / page_sz) * page_sz;
-
-        int fd = ::memfd_create("w737_audio_fmq", MFD_CLOEXEC);
-        if (fd < 0) {
-            return false;
-        }
-        if (::ftruncate(fd, static_cast<off_t>(map_bytes)) != 0) {
-            ::close(fd);
-            return false;
-        }
-        void* base = ::mmap(nullptr, map_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-        if (base == MAP_FAILED) {
-            ::close(fd);
-            return false;
-        }
-        std::memset(base, 0, map_bytes);
-
-        fd_ = fd;
-        base_ = static_cast<uint8_t*>(base);
-        map_bytes_ = map_bytes;
-        ring_bytes_ = ring_bytes;
-        ev_offset_ = ev_offset;
-
-        read_ptr_ = reinterpret_cast<std::atomic<uint64_t>*>(base_ + 0);
-        write_ptr_ = reinterpret_cast<std::atomic<uint64_t>*>(base_ + 8);
-        ring_ = base_ + 16;
-        ev_flag_ = reinterpret_cast<std::atomic<uint32_t>*>(base_ + ev_offset_);
-        return true;
-    }
-
-    void reset() {
-        if (base_ != nullptr) {
-            ::munmap(base_, map_bytes_);
-            base_ = nullptr;
-        }
-        if (fd_ >= 0) {
-            ::close(fd_);
-            fd_ = -1;
-        }
-        map_bytes_ = 0;
-        ring_bytes_ = 0;
-        ev_offset_ = 0;
-        read_ptr_ = nullptr;
-        write_ptr_ = nullptr;
-        ring_ = nullptr;
-        ev_flag_ = nullptr;
-    }
-
-    bool fillDescriptor(MQDescriptor<T, SynchronizedReadWrite>* desc) const {
-        if (fd_ < 0 || desc == nullptr) {
-            return false;
-        }
-        int dup_fd = ::fcntl(fd_, F_DUPFD_CLOEXEC, 0);
-        if (dup_fd < 0) {
-            return false;
-        }
-        desc->grantors.clear();
-        desc->grantors.push_back(GrantorDescriptor{.fdIndex = 0, .offset = 0, .extent = 8});
-        desc->grantors.push_back(GrantorDescriptor{.fdIndex = 0, .offset = 8, .extent = 8});
-        desc->grantors.push_back(GrantorDescriptor{
-                .fdIndex = 0, .offset = 16, .extent = static_cast<int64_t>(ring_bytes_)});
-        desc->grantors.push_back(GrantorDescriptor{
-                .fdIndex = 0, .offset = static_cast<int32_t>(ev_offset_), .extent = 4});
-        desc->handle.fds.clear();
-        desc->handle.fds.emplace_back(dup_fd);
-        desc->handle.ints.clear();
-        desc->quantum = static_cast<int32_t>(sizeof(T));
-        desc->flags = static_cast<int32_t>(kFmqSynchronizedReadWrite);
-        return true;
-    }
-
-    size_t availableToReadBytes() const {
-        if (!read_ptr_ || !write_ptr_) {
-            return 0;
-        }
-        const uint64_t wp = write_ptr_->load(std::memory_order_acquire);
-        const uint64_t rp = read_ptr_->load(std::memory_order_acquire);
-        if (wp < rp || (wp - rp) > ring_bytes_) {
-            return 0;
-        }
-        return static_cast<size_t>(wp - rp);
-    }
-
-    size_t availableToWriteBytes() const {
-        if (!read_ptr_ || !write_ptr_) {
-            return 0;
-        }
-        const uint64_t wp = write_ptr_->load(std::memory_order_acquire);
-        const uint64_t rp = read_ptr_->load(std::memory_order_acquire);
-        if (wp < rp || (wp - rp) > ring_bytes_) {
-            return 0;
-        }
-        return ring_bytes_ - static_cast<size_t>(wp - rp);
-    }
-
-    bool read(T* out, size_t count) {
-        if (!read_ptr_ || !write_ptr_ || !ring_) {
-            return false;
-        }
-        const size_t nbytes = count * sizeof(T);
-        if (nbytes == 0) {
-            return true;
-        }
-        const uint64_t wp = write_ptr_->load(std::memory_order_acquire);
-        const uint64_t rp = read_ptr_->load(std::memory_order_relaxed);
-        if (wp < rp || (wp - rp) < nbytes || (rp % sizeof(T)) != 0 || (wp % sizeof(T)) != 0) {
-            return false;
-        }
-        const size_t off = static_cast<size_t>(rp % ring_bytes_);
-        const size_t first = std::min(nbytes, ring_bytes_ - off);
-        uint8_t* dst = reinterpret_cast<uint8_t*>(out);
-        std::memcpy(dst, ring_ + off, first);
-        if (first < nbytes) {
-            std::memcpy(dst + first, ring_, nbytes - first);
-        }
-        read_ptr_->store(rp + nbytes, std::memory_order_release);
-        return true;
-    }
-
-    bool write(const T* data, size_t count) {
-        if (!read_ptr_ || !write_ptr_ || !ring_) {
-            return false;
-        }
-        const size_t nbytes = count * sizeof(T);
-        if (nbytes == 0) {
-            return true;
-        }
-        const uint64_t rp = read_ptr_->load(std::memory_order_acquire);
-        const uint64_t wp = write_ptr_->load(std::memory_order_relaxed);
-        if (wp < rp || (ring_bytes_ - (wp - rp)) < nbytes || (rp % sizeof(T)) != 0 ||
-            (wp % sizeof(T)) != 0) {
-            return false;
-        }
-        const size_t off = static_cast<size_t>(wp % ring_bytes_);
-        const size_t first = std::min(nbytes, ring_bytes_ - off);
-        const uint8_t* src = reinterpret_cast<const uint8_t*>(data);
-        std::memcpy(ring_ + off, src, first);
-        if (first < nbytes) {
-            std::memcpy(ring_, src + first, nbytes - first);
-        }
-        write_ptr_->store(wp + nbytes, std::memory_order_release);
-        return true;
-    }
-
-    void wake(uint32_t bitmask) {
-        if (!ev_flag_ || bitmask == 0) {
-            return;
-        }
-        const uint32_t old = ev_flag_->fetch_or(bitmask, std::memory_order_seq_cst);
-        if ((~old & bitmask) != 0) {
-            ::syscall(__NR_futex, ev_flag_, FUTEX_WAKE_BITSET, std::numeric_limits<int>::max(),
-                      nullptr, nullptr, bitmask);
-        }
-    }
-
-    bool readBlocking(T* out, size_t count, const std::atomic<bool>& stop) {
-        if (read(out, count)) {
-            wake(kFmqNotFull);
-            return true;
-        }
-        while (!stop.load(std::memory_order_seq_cst)) {
-            if (!ev_flag_) {
-                return false;
-            }
-            const uint32_t old = ev_flag_->fetch_and(~kFmqNotEmpty, std::memory_order_seq_cst);
-            if ((old & kFmqNotEmpty) != 0) {
-                if (read(out, count)) {
-                    wake(kFmqNotFull);
-                    return true;
-                }
-                continue;
-            }
-            if (stop.load(std::memory_order_seq_cst)) {
-                return false;
-            }
-            if (read(out, count)) {
-                wake(kFmqNotFull);
-                return true;
-            }
-            struct timespec ts{};
-            ::clock_gettime(CLOCK_MONOTONIC, &ts);
-            ts.tv_nsec += 500'000'000L;
-            if (ts.tv_nsec >= 1'000'000'000L) {
-                ts.tv_sec += 1;
-                ts.tv_nsec -= 1'000'000'000L;
-            }
-            const uint32_t expected = old & ~kFmqNotEmpty;
-            ::syscall(__NR_futex, ev_flag_, FUTEX_WAIT_BITSET, expected, &ts, nullptr, kFmqNotEmpty);
-        }
-        return false;
-    }
-
-    bool writeBlocking(const T* data, size_t count, const std::atomic<bool>& stop) {
-        if (write(data, count)) {
-            wake(kFmqNotEmpty);
-            return true;
-        }
-        while (!stop.load(std::memory_order_seq_cst)) {
-            if (!ev_flag_) {
-                return false;
-            }
-            const uint32_t old = ev_flag_->fetch_and(~kFmqNotFull, std::memory_order_seq_cst);
-            if ((old & kFmqNotFull) != 0) {
-                if (write(data, count)) {
-                    wake(kFmqNotEmpty);
-                    return true;
-                }
-                continue;
-            }
-            if (stop.load(std::memory_order_seq_cst)) {
-                return false;
-            }
-            if (write(data, count)) {
-                wake(kFmqNotEmpty);
-                return true;
-            }
-            struct timespec ts{};
-            ::clock_gettime(CLOCK_MONOTONIC, &ts);
-            ts.tv_nsec += 500'000'000L;
-            if (ts.tv_nsec >= 1'000'000'000L) {
-                ts.tv_sec += 1;
-                ts.tv_nsec -= 1'000'000'000L;
-            }
-            const uint32_t expected = old & ~kFmqNotFull;
-            ::syscall(__NR_futex, ev_flag_, FUTEX_WAIT_BITSET, expected, &ts, nullptr, kFmqNotFull);
-        }
-        return false;
-    }
-
-private:
-    int fd_ = -1;
-    uint8_t* base_ = nullptr;
-    size_t map_bytes_ = 0;
-    size_t ring_bytes_ = 0;
-    size_t ev_offset_ = 0;
-    std::atomic<uint64_t>* read_ptr_ = nullptr;
-    std::atomic<uint64_t>* write_ptr_ = nullptr;
-    uint8_t* ring_ = nullptr;
-    std::atomic<uint32_t>* ev_flag_ = nullptr;
-};
 
 int32_t compute_channel_count(const std::optional<AudioChannelLayout>& mask) {
     if (!mask.has_value()) {
@@ -597,7 +336,7 @@ public:
     W737StreamWorker(bool is_input, int32_t sample_rate, int32_t frame_size_bytes,
                      int64_t buffer_frames, int32_t port_config_id,
                      std::function<void(int32_t)> on_close,
-                     std::unique_ptr<w737::PcmDevice> speaker,
+                     std::unique_ptr<w737::OutputPlayback> playback,
                      std::shared_ptr<w737::MicCapture> mic)
         : is_input_(is_input),
           sample_rate_(sample_rate > 0 ? sample_rate : 48000),
@@ -605,12 +344,8 @@ public:
           buffer_frames_(buffer_frames > 0 ? buffer_frames : 960),
           port_config_id_(port_config_id),
           on_close_(std::move(on_close)),
-          speaker_(std::move(speaker)) {
+          playback_(std::move(playback)) {
         if (mic) mic_ = std::make_unique<w737::MicStream>(std::move(mic));
-        if (speaker_) {
-            playback_ = std::make_unique<w737::SpeakerPlayback>(
-                    speaker_.get(), [] { return monotonic_now_ns() / 1'000'000; }, w737::log_audio);
-        }
     }
 
     ~W737StreamWorker() { shutdown(); }
@@ -673,9 +408,7 @@ private:
         reply->observable.timeNs = now_ns;
         reply->hardware.frames = presented_frames_;
         reply->hardware.timeNs = now_ns;
-        reply->latencyMs = playback_ && playback_->is_open()
-                                   ? w737::kPlaybackBufferFrames * 1000 / w737::kPlaybackRate
-                                   : 20;
+        reply->latencyMs = playback_ && playback_->is_open() ? playback_->latency_ms() : 20;
         reply->xrunFrames = mic_ ? mic_->take_lost_frames() : 0;
         reply->state = aidl_state();
     }
@@ -846,9 +579,39 @@ private:
     w737::StreamState state_ = w737::StreamState::kStandby;
     int64_t total_frames_ = 0;
     int64_t presented_frames_ = 0;
-    std::unique_ptr<w737::PcmDevice> speaker_;
-    std::unique_ptr<w737::SpeakerPlayback> playback_;
+    std::unique_ptr<w737::OutputPlayback> playback_;
     std::unique_ptr<w737::MicStream> mic_;  // set for input streams
+};
+
+int64_t monotonic_now_ms() { return monotonic_now_ns() / 1'000'000; }
+
+// Highest level for the speakers in dBFS, read when the PCM opens. 0 turns the protection off, to compare.
+int speaker_ceiling_db() {
+    char value[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.w737.speaker_ceiling_db", value) <= 0) return w737::kSpeakerCeilingDb;
+    return std::clamp(std::atoi(value), -20, 0);
+}
+
+// The speakers and the headphones, with the PCM they use
+class CardPlayback final : public w737::OutputPlayback {
+public:
+    explicit CardPlayback(std::shared_ptr<w737::CardMixer> mixer)
+        : device_(std::move(mixer)), playback_(&device_, monotonic_now_ms, w737::log_audio, speaker_ceiling_db) {}
+
+    int write(const int8_t* data, int frames, const std::atomic<bool>& stop) override {
+        return playback_.write(data, frames, stop);
+    }
+    int begin_drain() override { return playback_.begin_drain(); }
+    int queued_frames() override { return playback_.queued_frames(); }
+    int latency_ms() override { return playback_.latency_ms(); }
+    void stop() override { playback_.stop(); }
+    void on_command(w737::StreamCommand command) override { playback_.on_command(command); }
+    void close() override { playback_.close(); }
+    bool is_open() const override { return playback_.is_open(); }
+
+private:
+    w737::TinyAlsaSpeaker device_;
+    w737::SpeakerPlayback playback_;
 };
 
 class W737StreamOut final : public BnStreamOut {
@@ -1017,9 +780,14 @@ struct StreamRegistry {
     std::unordered_map<int32_t, std::weak_ptr<W737StreamWorker>> streams;
 };
 
-class W737Module final : public BnModule {
+class W737Module : public BnModule {
 public:
-    W737Module() { initTopology(); }
+    W737Module()
+        : card_mixer_(std::make_shared<w737::CardMixer>()),
+          mic_(std::make_shared<w737::MicCapture>(std::make_unique<w737::TinyAlsaMic>(card_mixer_),
+                                                  w737::log_audio)) {
+        initTopology();
+    }
 
     ndk::ScopedAStatus setModuleDebug(const ModuleDebug&) override {
         return ndk::ScopedAStatus::ok();
@@ -1062,6 +830,7 @@ public:
         port.ext.get<AudioPortExt::Tag::device>().device.address =
                 in_templateIdAndAdditionalData.ext.get<AudioPortExt::Tag::device>().device.address;
         connected_ports_.connect(template_id, port.id);
+        onConnectedLocked(&port);
         ports_.push_back(port);
         std::vector<AudioRoute> added;
         for (const AudioRoute& route : routes_) {
@@ -1101,6 +870,7 @@ public:
         ports_.erase(std::remove_if(ports_.begin(), ports_.end(),
                                     [&](const AudioPort& p) { return p.id == in_portId; }),
                      ports_.end());
+        onDisconnectedLocked();
         // The output does not change here: the framework sends a new patch for whatever plays next.
         w737::log_audio("port " + std::to_string(in_portId) + " disconnected");
         return ndk::ScopedAStatus::ok();
@@ -1182,15 +952,16 @@ public:
             return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
         }
 
+        const StreamFormat wanted = streamFormatLocked();
         AudioPortConfig base{};
         if (existing != port_configs_.end()) {
             base = *existing;
         } else {
             base.portId = port_it->id;
-            base.sampleRate = Int{.value = 48000};
+            base.sampleRate = Int{.value = wanted.rate};
             base.channelMask = AudioChannelLayout::make<AudioChannelLayout::Tag::layoutMask>(
                     AudioChannelLayout::LAYOUT_STEREO);
-            base.format = make_pcm16_format();
+            base.format = wanted.format;
             base.flags = port_it->flags;
             if (port_it->ext.getTag() == AudioPortExt::Tag::device) {
                 AudioPortDeviceExt dext = port_it->ext.get<AudioPortExt::Tag::device>();
@@ -1213,8 +984,8 @@ public:
             full = false;
         }
         if (in_requested.format.has_value()) {
-            if (in_requested.format->type == AudioFormatType::PCM &&
-                in_requested.format->pcm == PcmType::INT_16_BIT) {
+            if (in_requested.format->type == wanted.format.type &&
+                in_requested.format->pcm == wanted.format.pcm) {
                 base.format = in_requested.format;
             } else {
                 valid = false;
@@ -1224,7 +995,7 @@ public:
         }
         if (in_requested.sampleRate.has_value()) {
             static_assert(w737::kPlaybackRate == w737::kCaptureRate);
-            if (in_requested.sampleRate->value == w737::kPlaybackRate) {
+            if (in_requested.sampleRate->value == wanted.rate) {
                 base.sampleRate = in_requested.sampleRate;
             } else {
                 valid = false;
@@ -1289,10 +1060,10 @@ public:
                 return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
             }
             if (patch.minimumStreamBufferSizeFrames <= 0) {
-                patch.minimumStreamBufferSizeFrames = 960;
+                patch.minimumStreamBufferSizeFrames = streamFormatLocked().period_frames;
             }
             if (patch.latenciesMs.empty()) {
-                patch.latenciesMs.assign(patch.sinkPortConfigIds.size(), 20);
+                patch.latenciesMs.assign(patch.sinkPortConfigIds.size(), streamFormatLocked().latency_ms);
             }
             *it = patch;
             selectOutputLocked(patch);
@@ -1301,10 +1072,10 @@ public:
         }
         patch.id = next_id_++;
         if (patch.minimumStreamBufferSizeFrames <= 0) {
-            patch.minimumStreamBufferSizeFrames = 960;
+            patch.minimumStreamBufferSizeFrames = streamFormatLocked().period_frames;
         }
         if (patch.latenciesMs.empty()) {
-            patch.latenciesMs.assign(patch.sinkPortConfigIds.size(), 20);
+            patch.latenciesMs.assign(patch.sinkPortConfigIds.size(), streamFormatLocked().latency_ms);
         }
         patches_.push_back(patch);
         selectOutputLocked(patch);
@@ -1371,27 +1142,7 @@ public:
         if (sr != w737::kPlaybackRate || frame_bytes != w737::kPlaybackFrameBytes) {
             return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
         }
-        std::weak_ptr<StreamRegistry> weak_reg = stream_registry_;
-        auto worker = std::make_shared<W737StreamWorker>(
-                false, sr, frame_bytes, in_args.bufferSizeFrames, in_args.portConfigId,
-                [weak_reg](int32_t pcid) {
-                    if (auto reg = weak_reg.lock()) {
-                        std::lock_guard<std::mutex> lk(reg->mu);
-                        reg->streams.erase(pcid);
-                    }
-                },
-                std::make_unique<w737::TinyAlsaSpeaker>(card_mixer_), nullptr);
-        if (!worker->start(&_aidl_return->desc)) {
-            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
-        }
-        auto common = ndk::SharedRefBase::make<W737StreamCommon>([worker]() { worker->shutdown(); });
-        auto stream = ndk::SharedRefBase::make<W737StreamOut>(worker, common);
-        {
-            std::lock_guard<std::mutex> lk(stream_registry_->mu);
-            stream_registry_->streams[in_args.portConfigId] = worker;
-        }
-        _aidl_return->stream = std::move(stream);
-        return ndk::ScopedAStatus::ok();
+        return startOutput(in_args, sr, frame_bytes, std::make_unique<CardPlayback>(card_mixer_), _aidl_return);
     }
 
     ndk::ScopedAStatus getSupportedPlaybackRateFactors(
@@ -1514,7 +1265,50 @@ public:
         return ndk::ScopedAStatus::ok();
     }
 
-private:
+protected:
+    // For modules without the sound card; they fill in their own ports.
+    struct NoCard {};
+    explicit W737Module(NoCard) {}
+
+    // The one format that streams of this module use at the moment
+    struct StreamFormat {
+        int32_t rate = w737::kPlaybackRate;
+        AudioFormatDescription format = make_pcm16_format();
+        int32_t period_frames = w737::kPlaybackPeriodFrames;
+        int32_t latency_ms = 20;
+    };
+    virtual StreamFormat streamFormatLocked() const { return {}; }
+    // The new port of a connected device, before anybody sees it
+    virtual void onConnectedLocked(AudioPort*) {}
+    virtual void onDisconnectedLocked() {}
+
+    // Starts the worker of an output stream and makes its binder objects.
+    ndk::ScopedAStatus startOutput(const IModule::OpenOutputStreamArguments& in_args, int32_t rate,
+                                   int32_t frame_bytes, std::unique_ptr<w737::OutputPlayback> playback,
+                                   IModule::OpenOutputStreamReturn* _aidl_return) {
+        std::weak_ptr<StreamRegistry> weak_reg = stream_registry_;
+        auto worker = std::make_shared<W737StreamWorker>(
+                false, rate, frame_bytes, in_args.bufferSizeFrames, in_args.portConfigId,
+                [weak_reg](int32_t pcid) {
+                    if (auto reg = weak_reg.lock()) {
+                        std::lock_guard<std::mutex> lk(reg->mu);
+                        reg->streams.erase(pcid);
+                    }
+                },
+                std::move(playback), nullptr);
+        if (!worker->start(&_aidl_return->desc)) {
+            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
+        }
+        auto common = ndk::SharedRefBase::make<W737StreamCommon>([worker]() { worker->shutdown(); });
+        auto stream = ndk::SharedRefBase::make<W737StreamOut>(worker, common);
+        {
+            std::lock_guard<std::mutex> lk(stream_registry_->mu);
+            stream_registry_->streams[in_args.portConfigId] = worker;
+        }
+        _aidl_return->stream = std::move(stream);
+        return ndk::ScopedAStatus::ok();
+    }
+
     bool findConfigLocked(int32_t id, AudioPortConfig* out) const {
         for (const auto& c : port_configs_) {
             if (c.id == id) {
@@ -1526,7 +1320,7 @@ private:
     }
 
     // Follows the sinks of a playback patch. Patches of the microphone have no such sink.
-    void selectOutputLocked(const AudioPatch& patch) {
+    virtual void selectOutputLocked(const AudioPatch& patch) {
         bool speaker = false;
         bool wired = false;
         for (const int32_t id : patch.sinkPortConfigIds) {
@@ -1664,10 +1458,182 @@ private:
     w737::ConnectedPorts connected_ports_;
     std::vector<AudioPortConfig> port_configs_;
     std::vector<AudioPatch> patches_;
-    std::shared_ptr<w737::CardMixer> card_mixer_ = std::make_shared<w737::CardMixer>();
-    std::shared_ptr<w737::MicCapture> mic_ = std::make_shared<w737::MicCapture>(
-            std::make_unique<w737::TinyAlsaMic>(card_mixer_), w737::log_audio);
+    std::shared_ptr<w737::CardMixer> card_mixer_;  // nullptr without the sound card
+    std::shared_ptr<w737::MicCapture> mic_;
     std::shared_ptr<StreamRegistry> stream_registry_ = std::make_shared<StreamRegistry>();
+};
+
+// The framework turns A2DP off while a call uses the headphones.
+class W737BluetoothA2dp final : public BnBluetoothA2dp {
+public:
+    explicit W737BluetoothA2dp(std::shared_ptr<w737::BtSession> session) : session_(std::move(session)) {}
+
+    ndk::ScopedAStatus isEnabled(bool* _aidl_return) override {
+        *_aidl_return = session_->enabled();
+        return ndk::ScopedAStatus::ok();
+    }
+    ndk::ScopedAStatus setEnabled(bool in_enabled) override {
+        session_->set_enabled(in_enabled);
+        return ndk::ScopedAStatus::ok();
+    }
+    ndk::ScopedAStatus supportsOffloadReconfiguration(bool* _aidl_return) override {
+        *_aidl_return = false;
+        return ndk::ScopedAStatus::ok();
+    }
+    ndk::ScopedAStatus reconfigureOffload(const std::vector<VendorParameter>&) override {
+        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+    }
+
+private:
+    const std::shared_ptr<w737::BtSession> session_;
+};
+
+// The module "bluetooth": headphones and speakers over A2DP. The ports follow the AOSP example HAL. The format of a
+// stream is the one that the Bluetooth stack chose for the codec, so it is known only while a device is connected.
+class W737BluetoothModule final : public W737Module {
+public:
+    explicit W737BluetoothModule(std::shared_ptr<w737::BtSession> session)
+        : W737Module(NoCard{}), session_(std::move(session)),
+          a2dp_(ndk::SharedRefBase::make<W737BluetoothA2dp>(session_)) {
+        AIBinder_markVintfStability(a2dp_->asBinder().get());
+
+        AudioPort mix{};
+        mix.id = mix_port_id_ = next_id_++;
+        mix.name = "a2dp output";
+        mix.flags = AudioIoFlags::make<AudioIoFlags::Tag::output>(0);
+        AudioPortMixExt mix_ext{};
+        mix_ext.usecase.set<AudioPortMixExtUseCase::Tag::unspecified>(false);
+        mix_ext.maxOpenStreamCount = 1;
+        mix_ext.maxActiveStreamCount = 1;
+        mix.ext.set<AudioPortExt::Tag::mix>(mix_ext);
+        ports_.push_back(mix);  // without profiles, which means dynamic
+
+        for (const auto& [name, type] : {std::pair{"BT A2DP Out", AudioDeviceType::OUT_DEVICE},
+                                         std::pair{"BT A2DP Headphones", AudioDeviceType::OUT_HEADPHONE},
+                                         std::pair{"BT A2DP Speaker", AudioDeviceType::OUT_SPEAKER}}) {
+            AudioPort device{};
+            device.id = next_id_++;
+            device.name = name;
+            device.flags = AudioIoFlags::make<AudioIoFlags::Tag::output>(0);
+            AudioProfile profile = make_pcm_profile();
+            profile.sampleRates = {44100, 48000, 88200, 96000};
+            device.profiles.push_back(profile);
+            AudioPortDeviceExt ext{};
+            ext.device.type.type = type;
+            ext.device.type.connection = AudioDeviceDescription::CONNECTION_BT_A2DP;
+            device.ext.set<AudioPortExt::Tag::device>(ext);
+            ports_.push_back(device);
+            connected_ports_.add_template(device.id);
+            AudioRoute route{};
+            route.sourcePortIds = {mix_port_id_};
+            route.sinkPortId = device.id;
+            routes_.push_back(route);
+        }
+    }
+
+    ndk::ScopedAStatus getBluetoothA2dp(std::shared_ptr<IBluetoothA2dp>* _aidl_return) override {
+        *_aidl_return = a2dp_;
+        return ndk::ScopedAStatus::ok();
+    }
+
+    ndk::ScopedAStatus connectExternalDevice(const AudioPort& in_templateIdAndAdditionalData,
+                                             AudioPort* _aidl_return) override {
+        const auto config = session_->wait_config(kSessionWaitMs);
+        if (!config.has_value()) {
+            w737::log_audio("Bluetooth device refused: the stack has no session");
+            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
+        }
+        {
+            const std::lock_guard<std::mutex> lk(mu_);
+            last_config_ = *config;
+        }
+        return W737Module::connectExternalDevice(in_templateIdAndAdditionalData, _aidl_return);
+    }
+
+    ndk::ScopedAStatus openInputStream(const IModule::OpenInputStreamArguments&,
+                                       IModule::OpenInputStreamReturn*) override {
+        return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+    }
+
+    ndk::ScopedAStatus openOutputStream(const IModule::OpenOutputStreamArguments& in_args,
+                                        IModule::OpenOutputStreamReturn* _aidl_return) override {
+        AudioPortConfig cfg{};
+        {
+            const std::lock_guard<std::mutex> lk(mu_);
+            if (!findConfigLocked(in_args.portConfigId, &cfg)) {
+                return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+            }
+        }
+        const auto config = session_->config();
+        if (!config.has_value()) return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
+        const int32_t rate = cfg.sampleRate.has_value() ? cfg.sampleRate->value : 0;
+        const int32_t frame_bytes = compute_channel_count(cfg.channelMask) * compute_pcm_bytes(cfg.format);
+        if (rate != config->rate || frame_bytes != config->stream_frame_bytes()) {
+            w737::log_audio("Bluetooth stream refused: the codec uses " + config->text());
+            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+        }
+        return startOutput(in_args, rate, frame_bytes,
+                           std::make_unique<w737::BtPlayback>(session_, *config, monotonic_now_ms, w737::log_audio),
+                           _aidl_return);
+    }
+
+    // The mixer of audioserver does these.
+    ndk::ScopedAStatus getMasterMute(bool*) override { return unsupported(); }
+    ndk::ScopedAStatus setMasterMute(bool) override { return unsupported(); }
+    ndk::ScopedAStatus getMasterVolume(float*) override { return unsupported(); }
+    ndk::ScopedAStatus setMasterVolume(float) override { return unsupported(); }
+    ndk::ScopedAStatus getMicMute(bool*) override { return unsupported(); }
+    ndk::ScopedAStatus setMicMute(bool) override { return unsupported(); }
+    ndk::ScopedAStatus getMicrophones(std::vector<MicrophoneInfo>* _aidl_return) override {
+        _aidl_return->clear();
+        return ndk::ScopedAStatus::ok();
+    }
+    ndk::ScopedAStatus getMmapPolicyInfos(AudioMMapPolicyType,
+                                          std::vector<AudioMMapPolicyInfo>* _aidl_return) override {
+        _aidl_return->clear();
+        return ndk::ScopedAStatus::ok();
+    }
+
+private:
+    static constexpr int kSessionWaitMs = 1500;
+
+    static ndk::ScopedAStatus unsupported() {
+        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+    }
+
+    StreamFormat streamFormatLocked() const override {
+        const w737::BtPcmConfig config = session_->config().value_or(last_config_);
+        StreamFormat out;
+        out.rate = config.rate;
+        out.format.pcm = config.bits == 24   ? PcmType::INT_24_BIT
+                         : config.bits == 32 ? PcmType::INT_32_BIT
+                                             : PcmType::INT_16_BIT;
+        out.period_frames = config.period_frames();
+        out.latency_ms = config.queue_frames() * 1000 / config.rate + w737::BtPlayback::kAssumedDelayMs;
+        return out;
+    }
+
+    void onConnectedLocked(AudioPort* port) override {
+        const StreamFormat format = streamFormatLocked();
+        AudioProfile profile = make_pcm_profile();
+        profile.format = format.format;
+        profile.sampleRates = {format.rate};
+        port->profiles = {profile};
+        setMixProfilesLocked({profile});
+    }
+    void onDisconnectedLocked() override { setMixProfilesLocked({}); }
+    void setMixProfilesLocked(const std::vector<AudioProfile>& profiles) {
+        for (AudioPort& port : ports_) {
+            if (port.id == mix_port_id_) port.profiles = profiles;
+        }
+    }
+
+    void selectOutputLocked(const AudioPatch&) override {}
+
+    const std::shared_ptr<w737::BtSession> session_;
+    const std::shared_ptr<W737BluetoothA2dp> a2dp_;
+    int32_t mix_port_id_ = 0;
+    w737::BtPcmConfig last_config_{44100, 2, 16};
 };
 
 template <typename T>
@@ -1698,6 +1664,16 @@ int main() {
         !register_vintf_service(module, "android.hardware.audio.core.IModule/default") ||
         !register_vintf_service(effects, "android.hardware.audio.effect.IFactory/default")) {
         return 1;
+    }
+
+    // Bluetooth. The speaker must work without it, so a failure is only logged.
+    const auto session = std::make_shared<w737::BtSession>();
+    auto bt_factory = ndk::SharedRefBase::make<w737::BtProviderFactory>(session);
+    auto bt_module = ndk::SharedRefBase::make<W737BluetoothModule>(session);
+    if (!register_vintf_service(bt_module, "android.hardware.audio.core.IModule/bluetooth") ||
+        !register_vintf_service(bt_factory,
+                                "android.hardware.bluetooth.audio.IBluetoothAudioProviderFactory/default")) {
+        w737::log_audio("Bluetooth audio is not available: registration failed");
     }
 
     ABinderProcess_joinThreadPool();

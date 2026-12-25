@@ -39,6 +39,10 @@ wifi.interface=wlan0
 # Audio (single-stage volume, WCD934x 25 steps)
 ro.config.media_vol_steps=25
 
+# Bluetooth audio: use IBluetoothAudioProviderFactory/default of our audio HAL. The GSI brings its own service ("sysbta"),
+# but the audio side of that one is HIDL only, which the framework does not load next to an AIDL audio HAL.
+persist.bluetooth.system_audio_hal.enabled=false
+
 # Video Hardware Codec2 (Venus c2.v4l2 + mediaswcodec preserved for xHE-AAC / SW fallback)
 media.c2.hal.selection=aidl
 # ION (16) + BUFFERQUEUE (18), the AOSP default. The Venus service needs GRALLOC (17) and BLOB (19) to be off.
