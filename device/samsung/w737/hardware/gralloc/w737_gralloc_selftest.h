@@ -337,8 +337,8 @@ inline void Rejections(const AIMapper& m, const AllocateFn& allocate) {
     W737_EXPECT(import({dma_fd, -1}, nh.ints) == AIMAPPER_ERROR_BAD_BUFFER);
     W737_EXPECT(import({dma_fd, 30000}, nh.ints) != AIMAPPER_ERROR_NONE);  // not open
     W737_EXPECT(import({30000, meta_fd}, nh.ints) != AIMAPPER_ERROR_NONE);
-    const buffer_handle_t none = nullptr;
-    W737_EXPECT(m.v5.freeBuffer(none) == AIMAPPER_ERROR_BAD_BUFFER);
+    const RawHandle not_imported(nh);
+    W737_EXPECT(m.v5.freeBuffer(not_imported.get()) == AIMAPPER_ERROR_BAD_BUFFER);
 
     // Seals, size, content
     const size_t len = shared_meta_length(req.reserved_size);
