@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:00:00 +0000
+Subject: [PATCH] power: supply: gb2-charger: stop the periodic work
+ during system sleep
+
+The driver writes the charge current to the ISL9238 every 10 s from the normal
+workqueue, also while the I2C controller is suspended. Stop it in suspend and
+write the settings again at once in resume.
+
+Origin: w737-v2-layer-c (own code on top of layer-a/0009; suspend tests of 2026-12-26)
+---
+ drivers/power/supply/gb2-charger.c | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/drivers/power/supply/gb2-charger.c b/drivers/power/supply/gb2-charger.c
+index 3e70953..2c876d8 100644
+--- a/drivers/power/supply/gb2-charger.c
++++ b/drivers/power/supply/gb2-charger.c
+@@ -35,6 +35,7 @@
+ #include <linux/bitfield.h>
+ #include <linux/i2c.h>
+ #include <linux/module.h>
++#include <linux/pm.h>
+ #include <linux/of.h>
+ #include <linux/power_supply.h>
+ #include <linux/property.h>
+@@ -357,6 +358,25 @@ static void gb2_chg_remove(struct i2c_client *client)
+ 	i2c_smbus_write_word_data(client, ISL9238_CHARGE_CURRENT, 0);
+ }
+ 
++/* The charger chip keeps its last settings while the I2C bus sleeps */
++static int gb2_chg_suspend(struct device *dev)
++{
++	struct gb2_chg *chg = dev_get_drvdata(dev);
++
++	cancel_delayed_work_sync(&chg->kick);
++	return 0;
++}
++
++static int gb2_chg_resume(struct device *dev)
++{
++	struct gb2_chg *chg = dev_get_drvdata(dev);
++
++	schedule_delayed_work(&chg->kick, 0);
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(gb2_chg_pm_ops, gb2_chg_suspend, gb2_chg_resume);
++
+ static const struct of_device_id gb2_chg_of_match[] = {
+ 	{ .compatible = "gb2,sbs-charger" },
+ 	{ }
+@@ -367,6 +387,7 @@ static struct i2c_driver gb2_chg_driver = {
+ 	.driver = {
+ 		.name = "gb2-sbs-charger",
+ 		.of_match_table = gb2_chg_of_match,
++		.pm = pm_sleep_ptr(&gb2_chg_pm_ops),
+ 	},
+ 	.probe = gb2_chg_probe,
+ 	.remove = gb2_chg_remove,

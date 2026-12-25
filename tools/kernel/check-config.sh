@@ -200,6 +200,12 @@ do
 	req_val "$sym" "m"
 done
 
+# --- A hang in suspend or resume must end in a panic that ramoops keeps ---
+for sym in CONFIG_PM_DEBUG CONFIG_PM_SLEEP_DEBUG CONFIG_DPM_WATCHDOG; do
+	req_val "$sym" "y"
+done
+req_val CONFIG_DPM_WATCHDOG_TIMEOUT 30
+
 if [ "$FAIL" -ne 0 ]; then
 	printf 'check-config: FAILED\n' >&2
 	exit 1

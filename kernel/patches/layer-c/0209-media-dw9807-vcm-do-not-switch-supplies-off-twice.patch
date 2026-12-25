@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:00:00 +0000
+Subject: [PATCH] media: dw9807-vcm: do not switch the supplies off
+ twice
+
+System sleep called the same function as runtime PM. The lens is nearly always
+runtime suspended by then, so its regulators were disabled a second time, with a
+warning in drivers/regulator/core.c, and resume left them on without a user.
+
+Let the PM core compare the states: pm_runtime_force_suspend() and
+pm_runtime_force_resume() do nothing if the lens is off already.
+
+Origin: w737-v2-layer-c (own code on top of layer-a/0010; suspend tests of 2026-12-26)
+---
+ drivers/media/i2c/dw9807-vcm.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/media/i2c/dw9807-vcm.c b/drivers/media/i2c/dw9807-vcm.c
+index 1356943..06eb750 100644
+--- a/drivers/media/i2c/dw9807-vcm.c
++++ b/drivers/media/i2c/dw9807-vcm.c
+@@ -407,7 +407,8 @@ static const struct of_device_id dw9807_of_table[] = {
+ MODULE_DEVICE_TABLE(of, dw9807_of_table);
+ 
+ static const struct dev_pm_ops dw9807_pm_ops = {
+-	SET_SYSTEM_SLEEP_PM_OPS(dw9807_vcm_suspend, dw9807_vcm_resume)
++	/* Runtime PM has usually switched the lens off already: do not do it twice */
++	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+ 	SET_RUNTIME_PM_OPS(dw9807_vcm_suspend, dw9807_vcm_resume, NULL)
+ };
+ 

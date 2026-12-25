@@ -235,3 +235,11 @@ CONFIG_NTFS3_FS=m
 CONFIG_USB_RTL8152=m
 CONFIG_USB_USBNET=m
 CONFIG_USB_NET_CDCETHER=m
+
+# Suspend diagnostics. A driver that hangs for 30 s in suspend or resume causes a panic, which goes to ramoops, and
+# panic=10 of the GRUB entry reboots. The slowest one seen is ath10k with about 3 s. DPM_WATCHDOG needs EXPERT.
+CONFIG_EXPERT=y
+CONFIG_PM_DEBUG=y
+CONFIG_PM_SLEEP_DEBUG=y
+CONFIG_DPM_WATCHDOG=y
+CONFIG_DPM_WATCHDOG_TIMEOUT=30

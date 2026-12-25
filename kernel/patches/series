@@ -28,3 +28,6 @@ layer-c/0203-arm64-dts-qcom-w737-add-v2-native-android-dts.patch
 layer-c/0204-android-add-memfd-ashmem-ioctl-shim.patch
 layer-c/0205-drm-msm-dpu-yuv-color-encoding-and-range.patch
 layer-c/0206-usb-typec-gb2-usbc-recover-port0-after-pd-restart.patch
+layer-c/0207-usb-typec-gb2-usbc-stop-poll-during-system-sleep.patch
+layer-c/0208-power-supply-gb2-charger-stop-work-during-system-sleep.patch
+layer-c/0209-media-dw9807-vcm-do-not-switch-supplies-off-twice.patch

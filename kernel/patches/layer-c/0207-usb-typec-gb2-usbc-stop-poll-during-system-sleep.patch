@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:00:00 +0000
+Subject: [PATCH] usb: typec: gb2_usbc: stop the poll during system
+ sleep
+
+The driver reads the S2MM005 every 100 ms from the normal workqueue and went on
+while the I2C controllers were suspended: "Transfer while suspended" warnings
+from the I2C core and timeouts of a90000.i2c and 880000.i2c in 2 of 12 suspends.
+
+Stop the poll in suspend and read the chip at once in resume. VBUS, the charging
+path and the muxes are left alone. The chip has no interrupt line here, so a
+charger still does not wake the machine.
+
+Origin: w737-v2-layer-c (own code on top of layer-c/0206; suspend tests of 2026-12-26)
+---
+ drivers/usb/typec/gb2_usbc.c | 28 ++++++++++++++++++++++++++++
+ 1 file changed, 28 insertions(+)
+
+diff --git a/drivers/usb/typec/gb2_usbc.c b/drivers/usb/typec/gb2_usbc.c
+index db05829..711d6c1 100644
+--- a/drivers/usb/typec/gb2_usbc.c
++++ b/drivers/usb/typec/gb2_usbc.c
+@@ -30,6 +30,7 @@
+  */
+ 
+ #include <linux/module.h>
++#include <linux/pm.h>
+ #include <linux/i2c.h>
+ #include <linux/of.h>
+ #include <linux/gpio/consumer.h>
+@@ -1506,6 +1507,32 @@ static void gb2_s2m_remove(struct i2c_client *client)
+ 	 */
+ }
+ 
++/* ---------------- system sleep ---------------- */
++
++/*
++ * The poll is the only thing that talks to the chip by itself. Stop it before the I2C bus is suspended. VBUS, the
++ * consumer switch, the SM5508 route and the PTN36502 stay as they are: a hub keeps its power, a charger goes on
++ * charging.
++ */
++static int gb2_s2m_suspend(struct device *dev)
++{
++	struct gb2_s2m *s = dev_get_drvdata(dev);
++
++	cancel_delayed_work_sync(&s->poll);
++	return 0;
++}
++
++static int gb2_s2m_resume(struct device *dev)
++{
++	struct gb2_s2m *s = dev_get_drvdata(dev);
++
++	s->next_refresh = 0;	/* read the state at once: a plug may have changed */
++	schedule_delayed_work(&s->poll, 0);
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(gb2_s2m_pm_ops, gb2_s2m_suspend, gb2_s2m_resume);
++
+ /* ---------------- module ---------------- */
+ 
+ static const struct of_device_id gb2_ptn_of_match[] = {
+@@ -1547,6 +1574,7 @@ static struct i2c_driver gb2_s2m_driver = {
+ 	.driver = {
+ 		.name = "gb2-s2mm005",
+ 		.of_match_table = gb2_s2m_of_match,
++		.pm = pm_sleep_ptr(&gb2_s2m_pm_ops),
+ 	},
+ 	.probe = gb2_s2m_probe,
+ 	.remove = gb2_s2m_remove,
