@@ -50,6 +50,8 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_playback_
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_output_route_test.cpp" -o "$WORK/host-output-route-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread "$DEV_DIR/hardware/audio/w737_capture_test.cpp" -o "$WORK/host-capture-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/health/w737_health_test.cpp" -o "$WORK/host-health-test"
+g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+	"$DEV_DIR/hardware/wifi/w737_wifi_test.cpp" -o "$WORK/host-wifi-test"
 g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
 	"$DEV_DIR/hardware/input/w737_double_tap_test.cpp" -o "$WORK/host-double-tap-test"
 # The AOSP Codec2 headers need Clang. They take addresses of members of null objects, which null and object-size report.
@@ -75,6 +77,7 @@ done
 "$WORK/host-capture-test" "$DEV_DIR/etc/mixer_paths_w737.xml"
 "$WORK/host-health-test"
 "$WORK/host-double-tap-test"
+"$WORK/host-wifi-test"
 "$WORK/host-bluetooth-test-address" 5
 "$WORK/host-bt-session-test-address"
 "$WORK/host-sensors-test-address"
@@ -105,6 +108,7 @@ for bin64 in \
 	"$STAGE/bin/hw/android.hardware.audio-service.w737" \
 	"$STAGE/bin/hw/android.hardware.bluetooth-service.w737" \
 	"$STAGE/bin/hw/android.hardware.sensors-service.w737" \
+	"$STAGE/bin/hw/android.hardware.wifi-service.w737" \
 	"$STAGE/bin/hw/android.hardware.media.c2-service.w737" \
 	"$STAGE/bin/hw/android.hardware.security.keymint-service.w737" \
 	"$STAGE/bin/hw/android.hardware.graphics.allocator-service.w737" \
@@ -302,12 +306,14 @@ install -m 0644 "$DEV_DIR/etc/init/w737-keymint.rc" "$STAGE/etc/init/w737-keymin
 install -m 0644 "$DEV_DIR/etc/init/w737-allocator.rc" "$STAGE/etc/init/w737-allocator.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-bluetooth.rc" "$STAGE/etc/init/w737-bluetooth.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-dt2w.rc" "$STAGE/etc/init/w737-dt2w.rc"
+install -m 0644 "$DEV_DIR/etc/init/w737-wifi.rc" "$STAGE/etc/init/w737-wifi.rc"
 install -m 0755 "$DEV_DIR/bin/w737-boot-tune.sh" "$STAGE/bin/w737-boot-tune.sh"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest.xml" "$STAGE/etc/vintf/manifest.xml"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-keymint.xml" "$STAGE/etc/vintf/manifest/w737-keymint.xml"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-bluetooth.xml" "$STAGE/etc/vintf/manifest/w737-bluetooth.xml"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-sensors.xml" "$STAGE/etc/vintf/manifest/w737-sensors.xml"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-codec2.xml" "$STAGE/etc/vintf/manifest/w737-codec2.xml"
+install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-wifi.xml" "$STAGE/etc/vintf/manifest/w737-wifi.xml"
 install -m 0644 "$DEV_DIR/etc/media_codecs.xml" "$STAGE/etc/media_codecs.xml"
 install -m 0644 "$DEV_DIR/etc/media_codecs_v4l2_c2_video.xml" "$STAGE/etc/media_codecs_v4l2_c2_video.xml"
 install -m 0644 "$DEV_DIR/etc/mixer_paths_w737.xml" "$STAGE/etc/mixer_paths_w737.xml"
@@ -407,6 +413,7 @@ xml_files = [
     stage / "etc/vintf/manifest/w737-bluetooth.xml",
     stage / "etc/vintf/manifest/w737-sensors.xml",
     stage / "etc/vintf/manifest/w737-codec2.xml",
+    stage / "etc/vintf/manifest/w737-wifi.xml",
     stage / "etc/vintf/manifest/hwc3-drm.xml",
     stage / "etc/media_codecs.xml",
     stage / "etc/media_codecs_v4l2_c2_video.xml",
@@ -549,6 +556,18 @@ assert "interface aidl android.hardware.wifi.hostapd.IHostapd/default" in (
     stage / "etc/init/init.w737.rc"
 ).read_text(encoding="utf-8"), "init.w737.rc must register the hostapd AIDL interface"
 print("  [HOTSPOT OK] hostapd IHostapd V3 binary, init service and VINTF entry agree")
+
+vwifi = ET.parse(stage / "etc/vintf/manifest/w737-wifi.xml").getroot().findall("hal")
+assert len(vwifi) == 1 and vwifi[0].get("format") == "aidl", "w737-wifi.xml must declare one AIDL HAL"
+assert vwifi[0].findtext("name") == "android.hardware.wifi" and vwifi[0].findtext("version") == "3"
+assert vwifi[0].findtext("fqname") == "IWifi/default", "wifi must declare IWifi/default"
+assert b"3b3e31a62743eb034a5332d3bea9839eef301be1" in (
+    stage / "bin/hw/android.hardware.wifi-service.w737"
+).read_bytes(), "the Wi-Fi HAL lacks the frozen IWifi V3 hash"
+vwifi_rc = (stage / "etc/init/w737-wifi.rc").read_text(encoding="utf-8")
+for req in ("interface aidl android.hardware.wifi.IWifi/default", "user wifi", "capabilities NET_ADMIN"):
+    assert req in vwifi_rc, f"Missing '{req}' in w737-wifi.rc"
+print("  [WIFI HAL OK] IWifi V3 binary, init service and VINTF entry agree")
 
 bt = ET.parse(stage / "etc/vintf/manifest/w737-bluetooth.xml").getroot().findall("hal")
 assert len(bt) == 1 and bt[0].get("format") == "aidl", "w737-bluetooth.xml must declare one AIDL HAL"

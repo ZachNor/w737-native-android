@@ -1,0 +1,8 @@
+# Vendor Wi-Fi HAL (IWifi V3). The framework needs it to switch wlan0 between Wi-Fi and the hotspot.
+service vendor.w737-wifi /vendor/bin/hw/android.hardware.wifi-service.w737
+    interface aidl android.hardware.wifi.IWifi/default
+    class hal
+    user wifi
+    group wifi inet
+    capabilities NET_ADMIN
+    seclabel u:r:vendor_init:s0

@@ -164,6 +164,20 @@ normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.bluetooth-service.
 "$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/android.hardware.sensors-service.w737" 2>/dev/null || true
 normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.sensors-service.w737"
 
+# 8b2c2. Native AIDL Wi-Fi V3 Service (interface bookkeeping; the radio belongs to ath10k and wpa_supplicant)
+"$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
+	-I"$DEV_DIR/hardware/include" \
+	-I"$AOSPLESS_INC" \
+	-I"$AIDL_GEN/include" \
+	"$DEV_DIR/hardware/wifi/w737_wifi_service.cpp" \
+	"$WORK_DIR/libw737_wifi_aidl.a" \
+	-lbinder_ndk \
+	"$WORK_DIR/libw737_binder_shim.a" \
+	-llog -ldl \
+	-o "$STAGE_DIR/bin/hw/android.hardware.wifi-service.w737"
+"$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/android.hardware.wifi-service.w737" 2>/dev/null || true
+normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.wifi-service.w737"
+
 # 8b2d. Native AIDL Codec2 V1 Service (Venus hardware video decoders)
 "$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
 	-I"$DEV_DIR/hardware/include" \
