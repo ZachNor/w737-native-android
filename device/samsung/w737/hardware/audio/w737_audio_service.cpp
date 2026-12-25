@@ -585,18 +585,23 @@ private:
 
 int64_t monotonic_now_ms() { return monotonic_now_ns() / 1'000'000; }
 
-// Highest level for the speakers in dBFS, read when the PCM opens. 0 turns the protection off, to compare.
-int speaker_ceiling_db() {
+double read_number(const char* property, double fallback, double low, double high) {
     char value[PROP_VALUE_MAX] = {};
-    if (__system_property_get("debug.w737.speaker_ceiling_db", value) <= 0) return w737::kSpeakerCeilingDb;
-    return std::clamp(std::atoi(value), -20, 0);
+    return __system_property_get(property, value) > 0 ? std::clamp(std::atof(value), low, high) : fallback;
+}
+
+// Read when the PCM opens, so the sound of the speakers can be tuned without a new image. A ceiling of 0 turns the
+// protection off.
+w737::SpeakerLimits speaker_limits() {
+    return {read_number("debug.w737.speaker_ceiling_db", w737::kSpeakerLimits.ceiling_db, -20.0, 0.0),
+            read_number("debug.w737.speaker_highpass_hz", w737::kSpeakerLimits.high_pass_hz, 0.0, 400.0)};
 }
 
 // The speakers and the headphones, with the PCM they use
 class CardPlayback final : public w737::OutputPlayback {
 public:
     explicit CardPlayback(std::shared_ptr<w737::CardMixer> mixer)
-        : device_(std::move(mixer)), playback_(&device_, monotonic_now_ms, w737::log_audio, speaker_ceiling_db) {}
+        : device_(std::move(mixer)), playback_(&device_, monotonic_now_ms, w737::log_audio, speaker_limits) {}
 
     int write(const int8_t* data, int frames, const std::atomic<bool>& stop) override {
         return playback_.write(data, frames, stop);
@@ -1330,6 +1335,10 @@ protected:
                                            [&](const AudioPort& p) { return p.id == config.portId; });
             if (port == ports_.end() || port->ext.getTag() != AudioPortExt::Tag::device) continue;
             const AudioDeviceType type = port->ext.get<AudioPortExt::Tag::device>().device.type.type;
+            if (port->ext.get<AudioPortExt::Tag::device>().device.type.connection ==
+                AudioDeviceDescription::CONNECTION_BT_SCO) {
+                continue;  // no sound path: the output stays as it is
+            }
             speaker |= type == AudioDeviceType::OUT_SPEAKER;
             wired |= type == AudioDeviceType::OUT_HEADPHONE || type == AudioDeviceType::OUT_HEADSET;
         }
@@ -1412,6 +1421,28 @@ protected:
             AudioRoute route{};
             route.sourcePortIds = {prim_out.id};
             route.sinkPortId = jack.id;
+            routes_.push_back(route);
+        }
+
+        // Templates for the call channel (SCO) of Bluetooth headsets. There is no sound path for it, and HFP is turned
+        // off (see w737-bluetooth.rc). The ports must exist all the same: the GSI's audio policy looks for "SCO", then
+        // "SCO headset", then "SCO" again, and so on until audioserver has no stack left, if no module has them.
+        for (const auto& [name, type] : {std::pair{"BT SCO", AudioDeviceType::OUT_DEVICE},
+                                         std::pair{"BT SCO Headset", AudioDeviceType::OUT_HEADSET},
+                                         std::pair{"BT SCO Car Kit", AudioDeviceType::OUT_CARKIT}}) {
+            AudioPort sco{};
+            sco.id = next_id_++;
+            sco.name = name;
+            sco.flags = AudioIoFlags::make<AudioIoFlags::Tag::output>(0);
+            AudioPortDeviceExt sco_ext{};
+            sco_ext.device.type.type = type;
+            sco_ext.device.type.connection = AudioDeviceDescription::CONNECTION_BT_SCO;
+            sco.ext.set<AudioPortExt::Tag::device>(sco_ext);
+            ports_.push_back(sco);
+            connected_ports_.add_template(sco.id);
+            AudioRoute route{};
+            route.sourcePortIds = {prim_out.id};
+            route.sinkPortId = sco.id;
             routes_.push_back(route);
         }
 
@@ -1573,7 +1604,7 @@ public:
             return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
         }
         return startOutput(in_args, rate, frame_bytes,
-                           std::make_unique<w737::BtPlayback>(session_, *config, monotonic_now_ms, w737::log_audio),
+                           std::make_unique<w737::BtPlayback>(session_, *config, w737::log_audio),
                            _aidl_return);
     }
 
@@ -1595,7 +1626,7 @@ public:
     }
 
 private:
-    static constexpr int kSessionWaitMs = 1500;
+    static constexpr int kSessionWaitMs = 500;  // audioserver holds a lock meanwhile
 
     static ndk::ScopedAStatus unsupported() {
         return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);

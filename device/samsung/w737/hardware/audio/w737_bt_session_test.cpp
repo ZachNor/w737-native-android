@@ -54,23 +54,20 @@ private:
     std::deque<int8_t> data_;
 };
 
-// Answers inside the call, from another thread, or not at all.
+// Answers inside the call, later from another thread, or not at all; or the call itself does not return.
 class FakeStack final : public w737::BtStack {
 public:
-    enum Answer { kAtOnce, kLater, kNever };
+    enum Answer { kAtOnce, kLater, kNever, kHang };
     explicit FakeStack(BtSession& session) : session_(session) {}
     ~FakeStack() override { join(); }
 
     bool start() override {
         ++starts;
-        const BtStatus status = start_status;
-        reply([this, status] { session_.on_started(status); });
-        return accepts;
+        return reply([this] { session_.on_started(start_status); });
     }
     bool suspend() override {
         ++suspends;
-        reply([this] { session_.on_suspended(BtStatus::kSuccess); });
-        return accepts;
+        return reply([this] { session_.on_suspended(BtStatus::kSuccess); });
     }
     bool remote_delay_ms(int* ms) override {
         *ms = delay_ms;
@@ -80,14 +77,14 @@ public:
         if (thread_.joinable()) thread_.join();
     }
 
-    std::atomic<int> starts{0}, suspends{0};
-    Answer answer = kAtOnce;
-    BtStatus start_status = BtStatus::kSuccess;
-    bool accepts = true;
-    int delay_ms = 0;
+    std::atomic<int> starts{0}, suspends{0}, delay_ms{0};
+    std::atomic<Answer> answer{kAtOnce};
+    std::atomic<BtStatus> start_status{BtStatus::kSuccess};
+    std::atomic<bool> accepts{true};
+    std::atomic<bool> release{false};  // ends kHang
 
 private:
-    void reply(std::function<void()> f) {
+    bool reply(std::function<void()> f) {
         if (answer == kAtOnce) f();
         if (answer == kLater) {
             join();
@@ -96,31 +93,32 @@ private:
                 f();
             });
         }
+        while (answer == kHang && !release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return accepts;
     }
     BtSession& session_;
     std::thread thread_;
 };
 
 const BtPcmConfig kSbc{44100, 2, 16};
+const BtPcmConfig kLdac{96000, 2, 32};
 
-struct Fixture {
-    std::shared_ptr<BtSession> session = std::make_shared<BtSession>();
-    std::shared_ptr<FakeStack> stack = std::make_shared<FakeStack>(*session);
-    std::shared_ptr<FakeQueue> queue;
-    std::atomic<bool> stop{false};
-    int64_t now = 10'000;
-    std::vector<std::string> log;
-    uint64_t id = 0;
+using TestClock = std::chrono::steady_clock;
 
-    uint64_t open(const BtPcmConfig& c) {
-        queue = std::make_shared<FakeQueue>(static_cast<size_t>(c.queue_frames() * c.queue_frame_bytes()));
-        return id = session->begin(stack, queue, c);
+int64_t ms_since(TestClock::time_point begin) {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(TestClock::now() - begin).count();
+}
+
+// The other side works on threads of its own.
+template <typename F>
+bool eventually(F condition) {
+    const auto begin = TestClock::now();
+    while (!condition()) {
+        if (ms_since(begin) > 5000) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    std::unique_ptr<BtPlayback> play(const BtPcmConfig& c) {
-        return std::make_unique<BtPlayback>(
-                session, c, [this] { return now; }, [this](const std::string& s) { log.push_back(s); });
-    }
-};
+    return true;
+}
 
 std::vector<int8_t> ramp(size_t bytes) {
     std::vector<int8_t> v(bytes);
@@ -128,10 +126,39 @@ std::vector<int8_t> ramp(size_t bytes) {
     return v;
 }
 
+struct Fixture {
+    std::shared_ptr<BtSession> session;
+    std::shared_ptr<FakeStack> stack;
+    std::shared_ptr<FakeQueue> queue;
+    std::atomic<bool> stop{false};
+    std::vector<std::string> log;
+    uint64_t id = 0;
+
+    explicit Fixture(int reply_ms = 4500) {
+        BtSession::Timing timing;
+        timing.reply_ms = reply_ms;
+        timing.retry_ms = 60;
+        timing.delay_refresh_ms = 5;
+        session = std::make_shared<BtSession>(timing);
+        stack = std::make_shared<FakeStack>(*session);
+    }
+    uint64_t open(const BtPcmConfig& c) {
+        queue = std::make_shared<FakeQueue>(static_cast<size_t>(c.queue_frames() * c.queue_frame_bytes()));
+        return id = session->begin(stack, queue, c);
+    }
+    std::unique_ptr<BtPlayback> play(const BtPcmConfig& c) {
+        return std::make_unique<BtPlayback>(session, c, [this](const std::string& s) { log.push_back(s); });
+    }
+    // One period; the stream may need a moment to start.
+    bool plays(BtPlayback& playback, const BtPcmConfig& c) {
+        const auto data = ramp(static_cast<size_t>(c.period_frames() * c.stream_frame_bytes()));
+        return eventually([&] { return playback.write(data.data(), c.period_frames(), stop) == c.period_frames(); });
+    }
+};
+
 void test_config() {
     check(kSbc.valid() && kSbc.queue_frame_bytes() == 4 && kSbc.period_frames() == 896, "44.1 kHz");
-    const BtPcmConfig ldac{96000, 2, 32};
-    check(ldac.valid() && ldac.queue_frame_bytes() == 8 && ldac.period_frames() == 1920, "96 kHz, 32 bit");
+    check(kLdac.valid() && kLdac.queue_frame_bytes() == 8 && kLdac.period_frames() == 1920, "LDAC: 96 kHz, 32 bit");
     check(BtPcmConfig{48000, 2, 24}.queue_frame_bytes() == 6, "24 bit is packed");
     check(BtPcmConfig{48000, 2, 16}.period_frames() == 960, "48 kHz");
     check(BtPcmConfig{48000, 1, 16}.valid() && !BtPcmConfig{48000, 1, 24}.valid(), "mono only with 16 bit");
@@ -140,56 +167,62 @@ void test_config() {
     }
 }
 
-void test_playback(FakeStack::Answer answer) {
+void test_playback(const BtPcmConfig& c, FakeStack::Answer answer) {
     Fixture f;
     f.stack->answer = answer;
     f.stack->delay_ms = 220;
-    check(!f.session->config().has_value(), "no session yet");
-    auto playback = f.play(kSbc);
-    const auto data = ramp(static_cast<size_t>(896 * 4));
-    check(playback->write(data.data(), 896, f.stop) == 0 && !playback->is_open(), "no session: nothing taken");
+    const int period = c.period_frames();
+    const auto data = ramp(static_cast<size_t>(period * c.stream_frame_bytes()));
+    auto playback = f.play(c);
+    check(playback->write(data.data(), period, f.stop) == 0 && !playback->is_open(), "no session: nothing taken");
+    check(f.log.size() == 1, "one line in the log");
 
-    f.open(kSbc);
-    check(playback->write(data.data(), 896, f.stop) == 0, "no new attempt before the retry time");
-    f.now += BtPlayback::kRetryMs;
-    check(playback->write(data.data(), 896, f.stop) == 896 && f.stack->starts == 1, "first write starts the stream");
-    check(playback->is_open() && playback->begin_drain() == 896, "queued");
-    check(playback->latency_ms() == 60 + 220, "latency has the delay of the headphones");
-    check(playback->queued_frames() == 896 + 220 * 44100 / 1000, "position has the delay too");
+    f.open(c);
+    check(playback->write(data.data(), period, f.stop) == period, "the first sound is not lost");
+    check(f.stack->starts == 1 && playback->is_open() && playback->begin_drain() == period, "started and queued");
+    check(eventually([&] { return playback->latency_ms() == c.queue_frames() * 1000 / c.rate + 220; }),
+          "latency has the delay of the headphones");
+    check(playback->queued_frames() == period + 220 * c.rate / 1000, "position has the delay too");
     check(f.queue->read(1 << 20) == data, "the samples arrive unchanged");
 
     playback->on_command(StreamCommand::kFlush);
-    check(f.stack->suspends == 0, "flush does not suspend");
+    check(playback->is_open(), "flush does not suspend");
     playback->on_command(StreamCommand::kPause);
-    check(f.stack->suspends == 1 && !playback->is_open(), "pause suspends");
+    check(!playback->is_open() && eventually([&] { return f.session->idle(); }), "pause suspends");
     playback->on_command(StreamCommand::kStandby);
-    check(f.stack->suspends == 1, "only once");
-    check(playback->write(data.data(), 896, f.stop) == 896 && f.stack->starts == 2, "and starts again");
+    check(f.stack->suspends == 1, "once");
+    check(f.plays(*playback, c) && f.stack->starts == 2, "and it starts again");
 }
 
 void test_backpressure() {
     Fixture f;
-    f.open(kSbc);
-    auto playback = f.play(kSbc);
-    const int frames = kSbc.queue_frames() * 4;
-    const auto data = ramp(static_cast<size_t>(frames * 4));
+    f.open(kLdac);
+    auto playback = f.play(kLdac);
+    const int frames = kLdac.queue_frames() * 4;
+    const auto data = ramp(static_cast<size_t>(frames * 8));
     std::vector<int8_t> got;
     std::thread reader([&] {
         while (got.size() < data.size()) {
-            const auto part = f.queue->read(1000);  // no whole number of frames
+            const auto part = f.queue->read(5000);  // no whole number of periods
             got.insert(got.end(), part.begin(), part.end());
             std::this_thread::sleep_for(std::chrono::microseconds(300));
         }
     });
-    check(playback->write(data.data(), frames, f.stop) == frames, "a slow reader slows the writer");
+    int done = 0;
+    while (done < frames) {
+        done += playback->write(data.data() + static_cast<size_t>(done) * 8, std::min(1920, frames - done), f.stop);
+    }
     reader.join();
-    check(got == data, "in order");
+    check(got == data, "a slow reader slows the writer, everything arrives in order");
 
-    // Nobody reads: the writer must come back.
-    const int taken = playback->write(data.data(), frames, f.stop);
-    check(taken == kSbc.queue_frames(), "a full queue ends the write after the time limit");
-    f.stop = true;
-    check(playback->write(data.data(), 896, f.stop) == 0, "closing the stream ends it at once");
+    // Nobody reads any more: the first write waits a little, the next ones not at all.
+    while (playback->write(data.data(), 1920, f.stop) == 1920) {
+    }
+    const auto begin = TestClock::now();
+    for (int i = 0; i < 20; ++i) check(playback->write(data.data(), 1920, f.stop) == 0, "full");
+    check(ms_since(begin) < 100, "a stack that has stopped reading does not hold up the stream");
+    f.queue->read(1 << 20);
+    check(playback->write(data.data(), 1920, f.stop) == 1920, "and it goes on when the stack reads again");
 }
 
 void test_refused() {
@@ -198,57 +231,99 @@ void test_refused() {
     f.stack->start_status = BtStatus::kFailure;
     auto playback = f.play(kSbc);
     const auto data = ramp(static_cast<size_t>(896 * 4));
-    for (int i = 0; i < 5; ++i) check(playback->write(data.data(), 896, f.stop) == 0, "refused");
-    check(f.stack->starts == 1 && f.log.size() == 1, "one attempt per retry time, one line in the log");
-    f.now += BtPlayback::kRetryMs;
+    const auto begin = TestClock::now();
+    check(playback->write(data.data(), 896, f.stop) == 0, "refused");
+    for (int i = 0; i < 5; ++i) playback->write(data.data(), 896, f.stop);
+    check(ms_since(begin) < 1000 && f.log.size() == 1, "no waiting, one line in the log");
     f.stack->start_status = BtStatus::kSuccess;
-    check(playback->write(data.data(), 896, f.stop) == 896, "works later");
+    check(f.plays(*playback, kSbc) && f.stack->starts >= 2, "works later");
 
     Fixture g;
     g.open(kSbc);
     g.stack->accepts = false;
     g.stack->answer = FakeStack::kNever;
     auto dead = g.play(kSbc);
-    check(dead->write(data.data(), 896, g.stop) == 0, "the call itself fails: no waiting");
+    check(dead->write(data.data(), 896, g.stop) == 0, "the call to the stack fails");
+}
 
-    // The answer never comes and the stream is closed meanwhile.
-    Fixture h;
-    h.open(kSbc);
-    h.stack->answer = FakeStack::kNever;
-    auto waiting = h.play(kSbc);
-    std::thread closer([&] {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        h.stop = true;
-    });
-    const auto begin = std::chrono::steady_clock::now();
-    check(waiting->write(data.data(), 896, h.stop) == 0, "no answer");
-    check(std::chrono::steady_clock::now() - begin < std::chrono::seconds(2), "closing does not wait for the stack");
-    closer.join();
+// The stack does not answer, or its call never returns. audioserver must not notice more than one short wait.
+void test_hanging_stack(FakeStack::Answer answer) {
+    Fixture f;
+    f.open(kLdac);
+    f.stack->answer = answer;
+    auto playback = f.play(kLdac);
+    const auto data = ramp(static_cast<size_t>(1920 * 8));
+    auto begin = TestClock::now();
+    check(playback->write(data.data(), 1920, f.stop) == 0, "not started");
+    check(ms_since(begin) < 600, "the first write waits a little");
+    begin = TestClock::now();
+    for (int i = 0; i < 50; ++i) check(playback->write(data.data(), 1920, f.stop) == 0, "still not");
+    playback->on_command(StreamCommand::kStandby);
+    f.session->set_enabled(false);
+    f.session->set_enabled(true);
+    f.session->end(f.id);
+    check(!f.session->wait_config(1).has_value(), "disconnected");
+    playback.reset();
+    check(ms_since(begin) < 200, "nothing else waits: writes, standby, a call, the disconnect, closing");
+
+    // The next connection works as soon as the stack is back.
+    f.stack->release = true;
+    f.stack->answer = FakeStack::kAtOnce;
+    f.open(kSbc);
+    auto next = f.play(kSbc);
+    check(f.plays(*next, kSbc), "the next connection plays");
+}
+
+// The user forgets the headphones while LDAC plays: the session is gone from one moment to the next, many times.
+void test_sudden_disconnect() {
+    Fixture f;
+    const auto data = ramp(static_cast<size_t>(1920 * 8));
+    for (int round = 0; round < 30; ++round) {
+        const uint64_t id = f.open(kLdac);
+        const auto queue = f.queue;
+        std::atomic<bool> done{false};
+        std::thread reader([&] {
+            while (!done) queue->read(15360);
+        });
+        std::thread stack([&] {
+            std::this_thread::sleep_for(std::chrono::microseconds(300 * round));
+            f.session->end(id);
+        });
+        auto playback = f.play(kLdac);
+        const auto begin = TestClock::now();
+        while (f.session->config().has_value()) playback->write(data.data(), 1920, f.stop);
+        check(playback->write(data.data(), 1920, f.stop) == 0, "nothing goes to a session that is gone");
+        playback->on_command(StreamCommand::kStandby);
+        playback.reset();
+        check(ms_since(begin) < 1000, "the stream is free at once, for the speakers");
+        stack.join();
+        done = true;
+        reader.join();
+    }
+    f.open(kLdac);
+    auto playback = f.play(kLdac);
+    check(f.plays(*playback, kLdac), "and it can be connected again");
 }
 
 void test_stack_side() {
     Fixture f;
-    const uint64_t first = f.open(kSbc);
-    auto playback = f.play(kSbc);
-    const auto data = ramp(static_cast<size_t>(960 * 6));
-    check(playback->write(data.data(), 896, f.stop) == 896, "playing");
-
-    f.session->on_suspended(BtStatus::kSuccess);  // the headphones paused the stream
-    check(playback->write(data.data(), 896, f.stop) == 896 && f.stack->starts == 2, "the next write resumes");
+    const uint64_t first = f.open(kLdac);
+    auto playback = f.play(kLdac);
+    check(f.plays(*playback, kLdac), "playing");
     f.session->on_suspended(BtStatus::kFailure);
-    check(playback->write(data.data(), 896, f.stop) == 896 && f.stack->starts == 2, "a failed suspend changes nothing");
+    check(f.plays(*playback, kLdac) && f.stack->starts == 1, "a failed suspend changes nothing");
+    f.session->on_suspended(BtStatus::kSuccess);  // the headphones paused the stream
+    check(f.plays(*playback, kLdac) && f.stack->starts == 2, "it resumes by itself");
 
     // Another codec: the old stream must not write into the new session.
-    const BtPcmConfig other{48000, 2, 24};
+    const BtPcmConfig aac{48000, 2, 16};
     f.session->end(first);
-    check(playback->write(data.data(), 896, f.stop) == 0, "session gone");
-    f.open(other);
-    f.now += BtPlayback::kRetryMs;
-    check(playback->write(data.data(), 896, f.stop) == 0 && f.queue->readable() == 0, "wrong format: nothing written");
+    f.open(aac);
+    const auto data = ramp(static_cast<size_t>(1920 * 8));
+    check(playback->write(data.data(), 1920, f.stop) == 0 && f.queue->readable() == 0, "wrong format: nothing written");
     playback.reset();
-    auto next = f.play(other);
-    check(next->write(data.data(), 960, f.stop) == 960 && f.queue->readable() == 960 * 6, "new stream, 24 bit");
-
+    auto next = f.play(aac);
+    check(f.plays(*next, aac) && f.queue->readable() == 960 * 4, "new stream with the new format");
     f.session->end(first);  // late death notice of the first session
     check(f.session->config().has_value(), "does not end the new session");
     f.session->end(f.id);
@@ -260,13 +335,26 @@ void test_disable() {
     f.open(kSbc);
     auto playback = f.play(kSbc);
     const auto data = ramp(static_cast<size_t>(896 * 4));
-    check(playback->write(data.data(), 896, f.stop) == 896, "playing");
+    check(f.plays(*playback, kSbc), "playing");
     f.session->set_enabled(false);
-    check(!f.session->enabled() && f.stack->suspends == 1, "a call suspends A2DP");
-    check(playback->write(data.data(), 896, f.stop) == 0 && f.stack->starts == 1, "and keeps it off");
+    check(playback->write(data.data(), 896, f.stop) == 0, "a call keeps A2DP off");
+    check(eventually([&] { return f.session->idle(); }) && f.stack->suspends == 1 && f.stack->starts == 1, "suspended");
     f.session->set_enabled(true);
-    f.now += BtPlayback::kRetryMs;
-    check(playback->write(data.data(), 896, f.stop) == 896 && f.stack->starts == 2, "until it is over");
+    check(f.plays(*playback, kSbc) && f.stack->starts == 2, "until it is over");
+}
+
+void test_late_answer() {
+    Fixture f(50);
+    f.open(kSbc);
+    f.stack->answer = FakeStack::kNever;
+    auto playback = f.play(kSbc);
+    const auto data = ramp(static_cast<size_t>(896 * 4));
+    check(playback->write(data.data(), 896, f.stop) == 0, "no answer in time");
+    playback->close();
+    check(eventually([&] { return f.session->idle(); }), "given up");
+    f.stack->answer = FakeStack::kAtOnce;
+    f.session->on_started(BtStatus::kSuccess);
+    check(eventually([&] { return f.stack->suspends >= 1 && f.session->idle(); }), "a late start is stopped again");
 }
 
 void test_mono() {
@@ -297,47 +385,24 @@ void test_wait_config() {
     later.join();
 }
 
-// For the thread sanitizer: the stack, a call and the stream at the same time.
-void test_threads() {
-    Fixture f;
-    f.stack->answer = FakeStack::kAtOnce;
-    f.open(kSbc);
-    std::atomic<bool> done{false};
-    const auto queue = f.queue;
-    std::thread reader([&] {
-        while (!done) queue->read(512);
-    });
-    std::thread events([&] {
-        for (int i = 0; i < 200; ++i) {
-            f.session->on_suspended(BtStatus::kSuccess);
-            f.session->set_enabled(i % 3 != 0);
-            std::this_thread::sleep_for(std::chrono::microseconds(200));
-        }
-        f.session->set_enabled(true);
-    });
-    std::atomic<int64_t> now{0};
-    BtPlayback playback(f.session, kSbc, [&] { return now += BtPlayback::kRetryMs; }, [](const std::string&) {});
-    const auto data = ramp(static_cast<size_t>(896 * 4));
-    for (int i = 0; i < 300; ++i) playback.write(data.data(), 896, f.stop);
-    events.join();
-    check(playback.write(data.data(), 896, f.stop) == 896, "still works");
-    done = true;
-    reader.join();
-}
-
 }  // namespace
 
 int main() {
     test_config();
-    test_playback(FakeStack::kAtOnce);
-    test_playback(FakeStack::kLater);
+    for (const BtPcmConfig& c : {kSbc, BtPcmConfig{48000, 2, 24}, kLdac}) {
+        test_playback(c, FakeStack::kAtOnce);
+        test_playback(c, FakeStack::kLater);
+    }
     test_backpressure();
     test_refused();
+    test_hanging_stack(FakeStack::kNever);
+    test_hanging_stack(FakeStack::kHang);
+    test_sudden_disconnect();
     test_stack_side();
     test_disable();
+    test_late_answer();
     test_mono();
     test_wait_config();
-    test_threads();
     if (failures != 0) return 1;
     std::printf("w737_bt_session_test: OK\n");
     return 0;

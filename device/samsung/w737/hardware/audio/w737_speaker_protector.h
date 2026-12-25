@@ -3,7 +3,7 @@
 //
 // Nothing else on this route limits the level: the speaker companders of the WCD934x do nothing in Linux 6.12, and
 // the WSA881x driver sets the amplifier to +12 dB on every power-up. The limiter only turns loud peaks down, for a
-// moment and without steps, so quiet and medium passages keep their level.
+// moment, without steps and with a soft knee, so quiet and medium passages keep their level.
 #pragma once
 
 #include <algorithm>
@@ -13,24 +13,30 @@
 
 namespace w737 {
 
+struct SpeakerLimits {
+    double ceiling_db = 0.0;     // highest level that comes out, in dBFS; 0 or more turns everything off
+    double high_pass_hz = 65.0;  // 0 = no filter
+};
+
 class SpeakerProtector {
 public:
     static constexpr int kChannels = 2;
     static constexpr int kBlockFrames = 48;                // 1 ms: gains change over one block
     static constexpr int kDelayFrames = 2 * kBlockFrames;  // look-ahead
     static constexpr double kRate = 48000.0;
-    static constexpr double kHighPassHz = 120.0;  // the speakers cannot play less, it only moves them
+    static constexpr double kKneeDb = 2.0;        // the limiter begins 1 dB below the ceiling
     static constexpr double kReleaseMs = 120.0;   // time to come back by a factor of e
 
-    // Starts a new stream. ceiling_db is the highest level that comes out; 0 or more turns everything off.
-    void reset(int ceiling_db) {
+    // Starts a new stream.
+    void reset(const SpeakerLimits& limits) {
         *this = SpeakerProtector{};
-        active_ = ceiling_db < 0;
-        ceiling_db_ = ceiling_db;
-        ceiling_ = static_cast<float>(32767.0 * std::pow(10.0, ceiling_db / 20.0));
+        limits_ = limits;
+        active_ = limits.ceiling_db < 0.0;
         release_ = static_cast<float>(std::exp(kBlockFrames * 1000.0 / kRate / kReleaseMs));
+        if (limits.high_pass_hz <= 0.0) return;
         // Butterworth, second order
-        const double k = std::tan(kPi * kHighPassHz / kRate);
+        filter_ = true;
+        const double k = std::tan(kPi * limits.high_pass_hz / kRate);
         const double norm = 1.0 / (1.0 + std::sqrt(2.0) * k + k * k);
         b0_ = norm;
         a1_ = 2.0 * (k * k - 1.0) * norm;
@@ -38,7 +44,7 @@ public:
     }
 
     bool active() const { return active_; }
-    int ceiling_db() const { return ceiling_db_; }
+    const SpeakerLimits& limits() const { return limits_; }
 
     // In place. What comes out is kDelayFrames late.
     void process(int16_t* samples, int frames) {
@@ -67,7 +73,21 @@ public:
 private:
     static constexpr double kPi = 3.14159265358979323846;
 
+    // The gain that a block with this peak needs
+    float allowed_gain(float peak) const {
+        const double in = 20.0 * std::log10(std::max(static_cast<double>(peak), 1.0) / 32767.0);
+        const double over = in - limits_.ceiling_db;
+        double out = in;
+        if (over >= kKneeDb / 2) {
+            out = limits_.ceiling_db;
+        } else if (over > -kKneeDb / 2) {
+            out = in - (over + kKneeDb / 2) * (over + kKneeDb / 2) / (2 * kKneeDb);
+        }
+        return static_cast<float>(std::pow(10.0, (out - in) / 20.0));
+    }
+
     double high_pass(int c, double x) {
+        if (!filter_) return x;
         const double y = b0_ * x + z1_[c];
         z1_[c] = -2.0 * b0_ * x - a1_ * y + z2_[c];
         z2_[c] = b0_ * x - a2_ * y;
@@ -83,7 +103,7 @@ private:
         float peak = 0.0f;
         for (const float v : blocks_[1]) peak = std::max(peak, std::abs(v));
         const float playing = allowed_;
-        allowed_ = peak > ceiling_ ? ceiling_ / peak : 1.0f;
+        allowed_ = allowed_gain(peak);
         gain_from_ = gain_to_;
         gain_to_ = std::min({1.0f, gain_to_ * release_, playing, allowed_});
         ++total_blocks_;
@@ -94,8 +114,8 @@ private:
     static constexpr int kBlockSamples = kBlockFrames * kChannels;
 
     bool active_ = false;
-    int ceiling_db_ = 0;
-    float ceiling_ = 32767.0f;
+    bool filter_ = false;
+    SpeakerLimits limits_;
     float release_ = 1.0f;
     double b0_ = 1.0, a1_ = 0.0, a2_ = 0.0;  // b1 = -2 b0, b2 = b0
     double z1_[kChannels] = {}, z2_[kChannels] = {};

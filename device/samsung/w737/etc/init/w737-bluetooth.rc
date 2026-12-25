@@ -12,6 +12,11 @@ on post-fs-data
 on property:persist.bluetooth.system_audio_hal.enabled=true
     setprop persist.bluetooth.system_audio_hal.enabled false
 
+# Calls through the headset (HFP) have no sound path in the audio HAL. With HFP on, apps would send calls into nothing;
+# without it they use the microphones and the speakers of the tablet, and music still goes to the headset.
+on post-fs-data
+    setprop bluetooth.profile.hfp.ag.enabled false
+
 service vendor.w737-bluetooth /vendor/bin/hw/android.hardware.bluetooth-service.w737
     interface aidl android.hardware.bluetooth.IBluetoothHci/default
     class hal

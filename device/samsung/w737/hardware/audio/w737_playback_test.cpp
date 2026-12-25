@@ -377,29 +377,47 @@ void test_protector() {
         for (size_t i = from; i < v.size(); ++i) p = std::max(p, std::abs(static_cast<int>(v[i])));
         return p;
     };
-    const int ceiling = static_cast<int>(std::ceil(32767.0 * std::pow(10.0, -3.0 / 20.0)));
+    const auto level = [](double db) { return static_cast<int>(std::ceil(32767.0 * std::pow(10.0, db / 20.0))); };
+    const w737::SpeakerLimits limits = w737::kSpeakerLimits;
+    const int ceiling = level(limits.ceiling_db);
+    check(limits.ceiling_db < 0.0 && limits.ceiling_db >= -1.5 && limits.high_pass_hz <= 70.0, "loud and full");
 
     SpeakerProtector p;
     auto loud = tone(1000, 1.0, kFrames);
-    p.reset(-3);
+    p.reset(limits);
     p.process(loud.data(), kFrames);
     check(peak(loud, 0) <= ceiling, "never above the ceiling, not even at the start");
     check(peak(loud, kFrames) >= ceiling * 97 / 100, "but close to it");
     check(p.full_scale_samples() > 0 && p.limited_ms() > 900, "counted");
     // A little deeper than the ceiling: the high-pass filter overshoots when a tone starts.
-    check(p.deepest_db() < -2.9 && p.deepest_db() > -5.0, "gain reduction");
+    check(p.deepest_db() < -0.9 && p.deepest_db() > -3.0, "gain reduction");
+
+    // The knee: a little below the ceiling there is a little reduction already, 1 dB below it none.
+    auto near = tone(1000, std::pow(10.0, (limits.ceiling_db - 0.2) / 20.0), kFrames);
+    p.reset(limits);
+    p.process(near.data(), kFrames);
+    check(peak(near, kFrames) < level(limits.ceiling_db - 0.3), "soft knee");
 
     auto quiet = tone(1000, 0.5, kFrames);
     const int before = peak(quiet, kFrames);
-    p.reset(-3);
+    p.reset(limits);
     p.process(quiet.data(), kFrames);
     check(std::abs(peak(quiet, kFrames) - before) <= before / 100, "quiet sound keeps its level");
     check(p.limited_ms() == 0, "and is not limited");
 
-    auto deep = tone(40, 0.5, kFrames);
-    p.reset(-3);
+    auto bass = tone(150, 0.5, kFrames);
+    p.reset(limits);
+    p.process(bass.data(), kFrames);
+    check(peak(bass, kFrames) > before * 97 / 100, "150 Hz stays");
+    auto unfiltered = tone(20, 0.5, kFrames);
+    p.reset({-1.0, 0.0});
+    p.process(unfiltered.data(), kFrames);
+    check(peak(unfiltered, kFrames) > before * 99 / 100, "the filter can be turned off");
+
+    auto deep = tone(20, 0.5, kFrames);
+    p.reset(limits);
     p.process(deep.data(), kFrames);
-    check(peak(deep, kFrames) < before / 7, "40 Hz is at least 17 dB down");
+    check(peak(deep, kFrames) < before / 8, "20 Hz is at least 18 dB down");
 
     // Bursts after silence, in parts of any size, give the same as one piece.
     std::vector<int16_t> bursts;
@@ -409,10 +427,10 @@ void test_protector() {
     }
     auto pieces = bursts;
     const int frames = static_cast<int>(bursts.size() / 2);
-    p.reset(-6);
+    p.reset({-6.0, 65.0});
     p.process(bursts.data(), frames);
-    check(peak(bursts, 0) <= static_cast<int>(std::ceil(32767.0 * std::pow(10.0, -6.0 / 20.0))), "bursts stay below");
-    p.reset(-6);
+    check(peak(bursts, 0) <= level(-6.0), "bursts stay below");
+    p.reset({-6.0, 65.0});
     for (int at = 0, n = 1; at < frames; at += n, n = n % 97 + 5) {
         n = std::min(n, frames - at);
         p.process(pieces.data() + at * 2, n);
@@ -420,19 +438,19 @@ void test_protector() {
     check(pieces == bursts, "independent of the size of the writes");
 
     // In the playback: only for the speakers, and only if somebody asks for a ceiling
-    for (const int db : {0, -3}) {
+    for (const double db : {0.0, -1.0}) {
         FakeDevice device;
         std::vector<std::string> log;
         const std::atomic<bool> stop{false};
         SpeakerPlayback playback(&device, [] { return int64_t{0}; }, [&](const std::string& s) { log.push_back(s); },
-                                 [db] { return db; });
+                                 [db] { return w737::SpeakerLimits{db, 65.0}; });
         const auto in = tone(1000, 1.0, 9600);
         check(playback.write(reinterpret_cast<const int8_t*>(in.data()), 9600, stop) == 9600, "all frames taken");
         std::vector<int16_t> out(device.played.size() / 2);
         std::memcpy(out.data(), device.played.data(), device.played.size());
-        check(db == 0 ? out == in : peak(out, 0) <= ceiling && peak(out, 0) > 20000, "limited on the way");
+        check(db == 0.0 ? out == in : peak(out, 0) <= ceiling && peak(out, 0) > 20000, "limited on the way");
         playback.close();
-        check((log.back().find("protection: ceiling -3 dBFS") != std::string::npos) == (db != 0), "in the log");
+        check((log.back().find("protection: ceiling -1.0 dBFS") != std::string::npos) == (db != 0.0), "in the log");
     }
 }
 

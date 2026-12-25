@@ -156,8 +156,8 @@ public:
     virtual bool is_open() const = 0;
 };
 
-// Highest level for the speakers in dBFS. The amplifier adds 12 dB to it.
-inline constexpr int kSpeakerCeilingDb = -3;
+// For the speakers. The amplifier adds 12 dB to the ceiling. -3 dBFS and 120 Hz were clean, but thin and too quiet.
+inline constexpr SpeakerLimits kSpeakerLimits{-1.0, 65.0};
 
 // Feeds one output stream into a PcmDevice. If the device fails, audio is dropped and the caller
 // paces the stream itself, so audioserver keeps running.
@@ -178,9 +178,9 @@ public:
     static constexpr int64_t kMaxMuteMs = 160'000;
     static constexpr int64_t kStableMs = 60'000;  // playing this long resets the mute time
 
-    // ceiling_db is asked for the limit of the speakers each time they open; without it nothing is limited.
-    SpeakerPlayback(PcmDevice* device, Clock clock, Log log, std::function<int()> ceiling_db = {})
-        : device_(device), clock_(std::move(clock)), log_(std::move(log)), ceiling_db_(std::move(ceiling_db)) {}
+    // limits is asked each time the speakers open; without it nothing is limited.
+    SpeakerPlayback(PcmDevice* device, Clock clock, Log log, std::function<SpeakerLimits()> limits = {})
+        : device_(device), clock_(std::move(clock)), log_(std::move(log)), limits_(std::move(limits)) {}
 
     // Returns the number of frames that reached the device. The caller must pace the rest.
     int write(const int8_t* data, int frames, const std::atomic<bool>& stop) override {
@@ -276,11 +276,12 @@ public:
         log_(name() + " PCM closed: " + std::to_string(written_) + " frames, peak " +
              std::to_string(peak_dbfs(peak_)) + " dBFS, " + std::to_string(xruns_) + " underruns");
         if (protector_.active()) {
-            char text[160];
+            char text[200];
             std::snprintf(text, sizeof(text),
-                          " protection: ceiling %d dBFS, active %lld of %lld ms, down to %.1f dB, %lld samples came "
-                          "in at full scale",
-                          protector_.ceiling_db(), static_cast<long long>(protector_.limited_ms()),
+                          " protection: ceiling %.1f dBFS, high-pass %.0f Hz, active %lld of %lld ms, down to %.1f dB, "
+                          "%lld samples came in at full scale",
+                          protector_.limits().ceiling_db, protector_.limits().high_pass_hz,
+                          static_cast<long long>(protector_.limited_ms()),
                           static_cast<long long>(protector_.total_ms()), protector_.deepest_db(),
                           static_cast<long long>(protector_.full_scale_samples()));
             log_(name() + text);
@@ -305,7 +306,7 @@ private:
             opened_at_ms_ = now;
             written_ = 0;
             peak_ = 0;
-            protector_.reset(ceiling_db_ && name() == "speaker" ? ceiling_db_() : 0);
+            protector_.reset(limits_ && name() == "speaker" ? limits_() : SpeakerLimits{});
             log_(name() + " PCM open: period " + std::to_string(kPlaybackPeriodFrames) + ", buffer " +
                  std::to_string(kPlaybackBufferFrames) + ", start at " +
                  std::to_string(kPlaybackStartFrames) + " frames");
@@ -342,7 +343,7 @@ private:
     PcmDevice* device_;
     Clock clock_;
     Log log_;
-    std::function<int()> ceiling_db_;
+    std::function<SpeakerLimits()> limits_;
     SpeakerProtector protector_;
     std::vector<int16_t> limited_;
     bool open_ = false;
