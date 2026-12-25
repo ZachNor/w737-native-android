@@ -152,7 +152,7 @@ grep -q -- '-DCONFIG_SAE' "$HAPD_OBJ/defines.rsp" || die "hostapd: SAE (WPA3) is
 read -r -a HAPD_SRCS < <(make -s -f "$SCRIPT_DIR/wpa-supplicant-vars.mk" WPA_DIR="$SRC" MODULE=hostapd print-sources)
 [ "${#HAPD_SRCS[@]}" -gt 60 ] || die "hostapd: unexpected source count: ${#HAPD_SRCS[@]}"
 HAPD_FLAGS=(-O2 -fPIE -DANDROID "@$HAPD_OBJ/defines.rsp" "-I$HW_DIR/wifi/compat"
-	"-I$HAPD" "-I$HAPD/src" "-I$HAPD/src/utils" "-I$NL_SRC/include" "-I$CROSS_PREFIX/include")
+	"-I$HAPD" "-I$HAPD/aidl" "-I$HAPD/src" "-I$HAPD/src/utils" "-I$NL_SRC/include" "-I$CROSS_PREFIX/include")
 
 printf '=== [wpa_supplicant 4/4] Compiling hostapd: %d C files + AIDL control interface ===\n' "${#HAPD_SRCS[@]}"
 (
@@ -171,7 +171,6 @@ printf '=== [wpa_supplicant 4/4] Compiling hostapd: %d C files + AIDL control in
 	cd "$HAPD"
 	for src in aidl/aidl.cpp aidl/hostapd.cpp; do
 		"$CXX64" -std=c++20 "${HAPD_FLAGS[@]}" \
-			-I"$HAPD/aidl" \
 			-I"$HW_DIR/include" \
 			-I"$WORK_DIR/aospless-inc" \
 			-I"$WORK_DIR/aidl-gen/include" \
