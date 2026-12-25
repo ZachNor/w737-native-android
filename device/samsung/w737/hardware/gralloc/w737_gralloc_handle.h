@@ -45,12 +45,15 @@ static constexpr uint32_t kDrmFormatYvu420 = fourcc('Y', 'V', '1', '2');
 static constexpr uint32_t kDrmFormatYuyv = fourcc('Y', 'U', 'Y', 'V');
 static constexpr uint32_t kDrmFormatP010 = fourcc('P', '0', '1', '0');
 
-// Single-FD NativeHandle carrying 1 DMA-BUF fd followed by N ints (strictly matching
-// sizeof(native_handle_t) + (1 + numInts) * sizeof(int32_t)).
+// NativeHandle with two fds followed by N ints (strictly matching
+// sizeof(native_handle_t) + (numFds + numInts) * sizeof(int32_t)).
+// The order of the fds is part of the ABI: drm_hwcomposer takes data[0] as the prime fd and uses
+// its inode as the key of the framebuffer cache.
 struct W737GrallocHandle {
-    native_handle_t base;        // base.numFds = 1, base.numInts = kW737HandleNumInts
-    int32_t dma_fd;              // base.data[0]
-    int32_t unused_fds[3];       // -1, -1, -1 (first 3 ints)
+    native_handle_t base;        // base.numFds = kW737HandleNumFds, base.numInts = kW737HandleNumInts
+    int32_t dma_fd;              // base.data[0]: DMA-BUF with the pixels
+    int32_t meta_fd;             // base.data[1]: sealed memfd with W737SharedMeta + reserved region
+    int32_t unused_fds[2];       // -1, -1 (first 2 ints)
     uint32_t strides[4];         // byte stride per plane
     uint32_t offsets[4];         // byte offset per plane
     uint32_t format_modifiers[8];  // 0 = DRM_FORMAT_MOD_LINEAR
@@ -66,7 +69,7 @@ struct W737GrallocHandle {
     uint32_t buffer_id_hi;
     uint32_t alloc_size_lo;
     uint32_t alloc_size_hi;
-    uint32_t meta_offset;
+    uint32_t meta_offset;        // end of the pixels in the DMA-BUF; lock() maps this many bytes
     uint32_t reserved_size_lo;
     uint32_t reserved_size_hi;
     uint32_t num_planes;
@@ -75,16 +78,28 @@ struct W737GrallocHandle {
     uint32_t name_words[32];     // 128-byte ASCII name
 };
 
+static constexpr int kW737HandleNumFds = 2;
 static constexpr int kW737HandleNumInts =
-        static_cast<int>((sizeof(W737GrallocHandle) - sizeof(native_handle_t) - sizeof(int32_t)) /
-                         sizeof(int32_t));
+        static_cast<int>((sizeof(W737GrallocHandle) - sizeof(native_handle_t)) / sizeof(int32_t)) -
+        kW737HandleNumFds;
+
+// Kept in every binary that includes this file. The build refuses a vendor.img in which one of the
+// handle users lacks it, i.e. was built from another handle layout. Change it with the layout.
+[[gnu::used]] static const char kW737HandleAbiTag[] = "w737-gralloc-handle:2fd:dmabuf+memfd:1";
 
 static_assert(sizeof(native_handle_t) == 12, "Expected 12-byte native_handle_t header");
 static_assert((sizeof(W737GrallocHandle) - sizeof(native_handle_t)) % sizeof(int32_t) == 0,
               "Handle payload must be integer multiple of int32");
+static_assert(sizeof(W737GrallocHandle) == 308 && kW737HandleNumInts == 72, "Handle size changed");
+static_assert(offsetof(W737GrallocHandle, dma_fd) == sizeof(native_handle_t) &&
+                      offsetof(W737GrallocHandle, meta_fd) == sizeof(native_handle_t) + 4 &&
+                      offsetof(W737GrallocHandle, strides) == 28 &&
+                      offsetof(W737GrallocHandle, magic) == 112,
+              "Handle fields moved");
 
-// Shared mutable metadata stored at page-aligned offset `meta_offset` inside the DMA-BUF.
-// Using the same DMA-BUF ensures cross-process visibility for DATASPACE/BLEND_MODE/HDR/reserved.
+// Shared mutable metadata at the start of the memfd (meta_fd), followed by the reserved region.
+// It is not in the DMA-BUF: cache maintenance for a device covers the whole DMA-BUF and could drop
+// a value that the CPU has just written.
 struct W737SharedMeta {
     uint32_t magic;
     int32_t dataspace;
@@ -98,6 +113,9 @@ struct W737SharedMeta {
 
 static_assert(sizeof(W737SharedMeta) % 16 == 0, "Reserved region after W737SharedMeta must stay 16B aligned");
 static_assert(sizeof(W737SharedMeta) <= 4096, "Metadata header must fit in 1 page");
+static_assert(offsetof(W737SharedMeta, dataspace) == 4 && sizeof(W737SharedMeta::dataspace) == 4 &&
+                      __atomic_always_lock_free(sizeof(uint32_t), nullptr),
+              "magic and dataspace are accessed with lock-free atomics");
 
 struct ResolvedLayout {
     bool supported{false};
@@ -161,7 +179,7 @@ inline ResolvedLayout compute_layout(int32_t width, int32_t height, int32_t laye
     // Adreno 630 (Mesa freedreno fd6_layout.c:279-280) aligns linear 2D image heights
     // up to a multiple of 4 (16x4 GMEM blit over-fetch) and rejects DMA-BUF imports in
     // fd6_resource.cc:291 when rsc->layout.size > fd_bo_size(bo). Aligning 2D plane
-    // heights to 16 satisfies Freedreno and keeps W737SharedMeta safely past GPU over-fetch.
+    // heights to 16 satisfies Freedreno and keeps GPU over-fetch inside the plane.
     const uint32_t aligned_h = align_up_u32(h, 16u);
     const uint64_t lc = static_cast<uint64_t>(layer_count);
 
@@ -339,18 +357,21 @@ inline ResolvedLayout compute_layout(int32_t width, int32_t height, int32_t laye
     }
     out.total_pixel_bytes = static_cast<uint32_t>(total_px);
     out.meta_offset = out.total_pixel_bytes;
-    const uint64_t meta_and_res = align_up_u64(sizeof(W737SharedMeta) + reserved_size, 4096ull);
-    out.total_alloc_size = static_cast<uint64_t>(out.meta_offset) + meta_and_res;
+    // Unused guard of at least one page, where the metadata used to be. Must stay: Mesa refuses to
+    // import some BLOB sizes without it, and it is the only reserve for reads past the last plane.
+    const uint64_t guard = align_up_u64(sizeof(W737SharedMeta) + reserved_size, 4096ull);
+    out.total_alloc_size = static_cast<uint64_t>(out.meta_offset) + guard;
     return out;
 }
 
 inline const W737GrallocHandle* from_native_handle(const native_handle_t* h) {
     if (!h) return nullptr;
     if (h->version != static_cast<int>(sizeof(native_handle_t))) return nullptr;
-    if (h->numFds != 1 || h->numInts != kW737HandleNumInts) return nullptr;
+    if (h->numFds != kW737HandleNumFds || h->numInts != kW737HandleNumInts) return nullptr;
     const auto* wg = reinterpret_cast<const W737GrallocHandle*>(h);
     if (wg->magic != kCrosHandleMagic || wg->w737_magic != kW737OwnMagic) return nullptr;
-    if (wg->dma_fd < 0 || wg->num_planes == 0 || wg->num_planes > 4) return nullptr;
+    if (wg->dma_fd < 0 || wg->meta_fd < 0) return nullptr;
+    if (wg->num_planes == 0 || wg->num_planes > 4) return nullptr;
     return wg;
 }
 

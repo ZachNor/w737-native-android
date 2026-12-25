@@ -381,8 +381,10 @@ PYAPK
 printf 'Built %s, sha256 %s\n' "$(basename "$OVERLAY_APK")" "$(sha256sum "$OVERLAY_APK" | cut -d' ' -f1)"
 
 printf '=== [7/8] Validating XMLs, Codec2 rules, Native S Pen IDCs & zero-blob gate ===\n'
-python3 - "$STAGE" <<'PYVALIDATE'
+python3 - "$STAGE" "$DEV_DIR" <<'PYVALIDATE'
 from pathlib import Path
+import hashlib
+import re
 import sys
 import xml.etree.ElementTree as ET
 
@@ -467,6 +469,27 @@ assert "oneshot" not in codec2_rc and "disabled" not in codec2_rc, "vendor.w737-
 props = (stage / "build.prop").read_text(encoding="utf-8").splitlines()
 assert "debug.stagefright.c2-poolmask=0x50000" in props, "the Codec2 service needs c2-poolmask 0x50000"
 assert "debug.stagefright.c2inputsurface=-1" in props, "encoders with an input surface crash without c2inputsurface -1"
+
+# All users of the gralloc buffer handle must come from one build: a library with another idea of the
+# handle refuses every buffer, and the screen stays black.
+handle_header = (Path(sys.argv[2]) / "hardware/gralloc/w737_gralloc_handle.h").read_text(encoding="utf-8")
+abi_tag = re.search(r'kW737HandleAbiTag\[\] = "([^"]+)"', handle_header).group(1).encode()
+handle_users = [
+    "bin/hw/android.hardware.graphics.allocator-service.w737",
+    "bin/hw/android.hardware.media.c2-service.w737",
+    "lib64/hw/mapper.w737.so",
+    "lib/hw/mapper.w737.so",
+    "lib64/libhardware.so",
+    "lib/libhardware.so",
+    "lib64/libui.so",
+]
+for rel in handle_users:
+    data = (stage / rel).read_bytes()
+    assert abi_tag + b"\0" in data, f"{rel} was not built with the current gralloc handle ({abi_tag.decode()})"
+    assert data.count(b"w737-gralloc-handle:") == data.count(abi_tag + b"\0"), f"{rel} mixes two gralloc handles"
+    print(f"  [HANDLE] {hashlib.sha256(data).hexdigest()} {rel}")
+assert not list(stage.rglob("*gralloc-test*")), "the gralloc test program must not be in vendor.img"
+print(f"  [HANDLE OK] {len(handle_users)} binaries carry {abi_tag.decode()}")
 
 ueventd = (stage / "etc/ueventd.rc").read_text(encoding="utf-8")
 for node in ("/dev/video12", "/dev/video13"):
@@ -570,6 +593,7 @@ printf 'Verified vendor.img ext4 Block size = %s bytes\n' "$BLK_SZ"
 
 VENDOR_RAW_BYTES="$(stat -c '%s' "$VENDOR_IMG")"
 zstd -T0 -9 -k -f "$VENDOR_IMG" -o "$VENDOR_IMG.zst"
+printf 'vendor.img SHA-256: %s\n' "$(sha256sum "$VENDOR_IMG" | cut -d' ' -f1)"
 VENDOR_ZST_BYTES="$(stat -c '%s' "$VENDOR_IMG.zst")"
 rm -f "$VENDOR_IMG"
 
@@ -582,9 +606,12 @@ rm -f "$VENDOR_IMG"
 	printf 'block_size=%s\n' "$BLK_SZ"
 } >"$OUT_DIR/vendor-build-summary.txt"
 
+# Diagnostic program for the QEMU smoke test, next to the image and not in it
+install -m 0755 "$WORK/w737-gralloc-test" "$OUT_DIR/w737-gralloc-test"
+
 (
 	cd "$OUT_DIR"
-	sha256sum vendor.img.zst vendor-files.manifest vendor-build-summary.txt >SHA256SUMS
+	sha256sum vendor.img.zst w737-gralloc-test vendor-files.manifest vendor-build-summary.txt >SHA256SUMS
 )
 ls -lh "$OUT_DIR"
 cat "$OUT_DIR/vendor-build-summary.txt"

@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Native Android 16 AIDL Graphics Allocator V2 Service for SM-W737PZ (SDM850 / Adreno 630 + Venus).
-// Allocates DMA-BUFs exclusively from /dev/dma_heap/system and binds to Stable-C SP-HAL
-// /vendor/lib[64]/hw/mapper.w737.so.
+// Allocates DMA-BUFs exclusively from /dev/dma_heap/system, puts the metadata of each buffer into a
+// sealed memfd of its own and binds to Stable-C SP-HAL /vendor/lib[64]/hw/mapper.w737.so.
 
+#include "w737_buffer_alloc.h"
 #include "w737_gralloc_handle.h"
+#include "w737_gralloc_selftest.h"
 
 #include <aidl/android/hardware/graphics/allocator/AllocationError.h>
 #include <aidl/android/hardware/graphics/allocator/AllocationResult.h>
 #include <aidl/android/hardware/graphics/allocator/BnAllocator.h>
 #include <aidl/android/hardware/graphics/allocator/BufferDescriptorInfo.h>
-#include <aidl/android/hardware/graphics/common/BlendMode.h>
-#include <aidl/android/hardware/graphics/common/Dataspace.h>
 
 #include <android/binder_manager.h>
 #include <android/binder_process.h>
@@ -18,15 +18,13 @@
 
 #include <atomic>
 #include <cerrno>
-#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <iostream>
-#include <linux/ioctl.h>
-#include <memory>
-#include <sys/ioctl.h>
-#include <sys/mman.h>
-#include <unistd.h>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -36,53 +34,23 @@ using ::aidl::android::hardware::graphics::allocator::AllocationError;
 using ::aidl::android::hardware::graphics::allocator::AllocationResult;
 using ::aidl::android::hardware::graphics::allocator::BnAllocator;
 using ::aidl::android::hardware::graphics::allocator::BufferDescriptorInfo;
-using ::aidl::android::hardware::graphics::common::BlendMode;
 using ::aidl::android::hardware::graphics::common::BufferUsage;
-using ::aidl::android::hardware::graphics::common::Dataspace;
 using ::aidl::android::hardware::graphics::common::PixelFormat;
-
-// Kernel UAPI <linux/dma-heap.h> struct & ioctl number
-struct W737DmaHeapAllocData {
-    uint64_t len;
-    uint32_t fd;
-    uint32_t fd_flags;
-    uint64_t heap_flags;
-};
-#define W737_DMA_HEAP_IOCTL_ALLOC _IOWR('H', 0x0, W737DmaHeapAllocData)
 
 ndk::ScopedAStatus alloc_err(AllocationError err) {
     return ndk::ScopedAStatus::fromServiceSpecificError(static_cast<int32_t>(err));
 }
 
-int allocate_dma_buf(uint64_t size) {
-    const int heap_fd = ::open("/dev/dma_heap/system", O_RDONLY | O_CLOEXEC);
-    if (heap_fd < 0) {
-        return -errno;
-    }
-    W737DmaHeapAllocData data{};
-    data.len = size;
-    data.fd_flags = O_RDWR | O_CLOEXEC;
-    data.heap_flags = 0;
-    const int rc = ::ioctl(heap_fd, W737_DMA_HEAP_IOCTL_ALLOC, &data);
-    const int saved_err = errno;
-    ::close(heap_fd);
-    if (rc < 0) {
-        return -saved_err;
-    }
-    return static_cast<int>(data.fd);
-}
-
-bool init_shared_meta(int dmabuf_fd, uint32_t meta_offset) {
-    void* p = ::mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, dmabuf_fd,
-                     static_cast<off_t>(meta_offset));
-    if (p == MAP_FAILED) return false;
-    auto* meta = static_cast<w737::gralloc::W737SharedMeta*>(p);
-    std::memset(meta, 0, sizeof(*meta));
-    meta->magic = w737::gralloc::kW737MetaMagic;
-    meta->dataspace = static_cast<int32_t>(Dataspace::UNKNOWN);
-    meta->blend_mode = static_cast<int32_t>(BlendMode::INVALID);
-    ::munmap(p, 4096);
-    return true;
+w737::gralloc::BufferRequest to_request(const BufferDescriptorInfo& d) {
+    w737::gralloc::BufferRequest req{};
+    req.width = d.width;
+    req.height = d.height;
+    req.layer_count = d.layerCount;
+    req.format = d.format;
+    req.usage = static_cast<uint64_t>(d.usage);
+    req.reserved_size = static_cast<uint64_t>(d.reservedSize);
+    req.name = d.name;
+    return req;
 }
 
 class W737Allocator : public BnAllocator {
@@ -101,75 +69,18 @@ public:
         if (!in_descriptor.additionalOptions.empty()) {
             return alloc_err(AllocationError::UNSUPPORTED);
         }
-        const auto layout = w737::gralloc::compute_layout(
-                in_descriptor.width, in_descriptor.height, in_descriptor.layerCount,
-                in_descriptor.format, static_cast<uint64_t>(in_descriptor.usage),
-                static_cast<uint64_t>(in_descriptor.reservedSize));
-        if (!layout.supported) {
-            return alloc_err(AllocationError::UNSUPPORTED);
-        }
-
-        _aidl_return->stride = static_cast<int32_t>(layout.pixel_stride);
+        const auto req = to_request(in_descriptor);
         _aidl_return->buffers.clear();
-        _aidl_return->buffers.reserve(static_cast<size_t>(in_count));
-
-        for (int32_t i = 0; i < in_count; ++i) {
-            const int fd = allocate_dma_buf(layout.total_alloc_size);
-            if (fd < 0) {
-                _aidl_return->buffers.clear();
+        switch (w737::gralloc::allocate_buffers(req, in_count, w737::gralloc::allocate_from_system_heap,
+                                                &next_buffer_id_, &_aidl_return->buffers)) {
+            case w737::gralloc::AllocStatus::kOk:
+                break;
+            case w737::gralloc::AllocStatus::kUnsupported:
+                return alloc_err(AllocationError::UNSUPPORTED);
+            case w737::gralloc::AllocStatus::kNoResources:
                 return alloc_err(AllocationError::NO_RESOURCES);
-            }
-            if (!init_shared_meta(fd, layout.meta_offset)) {
-                ::close(fd);
-                _aidl_return->buffers.clear();
-                return alloc_err(AllocationError::NO_RESOURCES);
-            }
-
-            w737::gralloc::W737GrallocHandle wg{};
-            wg.base.version = static_cast<int>(sizeof(native_handle_t));
-            wg.base.numFds = 1;
-            wg.base.numInts = w737::gralloc::kW737HandleNumInts;
-            wg.dma_fd = fd;
-            wg.unused_fds[0] = -1;
-            wg.unused_fds[1] = -1;
-            wg.unused_fds[2] = -1;
-            for (uint32_t p = 0; p < 4; ++p) {
-                wg.strides[p] = layout.strides[p];
-                wg.offsets[p] = layout.offsets[p];
-                wg.plane_sizes[p] = layout.plane_sizes[p];
-            }
-            wg.width = static_cast<uint32_t>(in_descriptor.width);
-            wg.height = static_cast<uint32_t>(in_descriptor.height);
-            wg.drm_format = layout.drm_format;
-            wg.use_flags[0] = static_cast<uint32_t>(layout.sanitized_usage & 0xffffffffull);
-            wg.use_flags[1] = static_cast<uint32_t>(layout.sanitized_usage >> 32);
-            wg.magic = w737::gralloc::kCrosHandleMagic;
-            wg.pixel_stride = layout.pixel_stride;
-            wg.droid_format = static_cast<int32_t>(in_descriptor.format);
-            wg.w737_magic = w737::gralloc::kW737OwnMagic;
-
-            const uint64_t bid = next_buffer_id_.fetch_add(1, std::memory_order_relaxed);
-            wg.buffer_id_lo = static_cast<uint32_t>(bid & 0xffffffffull);
-            wg.buffer_id_hi = static_cast<uint32_t>(bid >> 32);
-            wg.alloc_size_lo = static_cast<uint32_t>(layout.total_alloc_size & 0xffffffffull);
-            wg.alloc_size_hi = static_cast<uint32_t>(layout.total_alloc_size >> 32);
-            wg.meta_offset = layout.meta_offset;
-            const uint64_t rsz = static_cast<uint64_t>(in_descriptor.reservedSize);
-            wg.reserved_size_lo = static_cast<uint32_t>(rsz & 0xffffffffull);
-            wg.reserved_size_hi = static_cast<uint32_t>(rsz >> 32);
-            wg.num_planes = layout.num_planes;
-            wg.layer_count = static_cast<uint32_t>(in_descriptor.layerCount);
-
-            std::array<uint8_t, 128> safe_name = in_descriptor.name;
-            safe_name[127] = '\0';
-            std::memcpy(wg.name_words, safe_name.data(), 128);
-
-            NativeHandle nh{};
-            nh.fds.emplace_back(fd);
-            const auto* raw_ints = reinterpret_cast<const int32_t*>(&wg.unused_fds[0]);
-            nh.ints.assign(raw_ints, raw_ints + w737::gralloc::kW737HandleNumInts);
-            _aidl_return->buffers.push_back(std::move(nh));
         }
+        _aidl_return->stride = static_cast<int32_t>(w737::gralloc::layout_of(req).pixel_stride);
         return ndk::ScopedAStatus::ok();
     }
 
@@ -179,11 +90,7 @@ public:
             *_aidl_return = false;
             return ndk::ScopedAStatus::ok();
         }
-        const auto layout = w737::gralloc::compute_layout(
-                in_descriptor.width, in_descriptor.height, in_descriptor.layerCount,
-                in_descriptor.format, static_cast<uint64_t>(in_descriptor.usage),
-                static_cast<uint64_t>(in_descriptor.reservedSize));
-        *_aidl_return = layout.supported;
+        *_aidl_return = w737::gralloc::layout_of(to_request(in_descriptor)).supported;
         return ndk::ScopedAStatus::ok();
     }
 
@@ -196,7 +103,46 @@ private:
     std::atomic<uint64_t> next_buffer_id_{1};
 };
 
-int run_self_test() {
+// allocate2() of this service and the mapper that is installed on the device
+bool run_round_trip(const std::shared_ptr<W737Allocator>& alloc, int iterations) {
+    const int heap = ::open(w737::gralloc::kSystemHeapPath, O_RDONLY | O_CLOEXEC);
+    if (heap < 0) {
+        const int err = errno;
+        std::cout << "w737_allocator_service: buffer round trip SKIPPED, NOT TESTED: "
+                  << w737::gralloc::kSystemHeapPath << ": " << std::strerror(err) << "\n";
+        return err == ENOENT || err == EACCES;
+    }
+    ::close(heap);
+    void* lib = ::dlopen("/vendor/lib64/hw/mapper.w737.so", RTLD_NOW | RTLD_LOCAL);
+    if (lib == nullptr) {
+        std::cerr << "SELF-TEST FAIL: " << ::dlerror() << "\n";
+        return false;
+    }
+    using LoadFn = AIMapper_Error (*)(AIMapper**);
+    const auto load = reinterpret_cast<LoadFn>(::dlsym(lib, "AIMapper_loadIMapper"));
+    AIMapper* mapper = nullptr;
+    if (load == nullptr || load(&mapper) != AIMAPPER_ERROR_NONE || mapper == nullptr) {
+        std::cerr << "SELF-TEST FAIL: AIMapper_loadIMapper\n";
+        return false;
+    }
+    const auto allocate = [&alloc](const w737::gralloc::BufferRequest& req, NativeHandle* out) {
+        BufferDescriptorInfo d{};
+        d.name = req.name;
+        d.width = req.width;
+        d.height = req.height;
+        d.layerCount = req.layer_count;
+        d.format = req.format;
+        d.usage = static_cast<BufferUsage>(req.usage);
+        d.reservedSize = static_cast<int64_t>(req.reserved_size);
+        AllocationResult result{};
+        if (!alloc->allocate2(d, 1, &result).isOk() || result.buffers.size() != 1) return false;
+        *out = std::move(result.buffers[0]);
+        return true;
+    };
+    return w737::gralloc::selftest::Run(*mapper, allocate, iterations, /*real_heap=*/true);
+}
+
+int run_self_test(int iterations) {
     auto alloc = ndk::SharedRefBase::make<W737Allocator>();
     std::string suffix;
     if (!alloc->getIMapperLibrarySuffix(&suffix).isOk() || suffix != "w737") {
@@ -298,6 +244,11 @@ int run_self_test() {
         return 1;
     }
 
+    if (!run_round_trip(alloc, iterations)) {
+        std::cerr << "SELF-TEST FAIL: buffer round trip\n";
+        return 1;
+    }
+
     std::cout << "w737_allocator_service: SELF-TEST PASS (AIDL IAllocator V2 + Venus 128B + Freedreno A6xx + mapper.w737.so)\n";
     return 0;
 }
@@ -306,7 +257,7 @@ int run_self_test() {
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "--self-test") {
-        return run_self_test();
+        return run_self_test(argc > 2 ? std::atoi(argv[2]) : 1000);
     }
 
     ABinderProcess_setThreadPoolMaxThreadCount(4);

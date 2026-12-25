@@ -56,6 +56,37 @@ printf '=== [components] Compiling W737 HALs ===\n'
 "$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/android.hardware.security.keymint-service.w737" 2>/dev/null || true
 normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.security.keymint-service.w737"
 
+# 8b0. Test of the gralloc handle, allocation code and mapper in one program. On this host a memfd
+# stands in for the DMA-BUF and failures are injected; needs Clang for the _Nonnull AIDL headers.
+HOST_CLANG="$(command -v clang++-18 || command -v clang++ || true)"
+[ -n "$HOST_CLANG" ] || die "clang++ not found (needed for the gralloc host test)"
+mkdir -p "$WORK_DIR/host-ndk"
+ln -s "$NDK_BIN/../sysroot/usr/include/android" "$WORK_DIR/host-ndk/android"
+GRALLOC_TEST_INC=(
+	-isystem "$DEV_DIR/hardware/include"
+	-isystem "$AOSPLESS_INC"
+	-isystem "$AIDL_GEN/include"
+)
+GRALLOC_WRAP=(-DW737_FAULTS)
+for sym in memfd_create ftruncate64 fallocate64 mmap64 fstat64 fcntl64 malloc; do
+	GRALLOC_WRAP+=("-Wl,--wrap=$sym")
+done
+for sanitizer in address,undefined thread; do
+	"$HOST_CLANG" -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -D_FILE_OFFSET_BITS=64 \
+		-fsanitize="$sanitizer" -fno-sanitize-recover=all \
+		-include "$DEV_DIR/hardware/gralloc/w737_host_ndk.h" \
+		"${GRALLOC_TEST_INC[@]}" -idirafter "$WORK_DIR/host-ndk" "${GRALLOC_WRAP[@]}" \
+		"$DEV_DIR/hardware/gralloc/w737_gralloc_test.cpp" -o "$WORK_DIR/host-gralloc-test-${sanitizer%%,*}"
+done
+"$WORK_DIR/host-gralloc-test-address" --memfd 1000
+setarch "$(uname -m)" -R "$WORK_DIR/host-gralloc-test-thread" --memfd 100
+# The same for the QEMU smoke test, with the real DMA-BUF heap. Static: the stub system.img there has
+# no Android linker. Never staged into vendor.img.
+"$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -static \
+	"${GRALLOC_TEST_INC[@]}" \
+	"$DEV_DIR/hardware/gralloc/w737_gralloc_test.cpp" -o "$WORK_DIR/w737-gralloc-test"
+"$STRIP" "$WORK_DIR/w737-gralloc-test"
+
 # 8b. Native AIDL Graphics Allocator V2 Service
 "$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
 	-I"$DEV_DIR/hardware/include" \

@@ -7,6 +7,9 @@
 #   2. w737.smoke=handoff: the initramfs does its real switch_root, and a busybox script in
 #      place of Android init checks /dev from the other side. Skipped with W737_GSI_IMG, whose
 #      system.img has no such script. The real ueventd is not covered by either boot.
+#      The script also runs w737-gralloc-test (from the directory of VENDOR_IMG_ZST): the gralloc
+#      sources of vendor.img, linked statically, on the real DMA-BUF heap. The packaged allocator
+#      and mapper themselves need the Android linker and are not run.
 #
 # Usage: bash tools/phase2a/qemu-smoke-test.sh <IMAGE_EFI> <INITRAMFS_GZ> <VENDOR_IMG_ZST> [OUT_DIR]
 
@@ -30,6 +33,10 @@ die() {
 if [ -z "$IMAGE_EFI" ] || [ ! -f "$IMAGE_EFI" ] || [ -z "$INITRAMFS" ] || [ ! -f "$INITRAMFS" ] || [ -z "$VENDOR_ZST" ] || [ ! -f "$VENDOR_ZST" ]; then
 	die "usage: $0 <IMAGE_EFI> <INITRAMFS_GZ> <VENDOR_IMG_ZST> [OUT_DIR]"
 fi
+
+GRALLOC_TEST="$(dirname -- "$VENDOR_ZST")/w737-gralloc-test"
+[ -f "$GRALLOC_TEST" ] || die "missing $GRALLOC_TEST"
+GRALLOC_ITERATIONS=1000
 
 mkdir -p "$OUT_DIR"
 WORK="$(mktemp -d "${RUNNER_TEMP:-/tmp}/w737-qemu-smoke.XXXXXX")"
@@ -67,6 +74,8 @@ else
 		printf 'busybox from the initramfs: type not checked (no file command)\n'
 	fi
 	install -m 0755 "$BUSYBOX" "$SYS_STAGE/system/bin/busybox"
+	install -m 0755 "$GRALLOC_TEST" "$SYS_STAGE/system/bin/w737-gralloc-test"
+	printf '%s\n' "$GRALLOC_ITERATIONS" >"$SYS_STAGE/system/gralloc-iterations"
 	cat <<'STUBINIT' >"$SYS_STAGE/system/bin/init"
 #!/system/bin/busybox sh
 # Stands in for Android init as PID 1 after the real switch_root. Must not exit (kernel panic).
@@ -136,6 +145,13 @@ ZID="$($BB cat /sys/class/zram-control/hot_add)"
 check "hot-added zram$ZID exists in /sys" [ -n "$ZID" -a -d "/sys/block/zram$ZID" ]
 check "the kernel created no /dev/zram$ZID" [ ! -e "/dev/zram$ZID" ]
 
+# ueventd makes this node on a real system
+IFS=: read -r HEAP_MAJOR HEAP_MINOR </sys/class/dma_heap/system/dev
+$BB mkdir /dev/dma_heap
+$BB mknod /dev/dma_heap/system c "$HEAP_MAJOR" "$HEAP_MINOR"
+read -r ITERATIONS </system/gralloc-iterations
+check "gralloc buffers on the DMA-BUF heap, $ITERATIONS round trips" /system/bin/w737-gralloc-test --dma-heap "$ITERATIONS"
+
 # vendor.img and userdata.img are loop mounts made through the detached devtmpfs
 check "/vendor still readable" $BB grep -q uhid /vendor/etc/ueventd.rc
 echo handoff >/data/handoff-test
@@ -152,7 +168,7 @@ $BB poweroff -f
 STUBINIT
 	chmod 0755 "$SYS_STAGE/system/bin/init"
 	ln -sf /system/bin/init "$SYS_STAGE/init"
-	mke2fs -t ext4 -b 4096 -L system -O ^has_journal -d "$SYS_STAGE" "$STORE_ROOT/android/system.img" 16M
+	mke2fs -t ext4 -b 4096 -L system -O ^has_journal -d "$SYS_STAGE" "$STORE_ROOT/android/system.img" 24M
 fi
 
 # Empty 4Kn userdata.img
@@ -173,7 +189,7 @@ run_qemu() {
 	local rc=0
 	rm -f "$2"
 	# snapshot=on: each boot starts from the same unmodified disk
-	timeout --foreground 120 qemu-system-aarch64 \
+	timeout --foreground 240 qemu-system-aarch64 \
 		-machine virt \
 		-cpu max \
 		-smp 2 \
@@ -214,7 +230,10 @@ else
 	if ! grep -q "W737_QEMU_HANDOFF_RESULT=PASS" "$HANDOFF_LOG"; then
 		die "W737_QEMU_HANDOFF_RESULT=PASS not found in QEMU serial log!"
 	fi
-	HANDOFF="tmpfs /dev after switch_root"
+	if ! grep -q "W737_GRALLOC_TEST_RESULT=PASS heap=dma-buf iterations=$GRALLOC_ITERATIONS failures=0" "$HANDOFF_LOG"; then
+		die "the gralloc test did not report its $GRALLOC_ITERATIONS round trips!"
+	fi
+	HANDOFF="tmpfs /dev after switch_root, $GRALLOC_ITERATIONS gralloc round trips"
 fi
 
 printf 'qemu-smoke-test: PASS (4Kn disk, Binder/PSI/ZRAM/dma_heap, vendor.img & ELFs verified inside QEMU ARM64; %s)\n' "$HANDOFF"

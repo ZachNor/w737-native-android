@@ -5,6 +5,7 @@
 #define _FILE_OFFSET_BITS 64
 
 #include "w737_gralloc_handle.h"
+#include "w737_shared_meta.h"
 
 #include <aidl/android/hardware/graphics/common/BlendMode.h>
 #include <aidl/android/hardware/graphics/common/BufferUsage.h>
@@ -70,8 +71,7 @@ struct ImportedBuffer {
     const w737::gralloc::W737GrallocHandle* wg{nullptr};
     uint64_t alloc_size{0};
     uint64_t reserved_size{0};
-    void* meta_map{nullptr};
-    size_t meta_map_len{0};
+    w737::gralloc::SharedMetaMapping meta{};
     void* px_map{nullptr};
     size_t px_map_len{0};
     int lock_count{0};
@@ -290,7 +290,7 @@ std::vector<PlaneLayout> build_plane_layouts(const w737::gralloc::W737GrallocHan
 
 int32_t get_std_meta_locked(const ImportedBuffer& buf, int64_t std_type, void* dest, size_t dest_sz) {
     const auto* wg = buf.wg;
-    const auto* meta = static_cast<const w737::gralloc::W737SharedMeta*>(buf.meta_map);
+    const auto* meta = buf.meta.meta();
     const auto st = static_cast<StandardMetadataType>(std_type);
 
     return provideStandardMetadata(st, dest, dest_sz, [&]<StandardMetadataType T>(auto&& encode) -> int32_t {
@@ -340,7 +340,8 @@ int32_t get_std_meta_locked(const ImportedBuffer& buf, int64_t std_type, void* d
             }
             return encode(crops);
         } else if constexpr (T == StandardMetadataType::DATASPACE) {
-            return encode(meta ? static_cast<Dataspace>(meta->dataspace) : Dataspace::UNKNOWN);
+            return encode(meta ? static_cast<Dataspace>(w737::gralloc::load_dataspace(meta))
+                               : Dataspace::UNKNOWN);
         } else if constexpr (T == StandardMetadataType::BLEND_MODE) {
             return encode(meta ? static_cast<BlendMode>(meta->blend_mode) : BlendMode::INVALID);
         } else if constexpr (T == StandardMetadataType::SMPTE2086) {
@@ -394,18 +395,13 @@ AIMapper_Error w737_importBuffer(const native_handle_t* handle, buffer_handle_t*
     }
 
     const uint64_t rsz = u64_from_halves(wg->reserved_size_lo, wg->reserved_size_hi);
-    const size_t meta_len = static_cast<size_t>(
-            w737::gralloc::align_up_u64(sizeof(w737::gralloc::W737SharedMeta) + rsz, 4096ull));
-    void* meta_ptr = ::mmap(nullptr, meta_len, PROT_READ | PROT_WRITE, MAP_SHARED, wg->dma_fd,
-                            static_cast<off_t>(wg->meta_offset));
-    if (meta_ptr == MAP_FAILED) {
-        meta_ptr = ::mmap(nullptr, meta_len, PROT_READ, MAP_SHARED, wg->dma_fd,
-                          static_cast<off_t>(wg->meta_offset));
-    }
-    if (meta_ptr == MAP_FAILED) {
+    w737::gralloc::SharedMetaMapping meta{};
+    const auto st = w737::gralloc::map_shared_meta(wg->meta_fd, rsz, &meta);
+    if (st != w737::gralloc::MetaStatus::kOk) {
         native_handle_close(cloned);
         native_handle_delete(cloned);
-        return AIMAPPER_ERROR_NO_RESOURCES;
+        return st == w737::gralloc::MetaStatus::kNoResources ? AIMAPPER_ERROR_NO_RESOURCES
+                                                             : AIMAPPER_ERROR_BAD_BUFFER;
     }
 
     ImportedBuffer ent{};
@@ -413,8 +409,7 @@ AIMapper_Error w737_importBuffer(const native_handle_t* handle, buffer_handle_t*
     ent.wg = wg;
     ent.alloc_size = u64_from_halves(wg->alloc_size_lo, wg->alloc_size_hi);
     ent.reserved_size = rsz;
-    ent.meta_map = meta_ptr;
-    ent.meta_map_len = meta_len;
+    ent.meta = meta;
 
     {
         std::lock_guard<std::mutex> lk(g_mu);
@@ -436,9 +431,7 @@ AIMapper_Error w737_freeBuffer(buffer_handle_t buffer) {
     if (ent.px_map && ent.px_map_len > 0) {
         ::munmap(ent.px_map, ent.px_map_len);
     }
-    if (ent.meta_map && ent.meta_map_len > 0) {
-        ::munmap(ent.meta_map, ent.meta_map_len);
-    }
+    w737::gralloc::unmap_shared_meta(&ent.meta);
     native_handle_close(ent.handle);
     native_handle_delete(ent.handle);
     return AIMAPPER_ERROR_NONE;
@@ -561,8 +554,9 @@ AIMapper_Error w737_setStandardMetadata(buffer_handle_t buffer, int64_t standard
     std::lock_guard<std::mutex> lk(g_mu);
     auto it = g_buffers.find(buffer);
     if (it == g_buffers.end()) return AIMAPPER_ERROR_BAD_BUFFER;
-    auto* meta = static_cast<w737::gralloc::W737SharedMeta*>(it->second.meta_map);
-    if (!meta) return AIMAPPER_ERROR_NO_RESOURCES;
+    // A store into a read-only mapping would crash the caller.
+    if (!it->second.meta.writable) return AIMAPPER_ERROR_NO_RESOURCES;
+    auto* meta = it->second.meta.meta();
 
     const auto st = static_cast<StandardMetadataType>(standardMetadataType);
     switch (st) {
@@ -579,7 +573,7 @@ AIMapper_Error w737_setStandardMetadata(buffer_handle_t buffer, int64_t standard
             auto v = StandardMetadata<StandardMetadataType::DATASPACE>::value::decode(metadata,
                                                                                      metadataSize);
             if (!v.has_value()) return AIMAPPER_ERROR_BAD_VALUE;
-            meta->dataspace = static_cast<int32_t>(*v);
+            w737::gralloc::store_dataspace(meta, static_cast<int32_t>(*v));
             return AIMAPPER_ERROR_NONE;
         }
         case StandardMetadataType::BLEND_MODE: {
@@ -725,7 +719,9 @@ AIMapper_Error w737_getReservedRegion(buffer_handle_t buffer, void** outReserved
         *outReservedSize = 0;
         return AIMAPPER_ERROR_NONE;
     }
-    auto* base = static_cast<uint8_t*>(it->second.meta_map);
+    // The caller gets a pointer that it may write to.
+    if (!it->second.meta.writable) return AIMAPPER_ERROR_NO_RESOURCES;
+    auto* base = static_cast<uint8_t*>(it->second.meta.addr);
     *outReservedRegion = base + sizeof(w737::gralloc::W737SharedMeta);
     *outReservedSize = it->second.reserved_size;
     return AIMAPPER_ERROR_NONE;

@@ -10,6 +10,7 @@
 #pragma once
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -100,7 +101,7 @@ static inline native_handle_t* native_handle_clone(const native_handle_t* handle
     }
     for (int i = 0; i < handle->numFds; ++i) {
         if (handle->data[i] >= 0) {
-            clone->data[i] = dup(handle->data[i]);
+            clone->data[i] = fcntl(handle->data[i], F_DUPFD_CLOEXEC, 0);
             if (clone->data[i] < 0) {
                 native_handle_close(clone);
                 native_handle_delete(clone);
