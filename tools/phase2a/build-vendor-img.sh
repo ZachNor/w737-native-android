@@ -50,6 +50,8 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_playback_
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_output_route_test.cpp" -o "$WORK/host-output-route-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread "$DEV_DIR/hardware/audio/w737_capture_test.cpp" -o "$WORK/host-capture-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/health/w737_health_test.cpp" -o "$WORK/host-health-test"
+g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+	"$DEV_DIR/hardware/input/w737_double_tap_test.cpp" -o "$WORK/host-double-tap-test"
 # The AOSP Codec2 headers need Clang. They take addresses of members of null objects, which null and object-size report.
 HOST_CLANG="$(command -v clang++-18 || command -v clang++ || true)"
 [ -n "$HOST_CLANG" ] || die "clang++ not found (needed for the Codec2 host test)"
@@ -72,6 +74,7 @@ done
 "$WORK/host-output-route-test" "$DEV_DIR/etc/mixer_paths_w737.xml"
 "$WORK/host-capture-test" "$DEV_DIR/etc/mixer_paths_w737.xml"
 "$WORK/host-health-test"
+"$WORK/host-double-tap-test"
 "$WORK/host-bluetooth-test-address" 5
 "$WORK/host-bt-session-test-address"
 "$WORK/host-sensors-test-address"
@@ -106,6 +109,7 @@ for bin64 in \
 	"$STAGE/bin/hw/android.hardware.security.keymint-service.w737" \
 	"$STAGE/bin/hw/android.hardware.graphics.allocator-service.w737" \
 	"$STAGE/bin/hw/w737-camera-vcm-ctl" \
+	"$STAGE/bin/hw/w737-dt2w-service" \
 	"$STAGE/lib64/hw/mapper.w737.so" \
 	"$STAGE/lib64/libminigbm_gralloc_w737_fix.so" \
 	"$STAGE/lib64/libdrm.so" \
@@ -296,6 +300,7 @@ install -m 0644 "$DEV_DIR/etc/init/init.w737.rc" "$STAGE/etc/init/init.w737.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-keymint.rc" "$STAGE/etc/init/w737-keymint.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-allocator.rc" "$STAGE/etc/init/w737-allocator.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-bluetooth.rc" "$STAGE/etc/init/w737-bluetooth.rc"
+install -m 0644 "$DEV_DIR/etc/init/w737-dt2w.rc" "$STAGE/etc/init/w737-dt2w.rc"
 install -m 0755 "$DEV_DIR/bin/w737-boot-tune.sh" "$STAGE/bin/w737-boot-tune.sh"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest.xml" "$STAGE/etc/vintf/manifest.xml"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-keymint.xml" "$STAGE/etc/vintf/manifest/w737-keymint.xml"

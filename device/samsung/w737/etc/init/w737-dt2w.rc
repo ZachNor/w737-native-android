@@ -1,0 +1,20 @@
+# Double tap to wake: two taps on the touchscreen while the screen is off send KEY_WAKEUP.
+# To switch it off: setprop persist.vendor.w737.dt2w 0
+service vendor.w737-dt2w /vendor/bin/hw/w737-dt2w-service
+    class late_start
+    user system
+    group input system
+    seclabel u:r:vendor_init:s0
+
+on property:persist.vendor.w737.dt2w=0
+    stop vendor.w737-dt2w
+
+on property:persist.vendor.w737.dt2w=1
+    start vendor.w737-dt2w
+
+# Tests of the lower USB-C port without another kernel, see the module parameters of gb2_usbc
+on property:debug.w737.usbc_recover=*
+    write /sys/module/gb2_usbc/parameters/pd_recover ${debug.w737.usbc_recover}
+
+on property:debug.w737.usbc_trace=*
+    write /sys/module/gb2_usbc/parameters/pd_trace ${debug.w737.usbc_trace}

@@ -3,6 +3,6 @@
 #
 # To switch to another build: publish the unmodified artifact zip of a green kernel-6.12.yml run as
 # a new GitHub release, then update all three values. Never replace the file of an existing release.
-KERNEL_RELEASE=6.12.107-w737-v2-gd8fafa67fbac
-SHA256=ef61ebf198ce06afc640b9a80a81cabdd95c3f956985d63666e294984f8a16f2
-URL=https://github.com/ZachNor/w737-native-android/releases/download/kernel-6.12.107-w737-v2-a0fbf8b/w737-kernel-6.12.107-a0fbf8b.zip
+KERNEL_RELEASE=6.12.107-w737-v2-ga695f4b41ee5
+SHA256=bcd86ec765e8ef40fdf69c682ce09cfd937cacc0dd9b6361757c139045721833
+URL=https://github.com/ZachNor/w737-native-android/releases/download/kernel-6.12.107-w737-v2-eae406a/w737-kernel-6.12.107-eae406a.zip

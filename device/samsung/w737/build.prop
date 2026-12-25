@@ -28,6 +28,9 @@ ro.hardware.vulkan=freedreno
 ro.hardware.gralloc=w737
 ro.hardware.hwcomposer=drm
 debug.hwc.force_gpu_composition=0
+# Video composed by the GPU (always while the status bar is visible): show the SMPTE 170M curve as sRGB, as the display
+# planes do. Without it greys and mid-tones are paler, and the brightness steps when the player controls appear.
+debug.sf.treat_170m_as_sRGB=1
 ro.opengles.version=196610
 
 # Native Android 16 S Pen Stylus UX (paired with Vendor_06cb_Product_5810 & Vendor_2d1f_Product_005d IDCs)

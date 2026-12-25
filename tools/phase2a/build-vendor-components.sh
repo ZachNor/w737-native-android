@@ -128,6 +128,14 @@ normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.health-service.w73
 "$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/android.hardware.lights-aidl-service.w737" 2>/dev/null || true
 normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.lights-aidl-service.w737"
 
+# 8b2a. Double tap to wake (evdev in, uinput out; no AIDL)
+"$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
+	"$DEV_DIR/hardware/input/w737_dt2w_service.cpp" \
+	-llog \
+	-o "$STAGE_DIR/bin/hw/w737-dt2w-service"
+"$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/w737-dt2w-service" 2>/dev/null || true
+normalize_needed_versions "$STAGE_DIR/bin/hw/w737-dt2w-service"
+
 # 8b2b. Native AIDL Bluetooth HCI V1 Service
 "$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
 	-I"$DEV_DIR/hardware/include" \
