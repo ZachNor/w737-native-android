@@ -21,9 +21,9 @@ $(OUT_DIR)/bin/hw/android.hardware.lights-service.w737: light/w737_light_service
 	@mkdir -p $(dir $@)
 	$(CXX64) $(CXXFLAGS) $< -o $@ $(LDFLAGS_BIN)
 
-$(OUT_DIR)/bin/hw/android.hardware.sensors-service.w737: sensors/w737_sensors_service.cpp
+$(OUT_DIR)/bin/hw/android.hardware.sensors-service.w737: sensors/w737_sensors_service.cpp sensors/w737_ssc_probe.h
 	@mkdir -p $(dir $@)
-	$(CXX64) $(CXXFLAGS) $< -o $@ $(LDFLAGS_BIN)
+	$(CXX64) $(CXXFLAGS) $< -o $@ $(LDFLAGS_BIN) -llog
 
 $(OUT_DIR)/bin/hw/w737-camera-vcm-ctl: camera/w737_camera_vcm_ctl.cpp
 	@mkdir -p $(dir $@)

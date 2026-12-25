@@ -7,7 +7,9 @@
 # Entries below are consumed by Android init (fs_mgr) for post-fs-data & zram.
 
 #<src>                                         <mnt_point>           <type>  <mnt_flags and options>                                            <fs_mgr_flags>
+# vold matches the first column against the uevent DEVPATH of the disk (fnmatch), so it must be the real
+# sysfs path. The kernel has no exFAT driver: removable media must be FAT32.
 /dev/block/zram0                               none                  swap    defaults                                                           zramsize=55%,max_comp_streams=4,zram_backingdev_size=0
-/devices/platform/soc@0/a600000.ssusb/*        auto                  auto    defaults                                                           voldmanaged=usb0:auto
-/devices/platform/soc@0/a800000.ssusb/*        auto                  auto    defaults                                                           voldmanaged=usb1:auto
-/devices/platform/soc@0/8804000.sdhci/*        auto                  auto    defaults                                                           voldmanaged=sdcard1:auto
+/devices/platform/soc@0/a6f8800.usb/a600000.usb/* auto                  auto    defaults                                                           voldmanaged=usb0:auto
+/devices/platform/soc@0/a8f8800.usb/a800000.usb/* auto                  auto    defaults                                                           voldmanaged=usb1:auto
+/devices/platform/soc@0/8804000.mmc/*          auto                  auto    defaults                                                           voldmanaged=sdcard1:auto

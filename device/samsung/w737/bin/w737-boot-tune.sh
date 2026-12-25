@@ -94,17 +94,64 @@ udc)
 	;;
 
 slpi-daemon)
-	# Prefer open-source /vendor/bin/hexagonrpcd (fallback to /mnt/vendor/persist/slpi-bin/hexagonrpcd)
-	HBIN=""
-	if [ -x /vendor/bin/hexagonrpcd ]; then
-		HBIN="/vendor/bin/hexagonrpcd"
-	elif [ -x /mnt/vendor/persist/slpi-bin/hexagonrpcd ]; then
-		HBIN="/mnt/vendor/persist/slpi-bin/hexagonrpcd"
+	# Serves the sensor registry to the SLPI. hexagonrpcd 0.5.0 maps, relative to -R:
+	#   sensors/config   -> /vendor/etc/sensors/config
+	#   sensors/registry -> /persist/sensors/registry/registry (also below /mnt/vendor)
+	#   socinfo          -> /sys/devices/soc0
+	# extract-w737-blobs.sh stages exactly this layout in /mnt/vendor/persist.
+	SLPI_ROOT="/mnt/vendor/persist"
+	SLPI_NODE="/dev/fastrpc-sdsp"
+
+	slpi_log() {
+		# One open and one write per line: the kernel rate-limits each open of /dev/kmsg separately
+		echo "<6>w737-hexagonrpcd: $1" >/dev/kmsg
+		/system/bin/log -t w737_hexagonrpcd "$1"
+	}
+
+	# Prefer open-source /vendor/bin/hexagonrpcd (fallback to the one staged from Debian)
+	HBIN="/vendor/bin/hexagonrpcd"
+	[ -x "$HBIN" ] || HBIN="$SLPI_ROOT/slpi-bin/hexagonrpcd"
+	export LD_LIBRARY_PATH="/vendor/lib64:$SLPI_ROOT/slpi-bin"
+
+	i=0
+	while [ ! -c "$SLPI_NODE" ] && [ "$i" -lt 30 ]; do
+		i=$((i + 1))
+		sleep 1
+	done
+	for f in "$HBIN" "$SLPI_NODE" "$SLPI_ROOT/sensors/config" "$SLPI_ROOT/sensors/registry/sns_reg_config" "$SLPI_ROOT/socinfo/soc_id"; do
+		[ -r "$f" ] || slpi_log "missing or unreadable: $f"
+	done
+	if [ ! -x "$HBIN" ] || [ ! -c "$SLPI_NODE" ]; then
+		slpi_log "not started"
+		exit 0
 	fi
-	if [ -n "$HBIN" ] && [ -c /dev/fastrpc-sdsp ]; then
-		export LD_LIBRARY_PATH="/vendor/lib64:/mnt/vendor/persist/slpi-bin"
-		exec "$HBIN" -f /dev/fastrpc-sdsp -d sdsp -s
-	fi
+
+	# The daemon normally never returns. Retry a few times, then stay stopped.
+	attempt=1
+	while [ "$attempt" -le 5 ]; do
+		slpi_log "start $attempt/5: $HBIN -f $SLPI_NODE -d sdsp -s -R $SLPI_ROOT"
+		{
+			"$HBIN" -f "$SLPI_NODE" -d sdsp -s -R "$SLPI_ROOT" 2>&1
+			echo "exited with status $?"
+		} | {
+			lines=0
+			while IFS= read -r line; do
+				case "$line" in
+				# Per-call trace of successful file operations
+				"read("* | "lseek("* | "stat("* | "close("* | "readdir("* | "closedir("* | "ignore fflush("*) continue ;;
+				"exited with status "*) ;;
+				*)
+					lines=$((lines + 1))
+					[ "$lines" -le 200 ] || continue
+					;;
+				esac
+				slpi_log "$line"
+			done
+		}
+		attempt=$((attempt + 1))
+		sleep 5
+	done
+	slpi_log "giving up"
 	;;
 
 rmtfs-daemon)

@@ -109,6 +109,11 @@ on property:sys.usb.ffs.ready=1
 on property:sys.boot_completed=1
     exec_background u:r:init:s0 root root -- /vendor/bin/w737-boot-tune.sh post-boot
 
+# Repeat the accelerometer probe in another position: adb shell setprop debug.w737.sensors_probe 1
+on property:debug.w737.sensors_probe=1
+    start vendor.w737-sensors
+    setprop debug.w737.sensors_probe 0
+
 on property:ro.persistent_properties.ready=true
     setprop persist.traced.enable 0
 
@@ -154,7 +159,8 @@ service vendor.audio-hal-aidl /vendor/bin/hw/android.hardware.audio-service.w737
     stdio_to_kmsg
     seclabel u:r:vendor_init:s0
 
-# Native C++17 SLPI SSC QRTR Sensors HAL Service (AF_QIPCRTR svc 400: LSM6DSM + AK0991x)
+# SLPI SSC probe (AF_QIPCRTR svc 400: LSM6DSM + AK0991x), first stage of the Sensors HAL: logs the
+# SUIDs and 8 raw accelerometer samples to logcat (tag w737_sensors), then exits
 service vendor.w737-sensors /vendor/bin/hw/android.hardware.sensors-service.w737
     class hal
     user system
@@ -196,9 +202,11 @@ service wpa_supplicant /vendor/bin/hw/wpa_supplicant -O/data/vendor/wifi/wpa/soc
     oneshot
     seclabel u:r:vendor_init:s0
 
-# Qualcomm FastRPC SDSP daemon (open-source linux-msm/hexagonrpc; serves on-device sensor registry)
+# Qualcomm FastRPC SDSP daemon (open-source linux-msm/hexagonrpc; serves on-device sensor registry).
+# stdio_to_kmsg would lose its output: init on this GSI creates no /dev/kmsg_debug, so the script
+# writes to /dev/kmsg and logcat (tag w737_hexagonrpcd) itself.
 service vendor.w737-hexagonrpcd /vendor/bin/w737-boot-tune.sh slpi-daemon
-    class main
+    class late_start
     user root
     group root
     oneshot
