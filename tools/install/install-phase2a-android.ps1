@@ -36,6 +36,12 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# DISABLED: this script takes the newest green runs, whatever they are. Only the artifact named in a
+# DEPLOYMENT-CANDIDATE.json may be installed. Before this line may go, the script must take the path of
+# that file and check commit, run ID, artifact ID, ZIP digest and the SHA-256 of vendor.img, and ask the
+# user for a separate approval.
+throw "DISABLED: install-phase2a-android.ps1 does not check a DEPLOYMENT-CANDIDATE.json yet. Do not use it."
+
 # --- HARD-CODED WINDOWS 11, DEBIAN V1 & UFS FIRMWARE SAFETY GUARDRAILS (CANNOT BE BYPASSED) ---
 if ($AndroidPartNum -lt 7) {
     throw "SAFETY REFUSAL: -AndroidPartNum '$AndroidPartNum' is forbidden! Partitions 1..4 are Windows 11/WinRE, 5 is W737A_EFI, and 6 is active Debian v1 (W737_ANDROID). Target must be partition 7 or higher on HCTL 0:0:0:0."

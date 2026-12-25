@@ -4,7 +4,6 @@ on:
   push:
     branches: [main, master, phase2a-alpha]
   pull_request:
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -29,7 +28,8 @@ jobs:
             shellcheck \
             device-tree-compiler \
             python3 \
-            python3-pytest
+            python3-pytest \
+            python3-yaml
 
       - name: Scan index & Git history for blobs, secrets, and CRLF
         run: bash tools/ci/check-no-blobs.sh
@@ -57,3 +57,6 @@ jobs:
 
       - name: Run PE header patcher unit tests
         run: pytest -v tests/test_pe_patch.py
+
+      - name: Run canonical vendor artifact tests (checks, lock file, workflow rules)
+        run: pytest -v tests/test_canonical_vendor.py

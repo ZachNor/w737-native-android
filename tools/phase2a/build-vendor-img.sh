@@ -381,7 +381,7 @@ PYAPK
 printf 'Built %s, sha256 %s\n' "$(basename "$OVERLAY_APK")" "$(sha256sum "$OVERLAY_APK" | cut -d' ' -f1)"
 
 printf '=== [7/8] Validating XMLs, Codec2 rules, Native S Pen IDCs & zero-blob gate ===\n'
-python3 - "$STAGE" "$DEV_DIR" <<'PYVALIDATE'
+python3 - "$STAGE" "$DEV_DIR" "$OUT_DIR/gralloc-handle-binaries.txt" <<'PYVALIDATE'
 from pathlib import Path
 import hashlib
 import re
@@ -483,11 +483,14 @@ handle_users = [
     "lib/libhardware.so",
     "lib64/libui.so",
 ]
+handle_list = [abi_tag.decode()]
 for rel in handle_users:
     data = (stage / rel).read_bytes()
     assert abi_tag + b"\0" in data, f"{rel} was not built with the current gralloc handle ({abi_tag.decode()})"
     assert data.count(b"w737-gralloc-handle:") == data.count(abi_tag + b"\0"), f"{rel} mixes two gralloc handles"
-    print(f"  [HANDLE] {hashlib.sha256(data).hexdigest()} {rel}")
+    handle_list.append(f"{hashlib.sha256(data).hexdigest()} {rel}")
+    print(f"  [HANDLE] {handle_list[-1]}")
+Path(sys.argv[3]).write_text("\n".join(handle_list) + "\n", encoding="utf-8")
 assert not list(stage.rglob("*gralloc-test*")), "the gralloc test program must not be in vendor.img"
 print(f"  [HANDLE OK] {len(handle_users)} binaries carry {abi_tag.decode()}")
 
@@ -568,6 +571,9 @@ PYVALIDATE
 BAD_BLOBS="$(find "$STAGE" -type f \( -name '*.mbn' -o -name '*.mdt' -o -name 'ipa_fws.elf' -o -name 'msadp' -o -name 'a630_*' -o -name '*widevine*' -o -name 'sns_reg_config' -o -name '*.acdb' \) 2>/dev/null || true)"
 [ -z "$BAD_BLOBS" ] || die "proprietary blob found in vendor stage: $BAD_BLOBS"
 
+# The thirdparty files that go into the image are those of the locked baseline.
+python3 "$REPO_ROOT/tools/ci/canonical_vendor.py" verify-staged "$REPO_ROOT" "$STAGE"
+
 STAGED_MB="$(du -sm "$STAGE" | awk '{print $1}')"
 if [ -z "$VENDOR_IMG_SIZE_MB" ]; then
 	VENDOR_IMG_SIZE_MB=$(( ((STAGED_MB + 48 + 15) / 16) * 16 ))
@@ -593,7 +599,7 @@ printf 'Verified vendor.img ext4 Block size = %s bytes\n' "$BLK_SZ"
 
 VENDOR_RAW_BYTES="$(stat -c '%s' "$VENDOR_IMG")"
 zstd -T0 -9 -k -f "$VENDOR_IMG" -o "$VENDOR_IMG.zst"
-printf 'vendor.img SHA-256: %s\n' "$(sha256sum "$VENDOR_IMG" | cut -d' ' -f1)"
+(cd "$OUT_DIR" && sha256sum vendor.img | tee vendor.img.sha256)
 VENDOR_ZST_BYTES="$(stat -c '%s' "$VENDOR_IMG.zst")"
 rm -f "$VENDOR_IMG"
 
@@ -604,6 +610,7 @@ rm -f "$VENDOR_IMG"
 	printf 'vendor_img_zst_bytes=%s\n' "$VENDOR_ZST_BYTES"
 	printf 'elf_count=%s\n' "$ELF_COUNT"
 	printf 'block_size=%s\n' "$BLK_SZ"
+	printf 'ndk_revision=%s\n' "$(sed -n 's/^Pkg.Revision *= *//p' "$NDK_ROOT/source.properties")"
 } >"$OUT_DIR/vendor-build-summary.txt"
 
 # Diagnostic program for the QEMU smoke test, next to the image and not in it
@@ -611,7 +618,8 @@ install -m 0755 "$WORK/w737-gralloc-test" "$OUT_DIR/w737-gralloc-test"
 
 (
 	cd "$OUT_DIR"
-	sha256sum vendor.img.zst w737-gralloc-test vendor-files.manifest vendor-build-summary.txt >SHA256SUMS
+	sha256sum vendor.img.zst vendor.img.sha256 w737-gralloc-test gralloc-handle-binaries.txt \
+		vendor-files.manifest vendor-build-summary.txt >SHA256SUMS
 )
 ls -lh "$OUT_DIR"
 cat "$OUT_DIR/vendor-build-summary.txt"

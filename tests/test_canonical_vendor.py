@@ -393,3 +393,161 @@ def test_other_cache_toolchain_or_manifest(layer):
 def test_staged_file_differs(layer):
     pathlib.Path(layer.stage, "lib64/libx.so").write_bytes(b"y")
     refused(cv.cmd_verify_staged, None, None, layer, match="differs from the baseline")
+
+
+# --- the repository itself: lock, workflows, handle users
+
+yaml = pytest.importorskip("yaml")
+WORKFLOWS = {p.name: yaml.safe_load(p.read_text(encoding="utf-8")) for p in (ROOT / ".github/workflows").glob("*.yml")}
+ACTION = yaml.safe_load((ROOT / ".github/actions/build-vendor-image/action.yml").read_text(encoding="utf-8"))
+VENDOR = WORKFLOWS["vendor-phase2a.yml"]
+QEMU = WORKFLOWS["qemu-phase2a-smoke.yml"]
+
+
+def triggers(workflow):
+    return workflow[True]  # YAML 1.1 reads the key "on" as true
+
+
+def steps(workflow):
+    return [s for job in workflow["jobs"].values() for s in job.get("steps", [])]
+
+
+def test_committed_lock_and_manifest():
+    lock = cv.read_lock(ROOT)
+    lines = cv.read_baseline(ROOT, lock).splitlines()
+    names = [line.rsplit("\t", 1)[1] for line in lines]
+    assert names == sorted(set(names), key=str.encode)
+    assert {"stage/lib64/libgallium_dri.so", "stage/lib64/hw/vulkan.freedreno.so", "prefix/lib/libcrypto.a"} <= set(names)
+    assert [line for line in lines if line.endswith("\t.layer-hash")][0].split("\t")[2] == "65"
+
+
+def test_only_one_workflow_builds_vendor_img():
+    for name, workflow in WORKFLOWS.items():
+        text = json.dumps(workflow)
+        uses = [s for s in steps(workflow) if "build-vendor-image" in s.get("uses", "")]
+        assert len(uses) == (name == "vendor-phase2a.yml"), name
+        for script in ("build-vendor-img.sh", "build-vendor-components.sh", "build-vendor-layer.sh ensure"):
+            assert script not in text, f"{name} runs {script}"
+
+
+def test_vendor_workflow_starts_only_from_a_push():
+    assert set(triggers(VENDOR)) == {"push"}
+    push = triggers(VENDOR)["push"]
+    assert push["branches"] == ["phase2a-alpha"]
+    for path in (
+        "tools/phase2a/**",
+        "tools/ci/**",
+        "tools/pe/**",
+        "tools/fetch-kernel-dist.sh",
+        "kernel-dist.lock",
+        "vendor-thirdparty.lock",
+        "vendor-thirdparty.manifest",
+        ".github/workflows/qemu-phase2a-smoke.yml",
+        ".github/actions/build-vendor-image/**",
+    ):
+        assert path in push["paths"]
+        assert any((ROOT).glob(path.replace("/**", "/*"))), f"{path} matches nothing"
+    assert VENDOR["concurrency"] == {
+        "group": "vendor-image-${{ github.ref }}",
+        "cancel-in-progress": False,
+        "queue": "max",
+    }
+
+
+def test_qemu_can_only_be_called():
+    assert set(triggers(QEMU)) == {"workflow_call"}
+    assert all(i["required"] for i in triggers(QEMU)["workflow_call"]["inputs"].values())
+    uploads = [s["with"]["path"] for s in steps(QEMU) if "upload-artifact" in s.get("uses", "")]
+    assert uploads == ["out/qemu-smoke/*.log\nout/qemu-smoke/qemu-result.json\n"]
+    assert not [s for s in steps(QEMU) if "download-artifact" in s.get("uses", "")]
+    job = VENDOR["jobs"]["qemu"]
+    assert job["uses"] == "./.github/workflows/qemu-phase2a-smoke.yml"
+    assert all(v.startswith("${{ needs.build.outputs.") for v in job["with"].values())
+
+
+def test_only_the_ledger_jobs_may_write():
+    assert VENDOR["permissions"] == {"contents": "read"}
+    assert QEMU["permissions"] == {"contents": "read", "actions": "read"}
+    write = {n for n, j in VENDOR["jobs"].items() if "write" in j["permissions"].values()}
+    assert write == {"claim", "record-built"}
+
+
+def test_build_is_guarded_twice_and_uploads_once():
+    job = VENDOR["jobs"]["build"]
+    guards = [i for i, s in enumerate(job["steps"]) if "canonical_vendor.py guard" in s.get("run", "")]
+    uploads = [i for i, s in enumerate(job["steps"]) if "upload-artifact" in s.get("uses", "")]
+    assert guards[0] == 1 and len(uploads) == 1 and guards[-1] == uploads[0] - 1
+    assert job["steps"][uploads[0]]["with"]["overwrite"] is False
+
+
+def test_candidate_needs_everything():
+    assert VENDOR["jobs"]["candidate"]["needs"] == ["build", "record-built", "qemu"]
+    assert not any("if" in VENDOR["jobs"][n] for n in ("build", "record-built", "qemu", "candidate"))
+
+
+def test_caches_of_the_build():
+    caches = [s for s in ACTION["runs"]["steps"] if "actions/cache" in s.get("uses", "")]
+    assert [c["with"]["path"] for c in caches] == ["build/vendor-sources", "build/vendor-layers/thirdparty"]
+    thirdparty = caches[1]["with"]
+    assert thirdparty == {
+        "path": "build/vendor-layers/thirdparty",
+        "key": "${{ steps.lock.outputs.key }}",
+        "fail-on-cache-miss": True,
+    }
+
+
+def test_lint_starts_from_push_and_pull_request():
+    assert set(triggers(WORKFLOWS["lint.yml"])) == {"push", "pull_request"}
+    assert "phase2a-alpha" in triggers(WORKFLOWS["lint.yml"])["push"]["branches"]
+
+
+def test_no_handle_user_expects_one_fd():
+    hardware = ROOT / "device/samsung/w737/hardware"
+    for path in [*hardware.glob("**/*.cpp"), *hardware.glob("**/*.h")]:
+        text = path.read_text(encoding="utf-8")
+        assert not re.search(r"numFds\s*(==|!=)\s*1\b|numFds\s*=\s*1\s*;", text), path
+    header = (hardware / "gralloc/w737_gralloc_handle.h").read_text(encoding="utf-8")
+    assert "kW737HandleNumFds = 2;" in header and "h->numFds != kW737HandleNumFds" in header
+
+
+def test_installer_is_disabled():
+    text = (ROOT / "tools/install/install-phase2a-android.ps1").read_text(encoding="utf-8-sig")
+    code = [line for line in text.split("[CmdletBinding()]", 1)[1].splitlines() if line and not line.startswith(("#", " ", ")", "param"))]
+    assert code[2].startswith('throw "DISABLED')
+
+
+# --- command line, as the workflows call it
+
+
+def test_provenance_command(tmp_path, monkeypatch):
+    out, layers = tmp_path / "out", tmp_path / "layers"
+    out.mkdir()
+    (layers / "aidl").mkdir(parents=True)
+    (layers / "aidl/.layer-origin").write_text(f'{{"commit": "{SHA}", "run_attempt": 1, "run_id": {RUN}}}\n')
+    (layers / "aidl/.layer-hash").write_text("e" * 64 + "\n")
+    (out / "vendor.img.sha256").write_bytes(f"{IMG}  vendor.img\n".encode())
+    names = "".join(f"{'3' * 64} lib/{i}.so\n" for i in range(7))
+    (out / "gralloc-handle-binaries.txt").write_bytes(("abi:1\n" + names).encode())
+    sums = "".join(f"{cv.sha256_file(p)}  {p.name}\n" for p in sorted(out.iterdir()))
+    (out / "SHA256SUMS").write_bytes(sums.encode())
+    env = {
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_SHA": SHA,
+        "GITHUB_RUN_ID": str(RUN),
+        "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_EVENT_NAME": "push",
+        "GITHUB_REF": "refs/heads/phase2a-alpha",
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+        "GH_TOKEN": "x",
+    }
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    argv = ["canonical_vendor.py", "provenance", "--toolchain", "Android NDK 30", str(ROOT), str(layers), str(out)]
+    monkeypatch.setattr(sys, "argv", argv)
+    assert cv.main() == 0
+    assert (tmp_path / "output").read_text() == f"vendor_img_sha256={IMG}\n"
+    provenance = json.loads((out / "vendor-provenance.json").read_text())
+    assert len(provenance["gralloc_handle"]["binaries"]) == 7 and provenance["run_id"] == RUN
+    # An AIDL layer from another run is refused.
+    monkeypatch.setenv("GITHUB_RUN_ID", "1001")
+    assert cv.main() == 1

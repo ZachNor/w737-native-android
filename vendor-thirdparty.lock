@@ -1,0 +1,17 @@
+# The thirdparty layer of vendor.img (Mesa, drm_hwcomposer, libdrm, libcamera, OpenSSL, qrtr, rmtfs,
+# tqftpserv, hexagonrpc): one exact entry of the Actions cache and the list of all its files.
+# The Vendor Image workflow stops if the entry is gone or one byte differs. It never builds the layer
+# again by itself, because two builds of Mesa from the same sources are not byte-identical.
+#
+# The manifest was made before and apart from any canonical build: run 51778973163, commit 09f8cef.
+# Its 29 files under stage/ (25 ELF files) are identical in the vendor.img of c3de7df (SHA-256
+# 58ff466c5920a61a6654dba99480e85c0f200af16275a911b9ab12704a84ec90, tested on the tablet) and of QEMU
+# run 51768439557. The static libraries and headers under prefix/ are in no image; both of those
+# builds restored them from this same cache entry (made on 2026-12-24).
+#
+# To change the layer: list the new one in a separate run, review it, then change both files.
+CACHE_KEY=w737-vendor-layer-thirdparty-2026-W52-cd1577ec11fb6f04b2c4ab8564911b70decaf64a6564b2e7fd1e248c5e38f235
+LAYER_INPUT_SHA256=cd1577ec11fb6f04b2c4ab8564911b70decaf64a6564b2e7fd1e248c5e38f235
+MANIFEST=vendor-thirdparty.manifest
+MANIFEST_SHA256=348b653d5bbfee1b24f3ca3b64994c560ac62d20cb634b6cd3a4e6f1cf75fb26
+MANIFEST_ENTRIES=300

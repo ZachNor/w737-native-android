@@ -1,99 +1,46 @@
 name: Phase 2A QEMU ARM64 4Kn Smoke-Test
 
+# Tests the artifact that the Vendor Image workflow has just uploaded, in the same run. It never
+# builds a vendor.img and never looks for one by name or date.
+
 on:
-  push:
-    branches: [phase2a-alpha, main]
-    paths:
-      - 'device/samsung/w737/**'
-      - 'tools/phase2a/**'
-      - 'tools/fetch-sources.sh'
-      - 'tools/fetch-kernel-dist.sh'
-      - 'kernel-dist.lock'
-      - 'sources-vendor.lock'
-      - '.github/actions/build-vendor-image/**'
-      - '.github/workflows/qemu-phase2a-smoke.yml'
-  pull_request:
-    paths:
-      - 'device/samsung/w737/**'
-      - 'tools/phase2a/**'
-      - 'tools/fetch-sources.sh'
-      - 'tools/fetch-kernel-dist.sh'
-      - 'kernel-dist.lock'
-      - 'sources-vendor.lock'
-      - '.github/actions/build-vendor-image/**'
-      - '.github/workflows/qemu-phase2a-smoke.yml'
-  workflow_dispatch:
+  workflow_call:
     inputs:
-      kernel_run_id:
-        description: 'Optional kernel-6.12.yml run ID, to test another kernel (default: the build pinned in kernel-dist.lock)'
-        required: false
-        default: ''
+      artifact_id:
+        description: ID of the vendor.img artifact
+        required: true
+        type: string
+      artifact_digest:
+        description: SHA-256 of the artifact ZIP
+        required: true
+        type: string
+      vendor_img_sha256:
+        description: SHA-256 of the uncompressed vendor.img
+        required: true
+        type: string
+      commit_sha:
+        description: Commit that the artifact was built from
+        required: true
+        type: string
+      run_id:
+        description: Workflow run that built the artifact
+        required: true
+        type: string
+    outputs:
+      result:
+        description: qemu-result.json of a passed test, on one line
+        value: ${{ jobs.qemu-smoke-arm64.outputs.result }}
 
 permissions:
   contents: read
   actions: read
 
 jobs:
-  prepare-vendor:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - name: Checkout repository (full history)
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          fetch-depth: 0
-
-      - name: Runner preflight (require >= 14 GiB free disk)
-        run: bash tools/ci/preflight.sh 14
-
-      - name: Public-repo blob, secret, and CRLF gate
-        run: bash tools/ci/check-no-blobs.sh
-
-      - name: Install packaging & cross-build tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            autoconf \
-            automake \
-            binutils \
-            bison \
-            clang-18 \
-            cmake \
-            e2fsprogs \
-            flex \
-            g++ \
-            gettext \
-            glslang-tools \
-            libclang-rt-18-dev \
-            libtool \
-            linux-libc-dev \
-            make \
-            ninja-build \
-            patchelf \
-            pkg-config \
-            python3 \
-            python3-pip \
-            python3-venv \
-            xz-utils \
-            zstd
-
-      - name: Build 4Kn Phase 2A vendor.img for QEMU smoke-test (cached layers)
-        uses: ./.github/actions/build-vendor-image
-        with:
-          out-dir: out/phase2a-vendor
-
-      - name: Upload vendor.img for ARM64 QEMU job
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: w737-vendor-smoke-${{ github.run_id }}
-          path: out/phase2a-vendor/
-          if-no-files-found: error
-          retention-days: 1
-
   qemu-smoke-arm64:
-    needs: prepare-vendor
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
+    outputs:
+      result: ${{ steps.result.outputs.result }}
     steps:
       - name: Checkout repository (full history)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -105,6 +52,23 @@ jobs:
 
       - name: Public-repo blob, secret, and CRLF gate
         run: bash tools/ci/check-no-blobs.sh
+
+      - name: Download the canonical artifact by ID and verify it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ inputs.artifact_digest }}
+          VENDOR_IMG_SHA256: ${{ inputs.vendor_img_sha256 }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          BUILD_RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          test "$COMMIT_SHA" = "$GITHUB_SHA"
+          test "$BUILD_RUN_ID" = "$GITHUB_RUN_ID"
+          mkdir -p build
+          python3 tools/ci/canonical_vendor.py fetch \
+            --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST" --vendor-img-sha256 "$VENDOR_IMG_SHA256" \
+            build/vendor-dist
 
       - name: Install native ARM64 QEMU & initramfs tools
         run: |
@@ -125,40 +89,34 @@ jobs:
           shellcheck -x -P SCRIPTDIR -s bash tools/phase2a/*.sh
           shellcheck -s sh device/samsung/w737/ramdisk/init
 
-      - name: Download Phase 2A vendor.img from prepare-vendor job
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: w737-vendor-smoke-${{ github.run_id }}
-          path: build/vendor-dist
-
-      - name: Fetch the kernel build (pinned in kernel-dist.lock unless a run ID is given)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          INPUT_RUN_ID: ${{ github.event.inputs.kernel_run_id }}
+      - name: Fetch the kernel build pinned in kernel-dist.lock
         run: |
-          KDIST_DIR="build/kdist"
-          if [ -z "$INPUT_RUN_ID" ]; then
-            bash tools/fetch-kernel-dist.sh "$KDIST_DIR"
-          else
-            echo "Using the kernel-6.12.yml artifact of run #${INPUT_RUN_ID} instead of the pinned build"
-            gh run download "$INPUT_RUN_ID" --repo "${GITHUB_REPOSITORY}" --pattern 'w737-kernel-*' --dir "build/kdist-run"
-            KDIST_DIR="$(find "build/kdist-run" -mindepth 1 -maxdepth 1 -type d -name 'w737-kernel-*' | head -n 1)"
-            (cd "$KDIST_DIR" && sha256sum --check --strict --quiet SHA256SUMS)
-          fi
-          cat "$KDIST_DIR/SOURCE.txt"
-          echo "KDIST_DIR=$KDIST_DIR" >> "$GITHUB_ENV"
+          set -euo pipefail
+          bash tools/fetch-kernel-dist.sh build/kdist
+          cat build/kdist/SOURCE.txt
 
       - name: Build Android 16 UEFI first-stage initramfs (ARM64)
-        run: bash tools/phase2a/build-android-initramfs.sh "$KDIST_DIR/modules.tar.zst" out/qemu-smoke/initramfs-android16-w737.cpio.gz
+        run: bash tools/phase2a/build-android-initramfs.sh build/kdist/modules.tar.zst build/initramfs/initramfs-android16-w737.cpio.gz
 
-      - name: Boot QEMU ARM64 4Kn smoke-test (Kernel 6.12.107 + Initramfs + vendor.img)
-        run: bash tools/phase2a/qemu-smoke-test.sh "$KDIST_DIR/Image.efi" out/qemu-smoke/initramfs-android16-w737.cpio.gz build/vendor-dist/vendor.img.zst out/qemu-smoke
+      - name: Boot QEMU ARM64 4Kn smoke-test (Kernel 6.12.107 + Initramfs + canonical vendor.img)
+        env:
+          EXPECTED_VENDOR_IMG_SHA256: ${{ inputs.vendor_img_sha256 }}
+          VENDOR_ARTIFACT_ID: ${{ inputs.artifact_id }}
+        run: bash tools/phase2a/qemu-smoke-test.sh build/kdist/Image.efi build/initramfs/initramfs-android16-w737.cpio.gz build/vendor-dist/vendor.img.zst out/qemu-smoke
 
-      - name: Upload QEMU smoke-test log & Android 16 initramfs artifact
+      - name: Report the result
+        id: result
+        run: |
+          set -euo pipefail
+          printf 'result=%s\n' "$(tr -d '\n' <out/qemu-smoke/qemu-result.json)" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Upload QEMU logs and result (no images)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: w737-phase2a-initramfs-and-smoke-${{ github.sha }}
-          path: out/qemu-smoke/
-          if-no-files-found: error
-          retention-days: 14
+          name: w737-qemu-smoke-${{ github.sha }}-attempt${{ github.run_attempt }}
+          path: |
+            out/qemu-smoke/*.log
+            out/qemu-smoke/qemu-result.json
+          if-no-files-found: warn
+          retention-days: 30

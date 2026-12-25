@@ -11,7 +11,11 @@
 #      sources of vendor.img, linked statically, on the real DMA-BUF heap. The packaged allocator
 #      and mapper themselves need the Android linker and are not run.
 #
-# Usage: bash tools/phase2a/qemu-smoke-test.sh <IMAGE_EFI> <INITRAMFS_GZ> <VENDOR_IMG_ZST> [OUT_DIR]
+# EXPECTED_VENDOR_IMG_SHA256 must be the SHA-256 of the uncompressed vendor.img, as reported by the
+# build. Nothing boots if it differs. A passed test writes OUT_DIR/qemu-result.json.
+#
+# Usage: EXPECTED_VENDOR_IMG_SHA256=<sha256> [VENDOR_ARTIFACT_ID=<id>] \
+#        bash tools/phase2a/qemu-smoke-test.sh <IMAGE_EFI> <INITRAMFS_GZ> <VENDOR_IMG_ZST> [OUT_DIR]
 
 set -euo pipefail
 export LC_ALL=C
@@ -34,11 +38,16 @@ if [ -z "$IMAGE_EFI" ] || [ ! -f "$IMAGE_EFI" ] || [ -z "$INITRAMFS" ] || [ ! -f
 	die "usage: $0 <IMAGE_EFI> <INITRAMFS_GZ> <VENDOR_IMG_ZST> [OUT_DIR]"
 fi
 
+EXPECTED_VENDOR_IMG_SHA256="${EXPECTED_VENDOR_IMG_SHA256:-}"
+[[ "$EXPECTED_VENDOR_IMG_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "EXPECTED_VENDOR_IMG_SHA256 is not set"
+VENDOR_ARTIFACT_ID="${VENDOR_ARTIFACT_ID:-none}"
+
 GRALLOC_TEST="$(dirname -- "$VENDOR_ZST")/w737-gralloc-test"
 [ -f "$GRALLOC_TEST" ] || die "missing $GRALLOC_TEST"
 GRALLOC_ITERATIONS=1000
 
 mkdir -p "$OUT_DIR"
+rm -f "$OUT_DIR/qemu-result.json"
 WORK="$(mktemp -d "${RUNNER_TEMP:-/tmp}/w737-qemu-smoke.XXXXXX")"
 trap 'rm -rf -- "$WORK"' EXIT
 
@@ -50,6 +59,9 @@ STORE_ROOT="$WORK/store"
 mkdir -p "$STORE_ROOT/android"
 
 zstd -d -f "$VENDOR_ZST" -o "$STORE_ROOT/android/vendor.img"
+TESTED_SHA256="$(sha256sum "$STORE_ROOT/android/vendor.img" | cut -d' ' -f1)"
+printf 'vendor.img SHA-256: %s\n' "$TESTED_SHA256"
+[ "$TESTED_SHA256" = "$EXPECTED_VENDOR_IMG_SHA256" ] || die "vendor.img is not the built one (expected $EXPECTED_VENDOR_IMG_SHA256)"
 
 if [ -n "$GSI_IMG" ] && [ -f "$GSI_IMG" ]; then
 	cp -f "$GSI_IMG" "$STORE_ROOT/android/system.img"
@@ -237,3 +249,11 @@ else
 fi
 
 printf 'qemu-smoke-test: PASS (4Kn disk, Binder/PSI/ZRAM/dma_heap, vendor.img & ELFs verified inside QEMU ARM64; %s)\n' "$HANDOFF"
+
+KERNEL_RELEASE="$(grep -a -o -m1 'Linux version [^ ]*' "$SERIAL_LOG" | cut -d' ' -f3)"
+[[ "$KERNEL_RELEASE" =~ ^[A-Za-z0-9._+-]+$ ]] || die "no kernel release in $SERIAL_LOG"
+printf '{"result": "PASS", "artifact_id": "%s", "tested_vendor_img_sha256": "%s", "kernel_release": "%s", "kernel_image_sha256": "%s", "initramfs_sha256": "%s", "handoff": "%s", "attempt": %d}\n' \
+	"$VENDOR_ARTIFACT_ID" "$TESTED_SHA256" "$KERNEL_RELEASE" \
+	"$(sha256sum "$IMAGE_EFI" | cut -d' ' -f1)" "$(sha256sum "$INITRAMFS" | cut -d' ' -f1)" \
+	"$HANDOFF" "${GITHUB_RUN_ATTEMPT:-0}" >"$OUT_DIR/qemu-result.json"
+cat "$OUT_DIR/qemu-result.json"

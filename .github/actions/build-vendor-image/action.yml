@@ -1,18 +1,13 @@
 name: Build vendor.img
 description: >
-  Build the 4Kn vendor.img, reusing the thirdparty and aidl layers from the Actions cache.
-  Layer keys are exact (no restore-keys): input hash plus ISO week, so the first build of each
-  week is a clean one. Each layer is saved as soon as it is built, so a later failure in the job
-  does not lose it.
+  Build the 4Kn vendor.img. Used only by the Vendor Image workflow: one commit has one vendor.img.
+  The thirdparty layer is the exact cache entry of vendor-thirdparty.lock, checked file by file; it is
+  never built here. The AIDL layer and all HALs are always built from this commit, never restored.
 
 inputs:
   out-dir:
     description: Output directory for vendor.img.zst and its manifests
     required: true
-  clean:
-    description: "'true' ignores the cached layers and rebuilds everything"
-    required: false
-    default: 'false'
 
 runs:
   using: composite
@@ -30,54 +25,35 @@ runs:
       shell: bash
       run: bash tools/fetch-sources.sh vendor
 
-    - name: Compute vendor layer keys
-      id: keys
+    - name: Read vendor-thirdparty.lock
+      id: lock
+      shell: bash
+      run: python3 tools/ci/canonical_vendor.py lock-key .
+
+    - name: Restore the locked thirdparty layer
+      id: thirdparty
+      uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+      with:
+        path: build/vendor-layers/thirdparty
+        key: ${{ steps.lock.outputs.key }}
+        fail-on-cache-miss: true
+
+    - name: Compare every file of the thirdparty layer with the baseline
+      shell: bash
+      env:
+        MATCHED_KEY: ${{ steps.thirdparty.outputs.cache-matched-key }}
+      run: |
+        set -euo pipefail
+        input_hash="$(bash tools/phase2a/build-vendor-layer.sh hash thirdparty)"
+        python3 tools/ci/canonical_vendor.py verify-thirdparty \
+          --matched-key "$MATCHED_KEY" --input-hash "$input_hash" . build/vendor-layers/thirdparty
+
+    - name: Build the AIDL layer from this commit (stubs, binder shim, libui.so and HWC3 libraries)
       shell: bash
       run: |
         set -euo pipefail
-        week="$(date -u +%G-W%V)"
-        for layer in thirdparty aidl; do
-          hash="$(bash tools/phase2a/build-vendor-layer.sh hash "$layer")"
-          echo "$layer=w737-vendor-layer-$layer-$week-$hash" | tee -a "$GITHUB_OUTPUT"
-        done
-
-    - name: Restore thirdparty layer
-      id: thirdparty
-      if: inputs.clean != 'true'
-      uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-      with:
-        path: build/vendor-layers/thirdparty
-        key: ${{ steps.keys.outputs.thirdparty }}
-
-    - name: Build thirdparty layer (Mesa, HWC3, libcamera, OpenSSL, qrtr, hexagonrpc)
-      shell: bash
-      run: bash tools/phase2a/build-vendor-layer.sh ensure thirdparty
-
-    - name: Save thirdparty layer
-      if: inputs.clean != 'true' && steps.thirdparty.outputs.cache-hit != 'true'
-      uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-      with:
-        path: build/vendor-layers/thirdparty
-        key: ${{ steps.keys.outputs.thirdparty }}
-
-    - name: Restore aidl layer
-      id: aidl
-      if: inputs.clean != 'true'
-      uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-      with:
-        path: build/vendor-layers/aidl
-        key: ${{ steps.keys.outputs.aidl }}
-
-    - name: Build aidl layer (AIDL NDK stubs, binder shim, HWC3 compat libraries)
-      shell: bash
-      run: bash tools/phase2a/build-vendor-layer.sh ensure aidl
-
-    - name: Save aidl layer
-      if: inputs.clean != 'true' && steps.aidl.outputs.cache-hit != 'true'
-      uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-      with:
-        path: build/vendor-layers/aidl
-        key: ${{ steps.keys.outputs.aidl }}
+        test ! -e build/vendor-layers/aidl
+        bash tools/phase2a/build-vendor-layer.sh ensure aidl
 
     - name: Compile W737 HALs & wpa_supplicant, package 4Kn vendor.img
       shell: bash
