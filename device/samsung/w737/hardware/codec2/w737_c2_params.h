@@ -21,6 +21,7 @@
 #define __unused __attribute__((__unused__))
 #define W737_DEFINED_UNUSED
 #endif
+#define __C2_GENERATE_GLOBAL_VARS__  // empty: the headers also define the field lists
 #include <C2Component.h>
 #include <C2Config.h>
 #include <C2Param.h>
