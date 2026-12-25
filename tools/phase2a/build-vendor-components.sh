@@ -191,7 +191,8 @@ for src in limits mixer mixer_hw pcm pcm_hw snd_card_plugin; do
 	TINYALSA_OBJS+=("$WORK_DIR/tinyalsa/$src.o")
 done
 "$AR" rcs "$WORK_DIR/libtinyalsa.a" "${TINYALSA_OBJS[@]}"
-"$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
+# binder_to_string.h of AOSP uses std::wstring_convert, which C++17 deprecates; the Bluetooth audio types need it.
+"$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -Wno-deprecated-declarations -fPIE -pie -static-libstdc++ \
 	-I"$DEV_DIR/hardware/include" \
 	-I"$AOSPLESS_INC" \
 	-I"$AIDL_GEN/include" \
