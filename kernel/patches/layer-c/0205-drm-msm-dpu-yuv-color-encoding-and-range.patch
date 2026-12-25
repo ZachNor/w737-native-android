@@ -1,0 +1,156 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/msm/dpu: convert YUV planes with the matrix of the video
+
+The VIG pipes always used BT.601 limited range, so BT.709 video shown by a
+plane had wrong colours while the same video through the GPU was right. Add
+COLOR_ENCODING (BT.601, BT.709, BT.2020) and COLOR_RANGE (limited, full) to
+the planes that have a CSC block. drm_hwcomposer sets both by itself. The
+default stays BT.601 limited with the same coefficients.
+
+Origin: w737-v2-layer-c (own code; coefficients from ITU-R BT.601, BT.709, BT.2020)
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c | 101 ++++++++++++++++++++--
+ 1 file changed, 93 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+index 29298e0..9fd0795 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+@@ -13,6 +13,7 @@
+ #include <drm/drm_atomic.h>
+ #include <drm/drm_atomic_uapi.h>
+ #include <drm/drm_blend.h>
++#include <drm/drm_color_mgmt.h>
+ #include <drm/drm_damage_helper.h>
+ #include <drm/drm_framebuffer.h>
+ #include <drm/drm_gem_atomic_helper.h>
+@@ -510,20 +511,90 @@ static void _dpu_plane_setup_pixel_ext(struct dpu_hw_scaler3_cfg *scale_cfg,
+ 	}
+ }
+ 
++/* Coefficients in units of 1/512, the S4.9 format of the hardware; stored as S15.16 */
++#define DPU_CSC_MV(y, rv, gu, gv, bu) {					\
++	(u32)((y) * 128), 0, (u32)((rv) * 128),				\
++	(u32)((y) * 128), (u32)((gu) * 128), (u32)((gv) * 128),		\
++	(u32)((y) * 128), (u32)((bu) * 128), 0,				\
++}
++
++#define DPU_CSC_LIMITED(...) {						\
++	.csc_mv = DPU_CSC_MV(__VA_ARGS__),				\
++	.csc_pre_bv = { 0xfff0, 0xff80, 0xff80 },			\
++	.csc_pre_lv = { 0x10, 0xeb, 0x10, 0xf0, 0x10, 0xf0 },		\
++	.csc_post_lv = { 0x00, 0xff, 0x00, 0xff, 0x00, 0xff },		\
++}
++
++#define DPU_CSC_FULL(...) {						\
++	.csc_mv = DPU_CSC_MV(__VA_ARGS__),				\
++	.csc_pre_bv = { 0x0000, 0xff80, 0xff80 },			\
++	.csc_pre_lv = { 0x00, 0xff, 0x00, 0xff, 0x00, 0xff },		\
++	.csc_post_lv = { 0x00, 0xff, 0x00, 0xff, 0x00, 0xff },		\
++}
++
++#define DPU_CSC10_LIMITED(...) {					\
++	.csc_mv = DPU_CSC_MV(__VA_ARGS__),				\
++	.csc_pre_bv = { 0xffc0, 0xfe00, 0xfe00 },			\
++	.csc_pre_lv = { 0x40, 0x3ac, 0x40, 0x3c0, 0x40, 0x3c0 },	\
++	.csc_post_lv = { 0x00, 0x3ff, 0x00, 0x3ff, 0x00, 0x3ff },	\
++}
++
++#define DPU_CSC10_FULL(...) {						\
++	.csc_mv = DPU_CSC_MV(__VA_ARGS__),				\
++	.csc_pre_bv = { 0x0000, 0xfe00, 0xfe00 },			\
++	.csc_pre_lv = { 0x00, 0x3ff, 0x00, 0x3ff, 0x00, 0x3ff },	\
++	.csc_post_lv = { 0x00, 0x3ff, 0x00, 0x3ff, 0x00, 0x3ff },	\
++}
++
++/* BT.601 limited has the values of dpu_csc_YUV2RGB_601L and dpu_csc10_YUV2RGB_601L. */
++#define DPU_CSC_601L	596, 817, -201, -416, 1033
++#define DPU_CSC_601F	512, 718, -176, -366, 907
++#define DPU_CSC_709L	596, 918, -109, -273, 1082
++#define DPU_CSC_709F	512, 806, -96, -240, 950
++#define DPU_CSC_2020L	596, 859, -96, -333, 1097
++#define DPU_CSC_2020F	512, 755, -84, -293, 963
++
++static const struct dpu_csc_cfg dpu_csc_yuv2rgb[DRM_COLOR_ENCODING_MAX][DRM_COLOR_RANGE_MAX] = {
++	[DRM_COLOR_YCBCR_BT601] = {
++		[DRM_COLOR_YCBCR_LIMITED_RANGE] = DPU_CSC_LIMITED(DPU_CSC_601L),
++		[DRM_COLOR_YCBCR_FULL_RANGE] = DPU_CSC_FULL(DPU_CSC_601F),
++	},
++	[DRM_COLOR_YCBCR_BT709] = {
++		[DRM_COLOR_YCBCR_LIMITED_RANGE] = DPU_CSC_LIMITED(DPU_CSC_709L),
++		[DRM_COLOR_YCBCR_FULL_RANGE] = DPU_CSC_FULL(DPU_CSC_709F),
++	},
++	[DRM_COLOR_YCBCR_BT2020] = {
++		[DRM_COLOR_YCBCR_LIMITED_RANGE] = DPU_CSC_LIMITED(DPU_CSC_2020L),
++		[DRM_COLOR_YCBCR_FULL_RANGE] = DPU_CSC_FULL(DPU_CSC_2020F),
++	},
++};
++
++static const struct dpu_csc_cfg dpu_csc10_yuv2rgb[DRM_COLOR_ENCODING_MAX][DRM_COLOR_RANGE_MAX] = {
++	[DRM_COLOR_YCBCR_BT601] = {
++		[DRM_COLOR_YCBCR_LIMITED_RANGE] = DPU_CSC10_LIMITED(DPU_CSC_601L),
++		[DRM_COLOR_YCBCR_FULL_RANGE] = DPU_CSC10_FULL(DPU_CSC_601F),
++	},
++	[DRM_COLOR_YCBCR_BT709] = {
++		[DRM_COLOR_YCBCR_LIMITED_RANGE] = DPU_CSC10_LIMITED(DPU_CSC_709L),
++		[DRM_COLOR_YCBCR_FULL_RANGE] = DPU_CSC10_FULL(DPU_CSC_709F),
++	},
++	[DRM_COLOR_YCBCR_BT2020] = {
++		[DRM_COLOR_YCBCR_LIMITED_RANGE] = DPU_CSC10_LIMITED(DPU_CSC_2020L),
++		[DRM_COLOR_YCBCR_FULL_RANGE] = DPU_CSC10_FULL(DPU_CSC_2020F),
++	},
++};
++
+ static const struct dpu_csc_cfg *_dpu_plane_get_csc(struct dpu_sw_pipe *pipe,
+-						    const struct msm_format *fmt)
++						    const struct msm_format *fmt,
++						    const struct drm_plane_state *state)
+ {
+-	const struct dpu_csc_cfg *csc_ptr;
+-
+ 	if (!MSM_FORMAT_IS_YUV(fmt))
+ 		return NULL;
+ 
+ 	if (BIT(DPU_SSPP_CSC_10BIT) & pipe->sspp->cap->features)
+-		csc_ptr = &dpu_csc10_YUV2RGB_601L;
+-	else
+-		csc_ptr = &dpu_csc_YUV2RGB_601L;
++		return &dpu_csc10_yuv2rgb[state->color_encoding][state->color_range];
+ 
+-	return csc_ptr;
++	return &dpu_csc_yuv2rgb[state->color_encoding][state->color_range];
+ }
+ 
+ static void _dpu_plane_setup_scaler(struct dpu_sw_pipe *pipe,
+@@ -968,7 +1039,7 @@ static void dpu_plane_flush_csc(struct dpu_plane *pdpu, struct dpu_sw_pipe *pipe
+ 	if (!pipe->sspp || !pipe->sspp->ops.setup_csc)
+ 		return;
+ 
+-	csc_ptr = _dpu_plane_get_csc(pipe, format);
++	csc_ptr = _dpu_plane_get_csc(pipe, format, pdpu->base.state);
+ 	if (!csc_ptr)
+ 		return;
+ 
+@@ -1444,6 +1515,20 @@ struct drm_plane *dpu_plane_init(struct drm_device *dev,
+ 	drm_plane_create_rotation_property(plane,
+ 		    DRM_MODE_ROTATE_0, supported_rotations);
+ 
++	/* Only the VIG pipes can convert YUV. The default is what was always used. */
++	if (pipe_hw->cap->sblk->csc_blk.len) {
++		ret = drm_plane_create_color_properties(plane,
++				BIT(DRM_COLOR_YCBCR_BT601) |
++				BIT(DRM_COLOR_YCBCR_BT709) |
++				BIT(DRM_COLOR_YCBCR_BT2020),
++				BIT(DRM_COLOR_YCBCR_LIMITED_RANGE) |
++				BIT(DRM_COLOR_YCBCR_FULL_RANGE),
++				DRM_COLOR_YCBCR_BT601,
++				DRM_COLOR_YCBCR_LIMITED_RANGE);
++		if (ret)
++			DPU_ERROR("failed to install color properties, rc = %d\n", ret);
++	}
++
+ 	drm_plane_enable_fb_damage_clips(plane);
+ 
+ 	/* success! finalize initialization */

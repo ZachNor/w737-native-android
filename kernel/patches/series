@@ -26,3 +26,5 @@ layer-c/0201-ufs-qcom-disable-clkgate-and-rpm-autosuspend-on-w737.patch
 layer-c/0202-soundwire-qcom-forbid-runtime-suspend-on-w737.patch
 layer-c/0203-arm64-dts-qcom-w737-add-v2-native-android-dts.patch
 layer-c/0204-android-add-memfd-ashmem-ioctl-shim.patch
+layer-c/0205-drm-msm-dpu-yuv-color-encoding-and-range.patch
+layer-c/0206-usb-typec-gb2-usbc-recover-port0-after-pd-restart.patch
