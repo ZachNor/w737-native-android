@@ -1,0 +1,111 @@
+name: Thirdparty Layer Baseline (manifest only)
+
+# Lists every file of the thirdparty layer in the Actions cache. The list is compared with the images
+# on the PC, reviewed and committed as vendor-thirdparty.manifest; the Vendor Image workflow then
+# refuses every other layer. This workflow builds nothing and makes no vendor.img.
+# It also tries the parts of tools/ci/canonical_vendor.py that need the real GitHub API.
+
+on:
+  push:
+    branches: [phase2a-alpha]
+    paths:
+      - '.github/workflows/thirdparty-baseline.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: thirdparty-baseline-${{ github.ref }}
+  cancel-in-progress: false
+  queue: max
+
+env:
+  CACHE_KEY: w737-vendor-layer-thirdparty-2026-W52-cd1577ec11fb6f04b2c4ab8564911b70decaf64a6564b2e7fd1e248c5e38f235
+
+jobs:
+  manifest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Restore the exact thirdparty layer
+        id: cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: build/vendor-layers/thirdparty
+          key: ${{ env.CACHE_KEY }}
+          fail-on-cache-miss: true
+
+      - name: List every file of the layer
+        env:
+          MATCHED_KEY: ${{ steps.cache.outputs.cache-matched-key }}
+        run: |
+          set -euo pipefail
+          test "$MATCHED_KEY" = "$CACHE_KEY"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends linux-libc-dev
+          input_hash="$(bash tools/phase2a/build-vendor-layer.sh hash thirdparty)"
+          test "$input_hash" = "$(cat build/vendor-layers/thirdparty/.layer-hash)"
+          test "$CACHE_KEY" = "w737-vendor-layer-thirdparty-2026-W52-$input_hash"
+          mkdir -p out/baseline
+          python3 tools/ci/canonical_vendor.py layer-manifest build/vendor-layers/thirdparty >out/baseline/vendor-thirdparty.manifest
+          (cd out/baseline && sha256sum vendor-thirdparty.manifest | tee SHA256SUMS && wc -l vendor-thirdparty.manifest)
+
+      - name: Upload the manifest
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: w737-thirdparty-baseline-${{ github.sha }}
+          path: out/baseline/
+          if-no-files-found: error
+          retention-days: 30
+
+  probe-ledger:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: A ledger tag can be made only once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/canonical_vendor.py ledger-probe
+
+  probe-api:
+    needs: manifest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Download by artifact ID, check the digest, wait for lint
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.manifest.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ needs.manifest.outputs.artifact_digest }}
+        run: |
+          set -euo pipefail
+          cd tools/ci
+          python3 - <<'PY'
+          import os
+          from canonical_vendor import Api, CheckError, Run, check_sums, fetch_artifact
+          run = Run()
+          api = Api(run.repo, os.environ["GH_TOKEN"])
+          fetch_artifact(api, run, os.environ["ARTIFACT_ID"], os.environ["ARTIFACT_DIGEST"], "/tmp/baseline")
+          print(check_sums("/tmp/baseline"))
+          try:
+              fetch_artifact(api, run, os.environ["ARTIFACT_ID"], "0" * 64, "/tmp/other")
+          except CheckError as e:
+              print("wrong digest refused:", e)
+          else:
+              raise SystemExit("a wrong digest was accepted")
+          PY
+          python3 canonical_vendor.py wait-lint
