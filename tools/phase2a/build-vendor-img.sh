@@ -50,7 +50,7 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_playback_
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_output_route_test.cpp" -o "$WORK/host-output-route-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread "$DEV_DIR/hardware/audio/w737_capture_test.cpp" -o "$WORK/host-capture-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/health/w737_health_test.cpp" -o "$WORK/host-health-test"
-# The AOSP Codec2 headers need Clang. They take addresses of members of null objects, hence no-sanitize=null.
+# The AOSP Codec2 headers need Clang. They take addresses of members of null objects, which null and object-size report.
 HOST_CLANG="$(command -v clang++-18 || command -v clang++ || true)"
 [ -n "$HOST_CLANG" ] || die "clang++ not found (needed for the Codec2 host test)"
 for sanitizer in address,undefined thread; do
@@ -59,7 +59,7 @@ for sanitizer in address,undefined thread; do
 	g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize="$sanitizer" -fno-sanitize-recover=all \
 		"$DEV_DIR/hardware/sensors/w737_sensors_test.cpp" -o "$WORK/host-sensors-test-${sanitizer%%,*}"
 	"$HOST_CLANG" -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread \
-		-fsanitize="$sanitizer" -fno-sanitize-recover=all -fno-sanitize=null \
+		-fsanitize="$sanitizer" -fno-sanitize-recover=all -fno-sanitize=null,object-size \
 		-isystem "$DEV_DIR/hardware/codec2/aosp_c2_headers" \
 		"$DEV_DIR/hardware/codec2/w737_codec2_test.cpp" -o "$WORK/host-codec2-test-${sanitizer%%,*}"
 done
