@@ -186,6 +186,7 @@ inline ResolvedLayout compute_layout(int32_t width, int32_t height, int32_t laye
     // heights to 16 satisfies Freedreno and keeps GPU over-fetch inside the plane.
     const uint32_t aligned_h = align_up_u32(h, 16u);
     const uint64_t lc = static_cast<uint64_t>(layer_count);
+    uint64_t layer_bytes = 0;  // a format may ask for more than its planes need
 
     switch (eff) {
         case PixelFormat::RGBA_8888:
@@ -304,17 +305,22 @@ inline ResolvedLayout compute_layout(int32_t width, int32_t height, int32_t laye
             out.num_planes = 3;
             const uint32_t y_stride = align_up_u32(w, 128u);
             const uint32_t c_stride = align_up_u32(y_stride / 2u, 16u);
-            const uint32_t y_height = align_up_u32(h, 16u);
-            const uint32_t c_height = align_up_u32((h + 1u) / 2u, 8u);
+            const uint32_t c_height = (h + 1u) / 2u;
+            // Android defines where the planes are (PixelFormat::YV12): Cr right after stride * height, then Cb.
+            // Software decoders write there after lock() without asking for the offsets, so no rows may be
+            // added between the planes.
             out.strides[0] = y_stride;
             out.offsets[0] = 0;
-            out.plane_sizes[0] = y_stride * y_height;
+            out.plane_sizes[0] = y_stride * h;
             out.strides[1] = c_stride;
             out.offsets[1] = out.plane_sizes[0];
             out.plane_sizes[1] = c_stride * c_height;
             out.strides[2] = c_stride;
             out.offsets[2] = out.offsets[1] + out.plane_sizes[1];
             out.plane_sizes[2] = out.plane_sizes[1];
+            // Freedreno wants the rows of every plane padded to 4 inside the buffer. The padding goes to the end.
+            layer_bytes = static_cast<uint64_t>(y_stride) * aligned_h +
+                          2ull * c_stride * align_up_u32(c_height, 8u);
             out.pixel_stride = y_stride;
             out.supported = true;
             break;
@@ -350,7 +356,6 @@ inline ResolvedLayout compute_layout(int32_t width, int32_t height, int32_t laye
             return out;
     }
 
-    uint64_t layer_bytes = 0;
     for (uint32_t i = 0; i < out.num_planes; ++i) {
         layer_bytes = std::max(layer_bytes,
                                static_cast<uint64_t>(out.offsets[i]) + out.plane_sizes[i]);

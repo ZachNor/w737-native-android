@@ -175,6 +175,47 @@ inline std::vector<BufferRequest> Requests() {
     return r;
 }
 
+// The planes of YV12 must be where Android defines them, for every height: clients that lock() the buffer
+// compute the offsets themselves. And Mesa must be able to import each plane.
+inline void CheckYv12Layouts() {
+    const auto check = [](uint32_t w, uint32_t h) {
+        const ResolvedLayout l = compute_layout(static_cast<int32_t>(w), static_cast<int32_t>(h), 1,
+                                                PixelFormat::YV12, kCpuUsage, 0);
+        const uint64_t stride = l.pixel_stride;
+        const uint64_t c_stride = align_up_u64(stride / 2, 16);
+        const uint64_t cr = stride * h;
+        const uint64_t cb = cr + c_stride * (h / 2);
+        bool ok = l.supported && l.num_planes == 3 && l.drm_format == kDrmFormatYvu420 && stride >= w;
+        ok &= l.strides[0] == stride && l.strides[1] == c_stride && l.strides[2] == c_stride;
+        ok &= l.offsets[0] == 0 && l.offsets[1] == cr && l.offsets[2] == cb;
+        ok &= l.plane_sizes[0] == cr && l.plane_sizes[1] == c_stride * (h / 2) && l.plane_sizes[2] == l.plane_sizes[1];
+        for (uint32_t p = 0; p < 3; ++p) {
+            ok &= l.offsets[p] % 64 == 0 && l.strides[p] % 64 == 0;
+            // fdl6_layout(): the size of an import is its offset plus its rows, rounded up to 4.
+            const uint64_t rows = align_up_u64(p == 0 ? h : h / 2, 4);
+            ok &= l.offsets[p] + l.strides[p] * rows <= l.total_alloc_size;
+        }
+        // The size from when the heights of the planes were rounded up to 16 and 8, plus the guard page
+        const uint64_t padded = stride * align_up_u64(h, 16) + 2 * c_stride * align_up_u64(h / 2, 8);
+        ok &= l.meta_offset == align_up_u64(padded, 4096) && l.total_alloc_size == l.meta_offset + 4096ull;
+        return ok;
+    };
+    for (const uint32_t w : {480u, 576u, 720u, 1080u, 3074u}) {
+        for (const uint32_t h : {34u, 852u, 854u, 1018u, 1278u}) {
+            if (!W737_EXPECT(check(w, h))) std::fprintf(stderr, "[GRALLOC]   YV12 %ux%u\n", w, h);
+        }
+    }
+    const ResolvedLayout l = compute_layout(480, 854, 1, PixelFormat::YV12, kCpuUsage, 0);
+    W737_EXPECT(l.offsets[1] == 437248 && l.offsets[2] == 546560);
+
+    // The width counts only through the stride, a multiple of 128: its smallest and largest even width will do.
+    uint32_t wrong = 0;
+    for (uint32_t stride = 128; stride <= 4096; stride += 128) {
+        for (uint32_t h = 2; h <= 4096; h += 2) wrong += (check(stride - 126, h) ? 0 : 1) + (check(stride, h) ? 0 : 1);
+    }
+    W737_EXPECT(wrong == 0);
+}
+
 // The sizes of the DMA-BUF must be those from before the metadata moved out of it.
 inline void CheckLayouts() {
     for (const BufferRequest& req : Requests()) {
@@ -444,6 +485,7 @@ inline bool Run(const AIMapper& m, const AllocateFn& allocate, int iterations, b
     const int failures_before = g_failures;
     const std::vector<BufferRequest> requests = Requests();
     CheckLayouts();
+    CheckYv12Layouts();
     RoundTrip(m, allocate, requests[0], 0, real_heap);  // whatever is opened once stays open
     const int fds = OpenFdCount();
     const int maps = BufferMapCount();

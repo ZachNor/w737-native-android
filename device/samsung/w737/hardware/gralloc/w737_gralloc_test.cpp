@@ -387,6 +387,70 @@ void TestThreads(const AIMapper& m) {
     W737_EXPECT(errors == 0);
 }
 
+// A software decoder writes YV12 where Android defines the planes; the GPU driver, the display and Codec2 must
+// find them there.
+void TestYv12Planes(const AIMapper& m) {
+    const hw_module_t* module = nullptr;
+    if (!W737_EXPECT(hw_get_module("gralloc", &module) == 0 && module != nullptr)) return;
+    const auto* gralloc = reinterpret_cast<const gralloc_module_t*>(module);
+    const int fds = OpenFdCount();
+    for (const int height : {852, 854, 1018, 1278, 1280}) {
+        BufferRequest req = Requests()[5];
+        req.width = 480;
+        req.height = height;
+        NativeHandle nh{};
+        if (!W737_EXPECT(Allocate(req, &nh))) return;
+        const RawHandle raw(nh);
+        buffer_handle_t buffer = nullptr;
+        if (!W737_EXPECT(m.v5.importBuffer(raw.get(), &buffer) == AIMAPPER_ERROR_NONE)) return;
+
+        // The writer knows the stride and the height only.
+        const size_t rows = static_cast<size_t>(height);
+        const size_t stride = layout_of(req).pixel_stride;
+        const size_t c_stride = (stride / 2 + 15) / 16 * 16;
+        const auto value = [](int plane, size_t row) {
+            return static_cast<uint8_t>(row % 83 + 85 * static_cast<size_t>(plane));
+        };
+        uint8_t* px = Lock(m, buffer, req);
+        if (!W737_EXPECT(px != nullptr)) return;
+        uint8_t* out = px;
+        for (size_t y = 0; y < rows; ++y, out += stride) std::memset(out, value(0, y), stride);
+        for (int plane = 1; plane <= 2; ++plane) {
+            for (size_t y = 0; y < rows / 2; ++y, out += c_stride) std::memset(out, value(plane, y), c_stride);
+        }
+        W737_EXPECT(Unlock(m, buffer));
+
+        CrosGralloc0BufferInfo info{};
+        W737_EXPECT(gralloc->perform(gralloc, 4, raw.get(), &info) == 0 && info.drm_fourcc == kDrmFormatYvu420);
+        uint8_t data[2048];
+        const int32_t n = m.v5.getStandardMetadata(buffer, static_cast<int64_t>(StandardMetadataType::PLANE_LAYOUTS),
+                                                   data, sizeof(data));
+        if (!W737_EXPECT(n > 0 && n <= static_cast<int32_t>(sizeof(data)))) return;
+        const auto planes =
+                StandardMetadata<StandardMetadataType::PLANE_LAYOUTS>::value::decode(data, static_cast<size_t>(n));
+        if (!W737_EXPECT(planes.has_value() && planes->size() == 3)) return;
+
+        px = Lock(m, buffer, req);
+        if (!W737_EXPECT(px != nullptr)) return;
+        for (int plane = 0; plane < 3; ++plane) {
+            const auto& p = (*planes)[static_cast<size_t>(plane)];
+            W737_EXPECT(p.offsetInBytes == info.offset[plane] && p.strideInBytes == info.stride[plane]);
+            const size_t plane_rows = plane == 0 ? rows : rows / 2;
+            const size_t width = plane == 0 ? 480 : 240;
+            size_t wrong = 0;
+            for (size_t y = 0; y < plane_rows; ++y) {
+                const uint8_t* row = px + info.offset[plane] + y * static_cast<size_t>(info.stride[plane]);
+                wrong += row[0] != value(plane, y) || row[width - 1] != value(plane, y);
+            }
+            if (!W737_EXPECT(wrong == 0)) {
+                std::fprintf(stderr, "[GRALLOC]   YV12 480x%d plane %d: %zu rows wrong\n", height, plane, wrong);
+            }
+        }
+        W737_EXPECT(Unlock(m, buffer) && m.v5.freeBuffer(buffer) == AIMAPPER_ERROR_NONE);
+    }
+    W737_EXPECT(OpenFdCount() == fds && BufferMapCount() == 0);
+    std::printf("[GRALLOC] YV12 planes: written as Android defines them, read through libhardware and the mapper\n");
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -407,6 +471,7 @@ int main(int argc, char** argv) {
     TestOtherProcess(*mapper);
     selftest::Run(*mapper, Allocate, iterations, real_heap);
     TestColorInfo(*mapper);
+    TestYv12Planes(*mapper);
 #ifdef W737_FAULTS
     TestFaults(*mapper);
 #endif
