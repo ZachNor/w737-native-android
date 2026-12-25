@@ -52,6 +52,8 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread "$DEV_DIR/hardware/audio/w737_
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/health/w737_health_test.cpp" -o "$WORK/host-health-test"
 g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
 	"$DEV_DIR/hardware/wifi/w737_wifi_test.cpp" -o "$WORK/host-wifi-test"
+g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+	"$DEV_DIR/hardware/power/w737_sleep_test.cpp" -o "$WORK/host-sleep-test"
 g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
 	"$DEV_DIR/hardware/input/w737_double_tap_test.cpp" -o "$WORK/host-double-tap-test"
 # The AOSP Codec2 headers need Clang. They take addresses of members of null objects, which null and object-size report.
@@ -78,6 +80,7 @@ done
 "$WORK/host-health-test"
 "$WORK/host-double-tap-test"
 "$WORK/host-wifi-test"
+"$WORK/host-sleep-test"
 "$WORK/host-bluetooth-test-address" 5
 "$WORK/host-bt-session-test-address"
 "$WORK/host-sensors-test-address"
@@ -114,6 +117,7 @@ for bin64 in \
 	"$STAGE/bin/hw/android.hardware.graphics.allocator-service.w737" \
 	"$STAGE/bin/hw/w737-camera-vcm-ctl" \
 	"$STAGE/bin/hw/w737-dt2w-service" \
+	"$STAGE/bin/hw/w737-sleep-service" \
 	"$STAGE/lib64/hw/mapper.w737.so" \
 	"$STAGE/lib64/libminigbm_gralloc_w737_fix.so" \
 	"$STAGE/lib64/libdrm.so" \
@@ -307,6 +311,7 @@ install -m 0644 "$DEV_DIR/etc/init/w737-allocator.rc" "$STAGE/etc/init/w737-allo
 install -m 0644 "$DEV_DIR/etc/init/w737-bluetooth.rc" "$STAGE/etc/init/w737-bluetooth.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-dt2w.rc" "$STAGE/etc/init/w737-dt2w.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-wifi.rc" "$STAGE/etc/init/w737-wifi.rc"
+install -m 0644 "$DEV_DIR/etc/init/w737-sleep.rc" "$STAGE/etc/init/w737-sleep.rc"
 install -m 0755 "$DEV_DIR/bin/w737-boot-tune.sh" "$STAGE/bin/w737-boot-tune.sh"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest.xml" "$STAGE/etc/vintf/manifest.xml"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-keymint.xml" "$STAGE/etc/vintf/manifest/w737-keymint.xml"
@@ -568,6 +573,18 @@ vwifi_rc = (stage / "etc/init/w737-wifi.rc").read_text(encoding="utf-8")
 for req in ("interface aidl android.hardware.wifi.IWifi/default", "user wifi", "capabilities NET_ADMIN"):
     assert req in vwifi_rc, f"Missing '{req}' in w737-wifi.rc"
 print("  [WIFI HAL OK] IWifi V3 binary, init service and VINTF entry agree")
+
+# The lock must be taken at boot and carry the same name everywhere, or the tablet sleeps when it must not
+sleep_lock = "w737_no_deep_suspend"
+sleep_rc = (stage / "etc/init/w737-sleep.rc").read_text(encoding="utf-8")
+for req in ("capabilities BLOCK_SUSPEND WAKE_ALARM", "group system wakelock",
+            f"onrestart write /sys/power/wake_lock {sleep_lock}"):
+    assert req in sleep_rc, f"Missing '{req}' in w737-sleep.rc"
+assert f"write /sys/power/wake_lock {sleep_lock}" in (
+    stage / "etc/init/init.w737.rc"
+).read_text(encoding="utf-8"), "init.w737.rc must take the wake lock at boot"
+assert sleep_lock.encode() in (stage / "bin/hw/w737-sleep-service").read_bytes()
+print("  [SLEEP OK] wake lock at boot, policy service and init entry agree")
 
 bt = ET.parse(stage / "etc/vintf/manifest/w737-bluetooth.xml").getroot().findall("hal")
 assert len(bt) == 1 and bt[0].get("format") == "aidl", "w737-bluetooth.xml must declare one AIDL HAL"

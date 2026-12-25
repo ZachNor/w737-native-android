@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: Apache-2.0
+// Holds the kernel wake lock w737_no_deep_suspend and lets go of it when w737_sleep_policy.h allows deep sleep. Android
+// then suspends by itself as soon as nobody else holds a wake lock (music, downloads, alarms do). init takes the same
+// lock at boot, so without this service the tablet never sleeps deeply.
+//
+// The light HAL writes bl_power, which inotify reports; chargers come as uevents of the kernel. The timer also runs, and
+// wakes the machine, during deep sleep. Log: logcat -s w737_sleep
+#include <android/log.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/epoll.h>
+#include <sys/inotify.h>
+#include <sys/system_properties.h>
+#include <sys/timerfd.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+#include "../health/w737_health_monitor.h"
+#include "w737_sleep_policy.h"
+
+#define LOG(level, ...) __android_log_print(ANDROID_LOG_##level, "w737_sleep", __VA_ARGS__)
+
+namespace {
+
+constexpr const char* kBacklightPower = "/sys/class/backlight/w737_bl/bl_power";  // 0 = on, 4 = off
+constexpr const char* kPowerSupplies = "/sys/class/power_supply";
+constexpr char kLockName[] = "w737_no_deep_suspend";
+
+int64_t now_ms() {
+    timespec ts{};
+    clock_gettime(CLOCK_BOOTTIME, &ts);
+    return static_cast<int64_t>(ts.tv_sec) * 1000 + ts.tv_nsec / 1'000'000;
+}
+
+bool write_lock(const char* file) {
+    const int fd = open(file, O_WRONLY | O_CLOEXEC);
+    const bool ok = fd >= 0 && write(fd, kLockName, strlen(kLockName)) == static_cast<ssize_t>(strlen(kLockName));
+    if (!ok) LOG(ERROR, "%s: %s", file, strerror(errno));
+    if (fd >= 0) close(fd);
+    return ok;
+}
+bool stay_awake() { return write_lock("/sys/power/wake_lock"); }
+bool allow_sleep() { return write_lock("/sys/power/wake_unlock"); }
+
+[[noreturn]] void disabled(const char* why) {
+    stay_awake();
+    LOG(WARN, "%s: deep sleep stays off", why);
+    for (;;) pause();  // init would start us again and again
+}
+
+std::string property(const char* name) {
+    char value[PROP_VALUE_MAX] = {};
+    __system_property_get(name, value);
+    return value;
+}
+
+// Tests can shorten the times; anything out of range means the normal one
+int64_t seconds_property(const char* name, int64_t min_s, int64_t normal_ms) {
+    const long value = strtol(property(name).c_str(), nullptr, 10);
+    return value >= min_s && value * 1000 <= normal_ms ? value * 1000 : normal_ms;
+}
+
+bool screen_is_on(int fd) {
+    char text[16]{};
+    return pread(fd, text, sizeof(text) - 1, 0) <= 0 || atoi(text) == 0;
+}
+
+bool watch(int epoll, int fd) {
+    epoll_event event{};
+    // EPOLLWAKEUP: no sleep between the event and our answer to it
+    event.events = EPOLLIN | EPOLLWAKEUP;
+    event.data.fd = fd;
+    return epoll_ctl(epoll, EPOLL_CTL_ADD, fd, &event) == 0;
+}
+
+bool drain(int fd) {
+    char buffer[4096];
+    bool any = false;
+    while (read(fd, buffer, sizeof(buffer)) > 0) any = true;
+    return any;
+}
+
+}  // namespace
+
+int main() {
+    if (!stay_awake()) return 1;
+    if (property("persist.vendor.w737.autosleep") == "0") disabled("switched off by persist.vendor.w737.autosleep");
+
+    const int backlight = open(kBacklightPower, O_RDONLY | O_CLOEXEC);
+    if (backlight < 0) disabled("no backlight");
+    const int screen_events = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+    if (screen_events < 0 || inotify_add_watch(screen_events, kBacklightPower, IN_MODIFY) < 0) disabled("no inotify");
+    const int power_events = w737::open_uevent_socket();
+    if (power_events < 0) disabled("no uevents");
+    const int timer = timerfd_create(CLOCK_BOOTTIME_ALARM, TFD_CLOEXEC | TFD_NONBLOCK);
+    if (timer < 0) disabled("no alarm timer");
+    const int epoll = epoll_create1(EPOLL_CLOEXEC);
+    if (epoll < 0 || !watch(epoll, screen_events) || !watch(epoll, power_events) || !watch(epoll, timer)) {
+        disabled("no epoll");
+    }
+
+    const int64_t delay = seconds_property("debug.w737.sleep_delay_s", 10, w737::SleepPolicy::kDelayMs);
+    const int64_t check = seconds_property("debug.w737.sleep_check_s", 20, w737::SleepPolicy::kCheckEveryMs);
+    w737::SleepPolicy policy(delay, check);
+    LOG(INFO, "ready: deep sleep %d s after screen off on battery, charger check every %d s",
+        static_cast<int>(delay / 1000), static_cast<int>(check / 1000));
+
+    bool sleeping_allowed = false;
+    bool touched = false;
+    std::string last_state;
+    for (;;) {
+        const bool screen_on = screen_is_on(backlight);
+        const w737::Power power = w737::read_power(kPowerSupplies);
+        policy.update(screen_on, power, touched, now_ms());
+        touched = false;
+
+        const std::string state = std::string("screen ") + (screen_on ? "on" : "off") + ", " + w737::to_string(power);
+        if (state != last_state) LOG(INFO, "%s", state.c_str());
+        last_state = state;
+        if (policy.may_sleep() != sleeping_allowed) {
+            const bool allow = policy.may_sleep();
+            LOG(INFO, "%s", allow ? "deep sleep allowed" : policy.checking() ? "awake to look for a charger" : "awake");
+            // If the lock cannot be taken back, the state stays as it is and the next round tries again
+            if (allow ? allow_sleep() : stay_awake()) sleeping_allowed = allow;
+        }
+
+        itimerspec when{};
+        if (const int64_t at = policy.next_update(); at >= 0) {
+            when.it_value.tv_sec = static_cast<time_t>(at / 1000);
+            when.it_value.tv_nsec = static_cast<long>(at % 1000) * 1'000'000;
+        }
+        if (timerfd_settime(timer, TFD_TIMER_ABSTIME, &when, nullptr) != 0) disabled("timer");
+
+        epoll_event events[3];
+        const int n = epoll_wait(epoll, events, 3, -1);
+        if (n < 0 && errno != EINTR) disabled("epoll");
+        for (int i = 0; i < n; ++i) {
+            const int fd = events[i].data.fd;
+            if (fd == power_events) {
+                w737::read_power_supply_events(fd);
+            } else if (drain(fd) && fd == screen_events) {
+                touched = true;
+            }
+        }
+    }
+}

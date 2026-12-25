@@ -1,0 +1,20 @@
+# Deep sleep (s2idle) 10 min after the screen went off, only on battery. init.w737.rc takes the wake lock
+# w737_no_deep_suspend at boot, this service lets go of it.
+# To switch it off:      setprop persist.vendor.w737.autosleep 0
+# Shorter times, tests:  setprop debug.w737.sleep_delay_s 20, debug.w737.sleep_check_s 30
+service vendor.w737-sleep /vendor/bin/hw/w737-sleep-service
+    class late_start
+    user system
+    group system wakelock
+    capabilities BLOCK_SUSPEND WAKE_ALARM
+    onrestart write /sys/power/wake_lock w737_no_deep_suspend
+    seclabel u:r:vendor_init:s0
+
+on property:persist.vendor.w737.autosleep=* && property:sys.boot_completed=1
+    restart vendor.w737-sleep
+
+on property:debug.w737.sleep_delay_s=* && property:sys.boot_completed=1
+    restart vendor.w737-sleep
+
+on property:debug.w737.sleep_check_s=* && property:sys.boot_completed=1
+    restart vendor.w737-sleep
