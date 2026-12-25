@@ -12,6 +12,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -223,7 +224,6 @@ inline void TestInterface() {
         CHECK(failures.size() == 1 && failures[0].reason == ConfigFailure::kReadOnly);
         CHECK(ConfigOne(i, C2SecureModeTuning(C2Config::SM_UNPROTECTED)) == kC2BadIndex);
         CHECK(ConfigOne(i, C2StreamFrameRateInfo::output(0u, 59.94f)) == kC2Ok);
-        CHECK(ConfigOne(i, C2StreamFrameRateInfo::output(0u, 1000.f)) == kC2BadValue);
         CHECK(QueryOne<float>(i, C2StreamFrameRateInfo::output::PARAM_TYPE) == 59.94f);
 
         // Size, and what follows from it.
@@ -298,6 +298,7 @@ inline void TestSurfaceRequest() {
         AppendParam(&request, C2StreamMaxPictureSizeTuning::output(0u, 1280u, 720u));
         AppendParam(&request, C2StreamMaxBufferSizeInfo::input(0u, 345600u));
         AppendParam(&request, C2StreamFrameRateInfo::output(0u, 23.932404f));
+        AppendParam(&request, C2OperatingRateTuning(32767.f));
         AppendParam(&request, C2RealTimePriorityTuning(0));
         AppendParam(&request, C2StreamColorAspectsTuning::output(0u, C2Color::RANGE_LIMITED, C2Color::PRIMARIES_BT709,
                                                                  C2Color::TRANSFER_170M, C2Color::MATRIX_BT709));
@@ -306,6 +307,64 @@ inline void TestSurfaceRequest() {
         std::vector<ConfigFailure> failures;
         CHECK(i.Config(request, &out, &failures) == kC2Ok && failures.empty() && out.size() == request.size());
         CHECK(i.PictureSize() == std::make_pair(1280u, 720u));
+    }
+}
+
+// Hints with strange values must not make configure() fail. Real limits of the hardware still do.
+inline void TestHints() {
+    constexpr float kInf = std::numeric_limits<float>::infinity();
+    constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
+    const auto accept = [](W737C2Interface& i, const C2Param& p) {
+        std::vector<ConfigFailure> failures;
+        CHECK(ConfigOne(i, p, &failures) == kC2Ok && failures.empty());
+    };
+    for (const CodecInfo& codec : kCodecs) {
+        W737C2Interface i(codec);
+        const std::pair<float, float> operating[] = {{32767.f, 1000.f}, {1000.f, 1000.f}, {120.f, 120.f}, {0.f, 0.f},
+                                                     {-1.f, 0.f},       {kInf, 0.f},      {-kInf, 0.f},   {kNan, 0.f}};
+        for (const auto& [asked, used] : operating) {
+            accept(i, C2OperatingRateTuning(asked));
+            CHECK(QueryOne<float>(i, C2OperatingRateTuning::PARAM_TYPE) == used);
+        }
+        const std::pair<float, float> frame[] = {
+                {1000.f, 240.f}, {23.976f, 23.976f}, {-1.f, 0.f}, {kInf, 0.f}, {kNan, 0.f}};
+        for (const auto& [asked, used] : frame) {
+            accept(i, C2StreamFrameRateInfo::output(0u, asked));
+            CHECK(QueryOne<float>(i, C2StreamFrameRateInfo::output::PARAM_TYPE) == used);
+        }
+        for (const int32_t priority : {INT32_MIN, -1, 0, 1, INT32_MAX}) {
+            accept(i, C2RealTimePriorityTuning(priority));
+            CHECK(QueryOne<int32_t>(i, C2RealTimePriorityTuning::PARAM_TYPE) == priority);
+        }
+
+        // A colour that does not exist counts as unspecified; the other fields are kept.
+        constexpr uint32_t kColor = C2StreamColorAspectsInfo::output::PARAM_TYPE;
+        accept(i, C2StreamPictureSizeInfo::output(0u, 1280u, 720u));
+        accept(i, C2StreamColorAspectsTuning::output(0u, static_cast<C2Color::range_t>(1000),
+                                                     C2Color::PRIMARIES_BT2020, static_cast<C2Color::transfer_t>(1000),
+                                                     static_cast<C2Color::matrix_t>(UINT32_MAX)));
+        CHECK(QueryOne<uint32_t>(i, C2StreamColorAspectsTuning::output::PARAM_TYPE, 0) == C2Color::RANGE_UNSPECIFIED);
+        CHECK(QueryOne<uint32_t>(i, kColor, 0) == C2Color::RANGE_LIMITED);
+        CHECK(QueryOne<uint32_t>(i, kColor, 4) == C2Color::PRIMARIES_BT2020);
+        CHECK(QueryOne<uint32_t>(i, kColor, 8) == C2Color::TRANSFER_170M);
+        CHECK(QueryOne<uint32_t>(i, kColor, 12) == C2Color::MATRIX_BT709);
+        accept(i, C2StreamColorAspectsInfo::input(0u, C2Color::RANGE_FULL, static_cast<C2Color::primaries_t>(1000),
+                                                  C2Color::TRANSFER_UNSPECIFIED, C2Color::MATRIX_UNSPECIFIED));
+        CHECK(QueryOne<uint32_t>(i, kColor, 0) == C2Color::RANGE_FULL);
+        CHECK(QueryOne<uint32_t>(i, kColor, 4) == C2Color::PRIMARIES_BT2020);
+
+        CHECK(ConfigOne(i, C2StreamPictureSizeInfo::output(0u, 94u, 720u)) == kC2BadValue);
+        CHECK(ConfigOne(i, C2StreamPictureSizeInfo::output(0u, 1280u, 4098u)) == kC2BadValue);
+        CHECK(ConfigOne(i, C2StreamPixelFormatInfo::output(0u, 0x36u)) == kC2BadValue);
+        C2StreamProfileLevelInfo::input pl(0u);
+        const uint32_t level = QueryOne<uint32_t>(i, pl.index(), 4);
+        for (const C2Config::profile_t profile : {C2Config::PROFILE_AVC_HIGH_10, C2Config::PROFILE_HEVC_MAIN_10,
+                                                  C2Config::PROFILE_VP9_1, C2Config::PROFILE_VP9_2,
+                                                  C2Config::PROFILE_VP9_3}) {
+            pl.profile = profile;
+            pl.level = static_cast<C2Config::level_t>(level);
+            CHECK(ConfigOne(i, pl) == kC2BadValue);
+        }
     }
 }
 
@@ -1060,6 +1119,7 @@ inline void RunCodec2(const LogFn& log) {
     TestParams();
     TestInterface();
     TestSurfaceRequest();
+    TestHints();
     TestRefusalLog();
     log("Codec2 parameters: ok");
     TestSurface();

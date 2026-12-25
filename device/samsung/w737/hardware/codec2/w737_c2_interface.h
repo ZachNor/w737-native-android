@@ -5,6 +5,7 @@
 #include <linux/videodev2.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -283,6 +284,7 @@ private:
         uint32_t offset;
         uint32_t size;
         FieldValues values;
+        bool hint = false;  // Venus does not depend on it: a value out of range is replaced, not refused
     };
     struct Entry {
         ParamInfo info;
@@ -324,15 +326,16 @@ private:
         Add(name, attributes, *p);
     }
     static Field Value32(FieldValues v) { return {kParamHeaderSize, 4, std::move(v)}; }
+    static Field Hint32(FieldValues v) { return {kParamHeaderSize, 4, std::move(v), true}; }
     static std::vector<Field> SizeFields() {
         const FieldValues v = RangeOf<uint32_t>(kMinDimension, kMaxDimension, 2);
         return {{8, 4, v}, {12, 4, v}};
     }
     static std::vector<Field> ColorFields() {
-        return {{8, 4, RangeOf<uint32_t>(0, C2Color::RANGE_OTHER, 1)},
-                {12, 4, RangeOf<uint32_t>(0, C2Color::PRIMARIES_OTHER, 1)},
-                {16, 4, RangeOf<uint32_t>(0, C2Color::TRANSFER_OTHER, 1)},
-                {20, 4, RangeOf<uint32_t>(0, C2Color::MATRIX_OTHER, 1)}};
+        return {{8, 4, RangeOf<uint32_t>(0, C2Color::RANGE_OTHER, 1), true},
+                {12, 4, RangeOf<uint32_t>(0, C2Color::PRIMARIES_OTHER, 1), true},
+                {16, 4, RangeOf<uint32_t>(0, C2Color::TRANSFER_OTHER, 1), true},
+                {20, 4, RangeOf<uint32_t>(0, C2Color::MATRIX_OTHER, 1), true}};
     }
 
     void Build() {
@@ -382,9 +385,10 @@ private:
             {Value32(RangeOf<uint32_t>(kMinInputSize, kMaxInputSize, 1))}, {kMaxSizeIndex});
         AddProfiles();
         Add(C2_PARAMKEY_FRAME_RATE, kWritable, C2StreamFrameRateInfo::output(0u, 30.f),
-            {Value32(RangeOf<float>(0.f, 240.f, 0.f))});
+            {Hint32(RangeOf<float>(0.f, 240.f, 0.f))});
+        // Apps ask for 32767 (Short.MAX_VALUE) to mean "as fast as possible".
         Add(C2_PARAMKEY_OPERATING_RATE, kWritable, C2OperatingRateTuning(0.f),
-            {Value32(RangeOf<float>(0.f, 1000.f, 0.f))});
+            {Hint32(RangeOf<float>(0.f, 1000.f, 0.f))});
         Add(C2_PARAMKEY_PRIORITY, kWritable, C2RealTimePriorityTuning(0));
         Add(C2_PARAMKEY_PIXEL_ASPECT_RATIO, kWritable, C2StreamPixelAspectRatioInfo::output(0u, 1u, 1u));
         const std::unique_ptr<C2SubscribedParamIndicesTuning> none = C2SubscribedParamIndicesTuning::AllocUnique(0u);
@@ -475,6 +479,19 @@ private:
         return i >= f.values.min && i <= f.values.max && (i - f.values.min) % f.values.step == 0;
     }
 
+    // Instead of a hint that is not allowed: the maximum for a rate that is too high, else 0 (no rate, or an
+    // unspecified colour, for which UpdateColor() finds a value).
+    static uint32_t ReplaceHint(const Field& f, const uint8_t* param) {
+        if (f.values.step != 0) return 0;
+        float x = 0, max = 0;
+        std::memcpy(&x, param + f.offset, sizeof(x));
+        std::memcpy(&max, &f.values.max, sizeof(max));
+        const float v = std::isfinite(x) && x > max ? max : 0.f;
+        uint32_t bits = 0;
+        std::memcpy(&bits, &v, sizeof(bits));
+        return bits;
+    }
+
     void Set(Entry& e, const ParamView& p, std::vector<ConfigFailure>* failures) {
         const uint32_t index = e.info.index;
         if (!e.any_size && p.size != e.value.size()) {
@@ -496,6 +513,11 @@ private:
         Blob value(p.data, p.data + p.size);
         for (const Field& f : e.fields) {  // a bad field keeps its old value, the others are taken
             if (Allowed(f, p.data)) continue;
+            if (f.hint) {
+                const uint32_t replacement = ReplaceHint(f, p.data);
+                std::memcpy(value.data() + f.offset, &replacement, sizeof(replacement));
+                continue;
+            }
             std::memcpy(value.data() + f.offset, e.value.data() + f.offset, f.size);
             AddFailure(failures, ConfigFailure::kBadValue, index, f.offset, f.size);
             failures->back().supported.push_back(f.values);
