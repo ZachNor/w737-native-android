@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # stage-vendor-img.sh - Replace android/vendor.img on W737_A16. Runs as root on the tablet's Debian v1.
 #
-# Started only by install_candidate.py --apply. It never formats, never writes /boot/efi, never sets the
-# GRUB one-shot and never reboots. Every disk is found by HCTL 0:0:0:0 and label, not by /dev/sdX.
+# It never formats, never writes /boot/efi, never sets the GRUB one-shot and never reboots. Every disk is
+# found by HCTL 0:0:0:0 and label, not by /dev/sdX. First copy vendor.img.zst to the tablet with scp.
 #
-# Usage: stage-vendor-img.sh <COMMIT> <SHA256_OF_ZST> <SHA256_OF_VENDOR_IMG> <VENDOR_IMG_ZST>
+# Usage: ssh w737 sudo bash -s -- <COMMIT> <SHA256_OF_ZST> <SHA256_OF_VENDOR_IMG> <VENDOR_IMG_ZST> \
+#            <tools/install/stage-vendor-img.sh
 
 set -euo pipefail
 export LC_ALL=C
@@ -80,8 +81,8 @@ sync
 # The installed image stays in place until the new one is complete and verified.
 # Until then every exit removes it.
 NEW="$IMG.new"
-zstd -d -q -- "$ZST" -o "$NEW" || die "cannot decompress $ZST; the installed vendor.img is unchanged"
-[ "$(sha256_of "$NEW")" = "$IMG_SHA256" ] || die "the decompressed vendor.img is not the candidate; the installed one is unchanged"
+zstd -d -q -o "$NEW" -- "$ZST" || die "cannot decompress $ZST; the installed vendor.img is unchanged"
+[ "$(sha256_of "$NEW")" = "$IMG_SHA256" ] || die "the decompressed vendor.img has another SHA-256; the installed one is unchanged"
 HEADER="$(dumpe2fs -h "$NEW" 2>/dev/null)" || die "the new vendor.img is not ext4; the installed one is unchanged"
 BLOCK_SIZE_LINE=$'\n''Block size: +4096'$'\n'
 [[ "$HEADER"$'\n' =~ $BLOCK_SIZE_LINE ]] || die "the new vendor.img has no 4096-byte blocks; the installed one is unchanged"

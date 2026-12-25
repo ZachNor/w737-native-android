@@ -1,21 +1,15 @@
 #!/usr/bin/env python3
-"""One commit, one vendor.img: the checks behind .github/workflows/vendor-phase2a.yml.
+"""Checks of the Vendor Image workflow (.github/workflows/vendor-phase2a.yml).
 
-Every check fails closed: an answer that is missing, unclear or not from this run is an error, and
-nothing is built or uploaded as a replacement.
+  fetch              the QEMU job gets the artifact of the build job of the same run, by ID and hash
+  verify-thirdparty  the cached thirdparty layer is the one of vendor-thirdparty.lock, file by file
+  verify-staged      its files are in vendor.img unchanged
+  provenance         vendor-provenance.json: what this vendor.img was made of
 
-Ledger (annotated tags, created through the API, never moved):
-  ci/vendor-claim/<commit>  made before the build; says which run may build this commit
-  ci/vendor-built/<commit>  made after the upload; says which artifact is the canonical one
-Creating a ref is atomic on GitHub, so two runs cannot both get the claim. A tag can still be moved
-or deleted by somebody with write access unless a tag ruleset forbids it. For that reason the guard
-also looks at the artifacts and at the other runs of the commit.
-
-Standard library only. Needs GH_TOKEN and the GITHUB_* variables of a workflow run.
+Standard library only.
 """
 
 import argparse
-import datetime
 import hashlib
 import json
 import os
@@ -23,18 +17,9 @@ import re
 import sys
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 import zipfile
 
-BRANCH = "phase2a-alpha"
-VENDOR_WORKFLOW = "vendor-phase2a.yml"
-LINT_WORKFLOW = "lint.yml"
-CLAIM_TAG = "ci/vendor-claim/"
-BUILT_TAG = "ci/vendor-built/"
-ARTIFACT_PREFIX = "w737-vendor-phase2a-"
-CANDIDATE_PREFIX = "w737-deployment-candidate-"
-LINT_TIMEOUT_S = 600
 LOCK_FILE = "vendor-thirdparty.lock"
 HANDLE_BINARIES = 7
 
@@ -82,9 +67,8 @@ class Api:
         self.base = f"{url}/repos/{repo}/"
         self.token = token
 
-    def request(self, method, path, body=None):
-        data = None if body is None else json.dumps(body).encode()
-        req = urllib.request.Request(self.base + path, data=data, method=method)
+    def request(self, path):
+        req = urllib.request.Request(self.base + path)
         req.add_header("Accept", "application/vnd.github+json")
         req.add_header("X-GitHub-Api-Version", "2022-11-28")
         # Not sent again after a redirect: artifact downloads lead to another host.
@@ -92,10 +76,10 @@ class Api:
         return urllib.request.urlopen(req, timeout=60)
 
     def get(self, path):
-        """The JSON answer, or None for 404. Only reading is repeated after an error."""
+        """The JSON answer, or None for 404."""
         for attempt in range(4):
             try:
-                with self.request("GET", path) as answer:
+                with self.request(path) as answer:
                     return json.load(answer)
             except urllib.error.HTTPError as e:
                 if e.code == 404:
@@ -108,31 +92,10 @@ class Api:
             time.sleep(2**attempt)
         raise CheckError(f"GET {path}: {error}")
 
-    def get_all(self, path, key):
-        """All entries of a list that fits one page. A longer list is an error, not a partial answer."""
-        answer = self.get(path + ("&" if "?" in path else "?") + "per_page=100")
-        require(answer is not None and key in answer, f"GET {path}: no list")
-        require(answer["total_count"] == len(answer[key]), f"GET {path}: incomplete list")
-        return answer[key]
-
-    def post(self, path, body):
-        """(status, answer). Not repeated: after a lost answer the state is unknown."""
-        try:
-            with self.request("POST", path, body) as answer:
-                return answer.status, json.load(answer)
-        except urllib.error.HTTPError as e:
-            return e.code, None
-        except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError) as e:
-            raise CheckError(f"POST {path}: {e}; state unknown") from e
-
-    def delete(self, path):
-        with self.request("DELETE", path) as answer:
-            return answer.status
-
     def download(self, path, target):
         for attempt in range(3):
             try:
-                with self.request("GET", path) as answer, open(target, "wb") as f:
+                with self.request(path) as answer, open(target, "wb") as f:
                     for block in iter(lambda: answer.read(1 << 20), b""):
                         f.write(block)
                 return
@@ -150,78 +113,7 @@ class Run:
         self.sha = env["GITHUB_SHA"]
         self.run_id = int(env["GITHUB_RUN_ID"])
         self.attempt = int(env["GITHUB_RUN_ATTEMPT"])
-        self.event = env["GITHUB_EVENT_NAME"]
-        self.ref = env["GITHUB_REF"]
         require(re.fullmatch(r"[0-9a-f]{40}", self.sha), "GITHUB_SHA is not a commit")
-
-    def require_canonical(self):
-        require(
-            self.event == "push" and self.ref == f"refs/heads/{BRANCH}",
-            f"canonical builds come only from a push to {BRANCH}, not from {self.event} on {self.ref}",
-        )
-
-
-# --- ledger -------------------------------------------------------------------------------------
-
-
-def read_tag(api, name, commit):
-    """The JSON message of an annotated tag on `commit`, or None if there is no such tag."""
-    ref = api.get(f"git/ref/tags/{name}")
-    if ref is None:
-        return None
-    require(isinstance(ref, dict) and ref.get("ref") == f"refs/tags/{name}", f"tag {name}: unexpected answer")
-    require(ref["object"]["type"] == "tag", f"tag {name} was not made by this tool")
-    tag = api.get(f"git/tags/{ref['object']['sha']}")
-    require(tag is not None, f"tag {name}: no tag object")
-    require(tag["object"]["type"] == "commit" and tag["object"]["sha"] == commit, f"tag {name} is on another commit")
-    try:
-        return json.loads(tag["message"])
-    except ValueError as e:
-        raise CheckError(f"tag {name}: no JSON message") from e
-
-
-def create_tag(api, name, commit, record):
-    """True if this call made the tag, False if the name is taken."""
-    message = json.dumps(record, sort_keys=True)
-    status, tag = api.post("git/tags", {"tag": name, "message": message, "object": commit, "type": "commit"})
-    require(status == 201, f"tag object {name}: HTTP {status}")
-    status, _ = api.post("git/refs", {"ref": f"refs/tags/{name}", "sha": tag["sha"]})
-    if status == 422:
-        return False
-    require(status == 201, f"ref {name}: HTTP {status}")
-    require(read_tag(api, name, commit) == record, f"tag {name} reads back differently")
-    return True
-
-
-def claim_record(run):
-    return {"commit": run.sha, "run_id": run.run_id, "run_attempt": run.attempt, "state": "CLAIMED"}
-
-
-def check_history(api, run):
-    """Nothing in the past of this commit may point to another canonical build."""
-    require(run.attempt == 1, "vendor.img is built only in the first attempt of a run; push a new commit")
-    require(read_tag(api, BUILT_TAG + run.sha, run.sha) is None, "this commit already has a BUILT record")
-    name = urllib.parse.quote(ARTIFACT_PREFIX + run.sha)
-    old = api.get_all(f"actions/artifacts?name={name}", "artifacts")  # expired ones are listed too
-    require(not old, f"this commit already has artifact(s) {[a['id'] for a in old]}")
-    runs = api.get_all(f"actions/workflows/{VENDOR_WORKFLOW}/runs?head_sha={run.sha}", "workflow_runs")
-    others = [r["id"] for r in runs if r["id"] != run.run_id]
-    require(not others, f"other Vendor Image run(s) of this commit: {others}")
-
-
-def cmd_claim(api, run, _args):
-    run.require_canonical()
-    check_history(api, run)
-    require(create_tag(api, CLAIM_TAG + run.sha, run.sha, claim_record(run)), "this commit is already claimed")
-    print(f"claimed {run.sha} for run {run.run_id}")
-
-
-def cmd_guard(api, run, _args):
-    run.require_canonical()
-    check_history(api, run)
-    claim = read_tag(api, CLAIM_TAG + run.sha, run.sha)
-    require(claim == claim_record(run), f"the claim is not from this run: {claim}")
-    print(f"guard: run {run.run_id} may build and upload {run.sha}")
 
 
 def check_artifact(api, run, artifact_id, digest):
@@ -235,27 +127,6 @@ def check_artifact(api, run, artifact_id, digest):
     require(artifact["workflow_run"]["head_sha"] == run.sha, f"artifact {artifact_id} is from another commit")
     require(plain_digest(artifact["digest"]) == plain_digest(digest), f"artifact {artifact_id}: other ZIP digest")
     return artifact
-
-
-def cmd_record_built(api, run, args):
-    run.require_canonical()
-    artifact = check_artifact(api, run, args.artifact_id, args.artifact_digest)
-    require(artifact["name"] == ARTIFACT_PREFIX + run.sha, f"unexpected artifact name {artifact['name']}")
-    require(is_sha256(args.vendor_img_sha256), "no SHA-256 of vendor.img")
-    claim = read_tag(api, CLAIM_TAG + run.sha, run.sha)
-    require(claim is not None and claim["run_id"] == run.run_id, "the claim is not from this run")
-    record = {
-        "artifact_digest": plain_digest(args.artifact_digest),
-        "artifact_id": int(args.artifact_id),
-        "commit": run.sha,
-        "run_id": run.run_id,
-        "state": "BUILT",
-        "vendor_img_sha256": args.vendor_img_sha256,
-    }
-    if not create_tag(api, BUILT_TAG + run.sha, run.sha, record):
-        # A repeated ledger job is fine, another record is not.
-        require(read_tag(api, BUILT_TAG + run.sha, run.sha) == record, "another BUILT record exists")
-    print(f"BUILT {json.dumps(record, sort_keys=True)}")
 
 
 # --- artifact -----------------------------------------------------------------------------------
@@ -425,7 +296,6 @@ def cmd_provenance(_api, run, args):
         aidl_hash = f.read().strip()
     provenance = {
         "commit": run.sha,
-        "branch": BRANCH,
         "run_id": run.run_id,
         "run_attempt": run.attempt,
         "vendor_img_sha256": vendor_img,
@@ -450,122 +320,6 @@ def cmd_provenance(_api, run, args):
     print(json.dumps(provenance, indent=2, sort_keys=True))
 
 
-# --- lint and candidate -------------------------------------------------------------------------
-
-
-def newest_lint_run(api, run):
-    """The newest push run of lint.yml for this commit and branch, or None."""
-    workflow = api.get(f"actions/workflows/{LINT_WORKFLOW}")
-    require(workflow is not None and workflow["path"] == f".github/workflows/{LINT_WORKFLOW}", "lint.yml not found")
-    query = urllib.parse.urlencode({"head_sha": run.sha, "event": "push", "branch": BRANCH})
-    runs = api.get_all(f"actions/workflows/{workflow['id']}/runs?{query}", "workflow_runs")
-    valid = [
-        r
-        for r in runs
-        if r["workflow_id"] == workflow["id"]
-        and r["path"].split("@")[0] == workflow["path"]
-        and r["event"] == "push"
-        and r["head_branch"] == BRANCH
-        and r["head_sha"] == run.sha
-        and r["head_repository"]["full_name"] == run.repo
-    ]
-    return max(valid, key=lambda r: r["run_number"], default=None)
-
-
-def wait_for_lint(api, run, timeout=LINT_TIMEOUT_S, clock=time.monotonic, sleep=time.sleep):
-    end = clock() + timeout
-    while True:
-        lint = newest_lint_run(api, run)
-        if lint is not None and lint["status"] == "completed":
-            require(lint["conclusion"] == "success", f"lint run {lint['id']}: {lint['conclusion']}")
-            return lint
-        require(clock() < end, f"no finished lint run for {run.sha} after {timeout} s")
-        sleep(10)
-
-
-def cmd_wait_lint(api, run, _args):
-    lint = wait_for_lint(api, run)
-    print(f"lint: run {lint['id']} success for {run.sha}")
-
-
-def cmd_candidate(api, run, args):
-    run.require_canonical()
-    require(is_sha256(args.vendor_img_sha256), "no SHA-256 of vendor.img")
-    qemu = json.loads(args.qemu_result)
-    require(qemu["result"] == "PASS", "QEMU did not pass")
-    require(qemu["tested_vendor_img_sha256"] == args.vendor_img_sha256, "QEMU tested another vendor.img")
-    require(str(qemu["artifact_id"]) == str(args.artifact_id), "QEMU tested another artifact")
-
-    built = read_tag(api, BUILT_TAG + run.sha, run.sha)
-    require(built is not None and built["state"] == "BUILT", "no BUILT record")
-    require(
-        built["run_id"] == run.run_id
-        and str(built["artifact_id"]) == str(args.artifact_id)
-        and built["artifact_digest"] == plain_digest(args.artifact_digest)
-        and built["vendor_img_sha256"] == args.vendor_img_sha256,
-        f"the BUILT record names another build: {built}",
-    )
-    names = [ARTIFACT_PREFIX + run.sha, CANDIDATE_PREFIX + run.sha]
-    vendor, candidates = (api.get_all(f"actions/artifacts?name={urllib.parse.quote(n)}", "artifacts") for n in names)
-    require([str(a["id"]) for a in vendor] == [str(args.artifact_id)], "not exactly one vendor artifact for this commit")
-    require(not candidates, "this commit already has a deployment candidate")
-
-    fetch_artifact(api, run, args.artifact_id, args.artifact_digest, args.work_dir)
-    check_sums(args.work_dir)
-    provenance = load_provenance(args.work_dir, run)
-    require(provenance["vendor_img_sha256"] == args.vendor_img_sha256, "provenance names another vendor.img")
-    lint = wait_for_lint(api, run)
-
-    candidate = {
-        "schema": 1,
-        "created": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "commit": run.sha,
-        "branch": BRANCH,
-        "vendor_image_run_id": run.run_id,
-        "qemu_run_id": run.run_id,
-        "lint_run_id": lint["id"],
-        "artifact": {
-            "id": int(args.artifact_id),
-            "name": names[0],
-            "zip_sha256": plain_digest(args.artifact_digest),
-            "vendor_img_sha256": args.vendor_img_sha256,
-        },
-        "thirdparty": provenance["thirdparty"],
-        "aidl_layer": provenance["aidl_layer"],
-        "gralloc_handle": provenance["gralloc_handle"],
-        "qemu": qemu,
-        "scope": {
-            "artifact_integrity": "PASS",
-            "host_and_qemu_source_level_tests": "PASS",
-            "packaged_android_runtime": "NOT TESTED",
-            "binder": "NOT TESTED",
-            "surfaceflinger_hwc_gpu": "NOT TESTED",
-        },
-        "limits": [
-            "QEMU mounts this vendor.img and checks its files; the packaged allocator and mapper are not run.",
-            "The gralloc test in QEMU is a static program built from the same sources.",
-            "The initramfs in QEMU is built from this commit; the one on the tablet may differ.",
-            "A candidate may be proposed for deployment. Flashing needs a separate approval by the user.",
-        ],
-    }
-    with open(args.output, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(candidate, f, indent=2, sort_keys=True)
-        f.write("\n")
-    print(json.dumps(candidate, indent=2, sort_keys=True))
-
-
-def cmd_ledger_probe(api, run, _args):
-    """Shows on the real repository that a tag can be made once, and only once. Removes its own tag."""
-    name = f"ci/ledger-probe/{run.run_id}-{run.attempt}"
-    record = {"commit": run.sha, "state": "PROBE"}
-    require(read_tag(api, name, run.sha) is None, f"{name} already exists")
-    require(create_tag(api, name, run.sha, record), f"{name} is taken")
-    require(not create_tag(api, name, run.sha, {"commit": run.sha, "state": "SECOND"}), "a tag could be made twice")
-    require(read_tag(api, name, run.sha) == record, "the first record was replaced")
-    require(api.delete(f"git/refs/tags/{name}") == 204, f"could not delete {name}")
-    print("ledger probe: created once, second creation refused, removed")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -577,18 +331,12 @@ def main():
         sub.set_defaults(function=function, needs_api=needs_api)
 
     artifact = ("--artifact-id", "--artifact-digest", "--vendor-img-sha256")
-    command("claim", cmd_claim)
-    command("guard", cmd_guard)
-    command("record-built", cmd_record_built, *artifact)
     command("fetch", cmd_fetch, *artifact, "target")
     command("lock-key", cmd_lock_key, "repo_root", needs_api=False)
     command("layer-manifest", cmd_layer_manifest, "layer", needs_api=False)
     command("verify-thirdparty", cmd_verify_thirdparty, "--matched-key", "--input-hash", "repo_root", "layer", needs_api=False)
     command("verify-staged", cmd_verify_staged, "repo_root", "stage", needs_api=False)
     command("provenance", cmd_provenance, "--toolchain", "repo_root", "layers", "out_dir")
-    command("wait-lint", cmd_wait_lint)
-    command("candidate", cmd_candidate, *artifact, "--qemu-result", "--work-dir", "output")
-    command("ledger-probe", cmd_ledger_probe)
     args = parser.parse_args()
 
     try:
@@ -598,7 +346,7 @@ def main():
             api = Api(run.repo, os.environ["GH_TOKEN"])
         args.function(api, run, args)
     except (CheckError, KeyError, TypeError, OSError, ValueError, zipfile.BadZipFile) as e:
-        print(f"canonical_vendor {args.command}: REFUSED: {type(e).__name__}: {e}", file=sys.stderr)
+        print(f"vendor_artifact {args.command}: REFUSED: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
     return 0
 

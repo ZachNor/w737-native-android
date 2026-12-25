@@ -1,6 +1,6 @@
 name: Build vendor.img
 description: >
-  Build the 4Kn vendor.img. Used only by the Vendor Image workflow: one commit has one vendor.img.
+  Build the 4Kn vendor.img. Used only by the Vendor Image workflow; QEMU tests the image built there.
   The thirdparty layer is the exact cache entry of vendor-thirdparty.lock, checked file by file; it is
   never built here. The AIDL layer and all HALs are always built from this commit, never restored.
 
@@ -28,7 +28,7 @@ runs:
     - name: Read vendor-thirdparty.lock
       id: lock
       shell: bash
-      run: python3 tools/ci/canonical_vendor.py lock-key .
+      run: python3 tools/ci/vendor_artifact.py lock-key .
 
     - name: Restore the locked thirdparty layer
       id: thirdparty
@@ -45,7 +45,7 @@ runs:
       run: |
         set -euo pipefail
         input_hash="$(bash tools/phase2a/build-vendor-layer.sh hash thirdparty)"
-        python3 tools/ci/canonical_vendor.py verify-thirdparty \
+        python3 tools/ci/vendor_artifact.py verify-thirdparty \
           --matched-key "$MATCHED_KEY" --input-hash "$input_hash" . build/vendor-layers/thirdparty
 
     - name: Build the AIDL layer from this commit (stubs, binder shim, libui.so and HWC3 libraries)

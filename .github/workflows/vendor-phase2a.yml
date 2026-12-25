@@ -1,12 +1,7 @@
 name: Phase 2A Vendor Image (4Kn x86_64->ARM64)
 
-# One commit, one vendor.img. This is the only workflow that builds it:
-#   claim -> build -> record-built -> qemu -> candidate
-# Never start it by hand. A commit is built once, in the first attempt of its push run:
-#   - "Re-run failed jobs" after a QEMU, ledger or candidate failure uses the same artifact.
-#   - "Re-run all jobs", or a new attempt of the build job, is refused by the guard. Push a new commit.
-# Only a commit with the artifact w737-deployment-candidate-<sha> may be proposed for the tablet.
-# See tools/ci/canonical_vendor.py for the checks and the ledger tags.
+# The only workflow that builds vendor.img. QEMU then tests that artifact in the same run.
+# Lint runs on its own. Every job may be run again; "Re-run all" replaces the artifact.
 
 on:
   push:
@@ -25,58 +20,24 @@ on:
       - '.github/actions/build-vendor-image/**'
       - '.github/workflows/vendor-phase2a.yml'
       - '.github/workflows/qemu-phase2a-smoke.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# One canonical build at a time; later pushes wait, none is dropped.
-concurrency:
-  group: vendor-image-${{ github.ref }}
-  cancel-in-progress: false
-  queue: max
-
 jobs:
-  claim:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/phase2a-alpha'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write # ledger tag
-      actions: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-
-      - name: Claim this commit (ci/vendor-claim/<sha>)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 tools/ci/canonical_vendor.py claim
-
   build:
-    needs: claim
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    permissions:
-      contents: read
-      actions: read
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
       vendor_img_sha256: ${{ steps.provenance.outputs.vendor_img_sha256 }}
-      commit_sha: ${{ github.sha }}
-      run_id: ${{ github.run_id }}
     steps:
       - name: Checkout repository (full history)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
-
-      - name: Guard before the build
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 tools/ci/canonical_vendor.py guard
 
       - name: Runner preflight & Phase 2A x86_64 spike telemetry (require >= 14 GiB free disk)
         run: bash tools/ci/preflight.sh 14
@@ -131,48 +92,20 @@ jobs:
           set -euo pipefail
           ndk="$(sed -n 's/^ndk_revision=//p' out/phase2a-vendor/vendor-build-summary.txt)"
           test -n "$ndk"
-          python3 tools/ci/canonical_vendor.py provenance --toolchain "Android NDK $ndk" . build/vendor-layers out/phase2a-vendor
+          python3 tools/ci/vendor_artifact.py provenance --toolchain "Android NDK $ndk" . build/vendor-layers out/phase2a-vendor
 
-      - name: Guard again before the upload
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 tools/ci/canonical_vendor.py guard
-
-      - name: Upload the canonical vendor.img artifact
+      - name: Upload the vendor.img artifact
         id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: w737-vendor-phase2a-${{ github.sha }}
           path: out/phase2a-vendor/
           if-no-files-found: error
-          overwrite: false
+          overwrite: true # a repeated build replaces its own artifact
           retention-days: 30
 
-  record-built:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write # ledger tag
-      actions: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-
-      - name: Record the canonical artifact (ci/vendor-built/<sha>)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
-          ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact_digest }}
-          VENDOR_IMG_SHA256: ${{ needs.build.outputs.vendor_img_sha256 }}
-        run: |
-          python3 tools/ci/canonical_vendor.py record-built \
-            --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST" --vendor-img-sha256 "$VENDOR_IMG_SHA256"
-
   qemu:
-    needs: [build, record-built]
+    needs: build
     permissions:
       contents: read
       actions: read
@@ -181,45 +114,3 @@ jobs:
       artifact_id: ${{ needs.build.outputs.artifact_id }}
       artifact_digest: ${{ needs.build.outputs.artifact_digest }}
       vendor_img_sha256: ${{ needs.build.outputs.vendor_img_sha256 }}
-      commit_sha: ${{ needs.build.outputs.commit_sha }}
-      run_id: ${{ needs.build.outputs.run_id }}
-
-  candidate:
-    needs: [build, record-built, qemu]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-
-      - name: Check build, ledger, QEMU and lint of this commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
-          ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact_digest }}
-          VENDOR_IMG_SHA256: ${{ needs.build.outputs.vendor_img_sha256 }}
-          QEMU_RESULT: ${{ needs.qemu.outputs.result }}
-        run: |
-          set -euo pipefail
-          mkdir -p out/candidate
-          python3 tools/ci/canonical_vendor.py candidate \
-            --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST" --vendor-img-sha256 "$VENDOR_IMG_SHA256" \
-            --qemu-result "$QEMU_RESULT" --work-dir "$RUNNER_TEMP/canonical" out/candidate/DEPLOYMENT-CANDIDATE.json
-          {
-            echo "## Deployment candidate"
-            echo '```json'
-            cat out/candidate/DEPLOYMENT-CANDIDATE.json
-            echo '```'
-          } >>"$GITHUB_STEP_SUMMARY"
-
-      - name: Upload DEPLOYMENT-CANDIDATE.json
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: w737-deployment-candidate-${{ github.sha }}
-          path: out/candidate/DEPLOYMENT-CANDIDATE.json
-          if-no-files-found: error
-          overwrite: false
-          retention-days: 30

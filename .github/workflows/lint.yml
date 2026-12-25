@@ -4,6 +4,7 @@ on:
   push:
     branches: [main, master, phase2a-alpha]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -59,5 +60,5 @@ jobs:
       - name: Run PE header patcher unit tests
         run: pytest -v tests/test_pe_patch.py
 
-      - name: Run canonical vendor artifact tests (checks, lock file, workflow rules)
-        run: pytest -v tests/test_canonical_vendor.py
+      - name: Run vendor artifact tests (checks, lock file, workflow rules)
+        run: pytest -v tests/test_vendor_artifact.py

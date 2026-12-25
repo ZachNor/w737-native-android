@@ -572,7 +572,7 @@ BAD_BLOBS="$(find "$STAGE" -type f \( -name '*.mbn' -o -name '*.mdt' -o -name 'i
 [ -z "$BAD_BLOBS" ] || die "proprietary blob found in vendor stage: $BAD_BLOBS"
 
 # The thirdparty files that go into the image are those of the locked baseline.
-python3 "$REPO_ROOT/tools/ci/canonical_vendor.py" verify-staged "$REPO_ROOT" "$STAGE"
+python3 "$REPO_ROOT/tools/ci/vendor_artifact.py" verify-staged "$REPO_ROOT" "$STAGE"
 
 STAGED_MB="$(du -sm "$STAGE" | awk '{print $1}')"
 if [ -z "$VENDOR_IMG_SIZE_MB" ]; then

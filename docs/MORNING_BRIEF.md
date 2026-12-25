@@ -98,8 +98,8 @@ Chạy trên `ubuntu-24.04-arm` bằng `qemu-system-aarch64 -machine virt -cpu m
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\install\install-phase1-kernel.ps1
 ```
 
-### Lệnh 2 — Kiểm Candidate Cho `vendor.img` (thay lệnh cài lần đầu)
-Lệnh cài lần đầu với `-GsiPath` không còn: nó tự lấy run CI mới nhất. Chỉ dùng candidate được chỉ định rõ, theo `docs/DEPLOYMENT_CANDIDATE.md`.
+### Lệnh 2 — Nạp `vendor.img` Mới Lên `W737_A16` (`part 7`)
+Quy trình hai nhịp. Nhịp 1: code, push, CI xanh (Vendor Image kèm QEMU, và Lint), tải `vendor.img` về `out/diag/<commit>/`. Nhịp 2, sau khi người dùng duyệt: backup, `scp`, kiểm SHA-256 (`tools/install/stage-vendor-img.sh`), đặt GRUB one-shot, test trên máy. Mã cài lần đầu (GSI, kernel, initramfs) nằm trong lịch sử Git, commit `4411d1a`.
 
 ---
 

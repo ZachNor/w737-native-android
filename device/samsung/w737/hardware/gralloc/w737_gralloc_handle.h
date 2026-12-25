@@ -136,8 +136,12 @@ inline uint64_t align_up_u64(uint64_t v, uint64_t a) {
     return (v + (a - 1ull)) & ~(a - 1ull);
 }
 
-inline uint32_t align_up_u32(uint32_t v, uint32_t a) {
+inline uint32_t align_up_u32(uint32_t v, uint32_t a) {  // a must be a power of two
     return (v + (a - 1u)) & ~(a - 1u);
+}
+
+inline uint32_t round_up_to_multiple(uint32_t v, uint32_t m) {
+    return (v + (m - 1u)) / m * m;
 }
 
 inline uint64_t sanitize_usage(PixelFormat fmt, uint64_t usage) {
@@ -209,7 +213,8 @@ inline ResolvedLayout compute_layout(int32_t width, int32_t height, int32_t laye
             out.drm_format = kDrmFormatBgr888;
             out.num_planes = 1;
             const uint32_t bpp = 3u;
-            const uint32_t stride_bytes = align_up_u32(w * bpp, 768u);
+            // 768 = 256 bytes for the GPU and whole pixels of 3 bytes; not a power of two
+            const uint32_t stride_bytes = round_up_to_multiple(w * bpp, 768u);
             out.strides[0] = stride_bytes;
             out.offsets[0] = 0;
             out.plane_sizes[0] = stride_bytes * aligned_h;

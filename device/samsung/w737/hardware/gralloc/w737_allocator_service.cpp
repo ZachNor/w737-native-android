@@ -107,10 +107,8 @@ private:
 bool run_round_trip(const std::shared_ptr<W737Allocator>& alloc, int iterations) {
     const int heap = ::open(w737::gralloc::kSystemHeapPath, O_RDONLY | O_CLOEXEC);
     if (heap < 0) {
-        const int err = errno;
-        std::cout << "w737_allocator_service: buffer round trip SKIPPED, NOT TESTED: "
-                  << w737::gralloc::kSystemHeapPath << ": " << std::strerror(err) << "\n";
-        return err == ENOENT || err == EACCES;
+        std::cerr << "SELF-TEST FAIL: " << w737::gralloc::kSystemHeapPath << ": " << std::strerror(errno) << "\n";
+        return false;
     }
     ::close(heap);
     void* lib = ::dlopen("/vendor/lib64/hw/mapper.w737.so", RTLD_NOW | RTLD_LOCAL);
@@ -150,36 +148,7 @@ int run_self_test(int iterations) {
         return 1;
     }
 
-    // 1. NV12 / YCBCR_420_888 128-byte Venus stride alignment
-    const auto nv12 = w737::gralloc::compute_layout(
-            1920, 1080, 1, PixelFormat::YCBCR_420_888,
-            static_cast<uint64_t>(BufferUsage::VIDEO_DECODER), 0);
-    if (!nv12.supported || nv12.num_planes != 2 || nv12.strides[0] != 1920u ||
-        nv12.drm_format != w737::gralloc::kDrmFormatNv12) {
-        std::cerr << "SELF-TEST FAIL: NV12 layout (1920)\n";
-        return 1;
-    }
-    const auto nv12_unaligned = w737::gralloc::compute_layout(
-            1280 + 2, 720, 1, PixelFormat::YCBCR_420_888,
-            static_cast<uint64_t>(BufferUsage::VIDEO_DECODER), 0);
-    if (!nv12_unaligned.supported || (nv12_unaligned.strides[0] % 128u) != 0 ||
-        nv12_unaligned.strides[0] != 1408u) {
-        std::cerr << "SELF-TEST FAIL: NV12 128B alignment\n";
-        return 1;
-    }
-
-    // 2. RGBA camera usage sanitization + isSupported PROTECTED rejection
-    const auto rgba = w737::gralloc::compute_layout(
-            2160, 1440, 1, PixelFormat::RGBA_8888,
-            static_cast<uint64_t>(BufferUsage::CAMERA_OUTPUT) |
-                    static_cast<uint64_t>(BufferUsage::GPU_RENDER_TARGET),
-            256);
-    if (!rgba.supported ||
-        (rgba.sanitized_usage & static_cast<uint64_t>(BufferUsage::CAMERA_OUTPUT)) != 0 ||
-        (rgba.strides[0] % 64u) != 0) {
-        std::cerr << "SELF-TEST FAIL: RGBA sanitization / stride\n";
-        return 1;
-    }
+    w737::gralloc::selftest::CheckLayouts();  // also run by CI, on the host and in QEMU
 
     BufferDescriptorInfo prot_desc{};
     prot_desc.width = 640;
@@ -193,59 +162,9 @@ int run_self_test(int iterations) {
         return 1;
     }
 
-    // 3. Adreno 630 Freedreno A6xx height & pitch alignment invariants
-    const auto taskbar = w737::gralloc::compute_layout(
-            2160, 175, 1, PixelFormat::RGBA_8888,
-            static_cast<uint64_t>(BufferUsage::GPU_RENDER_TARGET) |
-                    static_cast<uint64_t>(BufferUsage::COMPOSER_OVERLAY),
-            0);
-    if (!taskbar.supported || taskbar.strides[0] != 8640u ||
-        taskbar.plane_sizes[0] != 8640u * 176u || taskbar.meta_offset < 8640u * 176u ||
-        taskbar.total_alloc_size <= 8640u * 176u) {
-        std::cerr << "SELF-TEST FAIL: Taskbar [2160,175] RGBA_8888 alignment\n";
-        return 1;
-    }
-
-    const auto statusbar = w737::gralloc::compute_layout(
-            2160, 42, 1, PixelFormat::RGBA_8888,
-            static_cast<uint64_t>(BufferUsage::GPU_RENDER_TARGET) |
-                    static_cast<uint64_t>(BufferUsage::COMPOSER_OVERLAY),
-            0);
-    if (!statusbar.supported || statusbar.strides[0] != 8640u ||
-        statusbar.plane_sizes[0] != 8640u * 48u || statusbar.meta_offset < 8640u * 44u) {
-        std::cerr << "SELF-TEST FAIL: StatusBar [2160,42] RGBA_8888 alignment\n";
-        return 1;
-    }
-
-    const auto fp16 = w737::gralloc::compute_layout(
-            100, 17, 1, PixelFormat::RGBA_FP16,
-            static_cast<uint64_t>(BufferUsage::GPU_TEXTURE), 0);
-    if (!fp16.supported || (fp16.strides[0] % 128u) != 0 ||
-        fp16.plane_sizes[0] != fp16.strides[0] * 32u) {
-        std::cerr << "SELF-TEST FAIL: RGBA_FP16 128B stride / 16-row height\n";
-        return 1;
-    }
-
-    const auto rgb888 = w737::gralloc::compute_layout(
-            100, 17, 1, PixelFormat::RGB_888,
-            static_cast<uint64_t>(BufferUsage::GPU_TEXTURE), 0);
-    if (!rgb888.supported || (rgb888.strides[0] % 256u) != 0 ||
-        rgb888.strides[0] != rgb888.pixel_stride * 3u ||
-        rgb888.plane_sizes[0] != rgb888.strides[0] * 32u) {
-        std::cerr << "SELF-TEST FAIL: RGB_888 256B stride / 16-row height\n";
-        return 1;
-    }
-
-    const auto blob = w737::gralloc::compute_layout(
-            4096, 1, 1, PixelFormat::BLOB,
-            static_cast<uint64_t>(BufferUsage::CPU_READ_OFTEN), 0);
-    if (!blob.supported || blob.strides[0] != 4096u || blob.plane_sizes[0] != 4096u) {
-        std::cerr << "SELF-TEST FAIL: BLOB 1D layout must remain unaligned\n";
-        return 1;
-    }
-
-    if (!run_round_trip(alloc, iterations)) {
-        std::cerr << "SELF-TEST FAIL: buffer round trip\n";
+    const bool round_trip = run_round_trip(alloc, iterations);
+    if (!round_trip || w737::gralloc::selftest::g_failures != 0) {
+        std::cerr << "SELF-TEST FAIL: " << (round_trip ? "layouts" : "buffer round trip") << "\n";
         return 1;
     }
 

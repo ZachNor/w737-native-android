@@ -194,6 +194,41 @@ inline void CheckLayouts() {
     W737_EXPECT(size(1280, 720, PixelFormat::YCBCR_420_888) == 1280 * 736 + 1280 * 368 + 4096);
     W737_EXPECT(size(1920, 1080, PixelFormat::YCBCR_420_888) == 1920 * 1088 + 1920 * 544 + 4096);
     W737_EXPECT(size(2160, 1440, PixelFormat::RGBA_8888) == align_up_u64(8640 * 1440, 4096) + 4096);
+
+    // Venus: 128-byte NV12 stride. GPU (freedreno A6xx): pitch, and heights padded to 16 rows.
+    const auto layout = [](int32_t w, int32_t h, PixelFormat f, uint64_t usage = 0) {
+        return compute_layout(w, h, 1, f, usage, 0);
+    };
+    const ResolvedLayout nv12 = layout(1920, 1080, PixelFormat::YCBCR_420_888);
+    W737_EXPECT(nv12.num_planes == 2 && nv12.strides[0] == 1920 && nv12.drm_format == kDrmFormatNv12);
+    W737_EXPECT(layout(1282, 720, PixelFormat::YCBCR_420_888).strides[0] == 1408);
+    const ResolvedLayout taskbar = layout(2160, 175, PixelFormat::RGBA_8888);
+    W737_EXPECT(taskbar.strides[0] == 8640 && taskbar.plane_sizes[0] == 8640 * 176);
+    W737_EXPECT(layout(2160, 42, PixelFormat::RGBA_8888).plane_sizes[0] == 8640 * 48);
+    const ResolvedLayout blob = layout(4096, 1, PixelFormat::BLOB);
+    W737_EXPECT(blob.strides[0] == 4096 && blob.plane_sizes[0] == 4096);
+    constexpr uint64_t kCamera = static_cast<uint64_t>(BufferUsage::CAMERA_OUTPUT);
+    W737_EXPECT((layout(2160, 1440, PixelFormat::RGBA_8888, kCamera).sanitized_usage & kCamera) == 0);
+
+    // The byte stride must be whole pixels: clients compute one from the other.
+    struct Packed {
+        PixelFormat format;
+        uint32_t bytes;
+        uint32_t pitch;
+    };
+    static constexpr Packed kPacked[] = {{PixelFormat::RGBA_8888, 4, 64}, {PixelFormat::RGB_888, 3, 256},
+                                         {PixelFormat::RGB_565, 2, 64}, {PixelFormat::RGBA_FP16, 8, 128},
+                                         {PixelFormat::R_8, 1, 64}, {PixelFormat::RAW16, 2, 64}};
+    for (const Packed& p : kPacked) {
+        bool ok = true;
+        for (int32_t w = 1; w <= 4096; ++w) {
+            const ResolvedLayout l = layout(w, 17, p.format);
+            const uint32_t need = static_cast<uint32_t>(w) * p.bytes;
+            ok &= l.strides[0] == l.pixel_stride * p.bytes && l.strides[0] % p.pitch == 0 && l.strides[0] >= need &&
+                  l.strides[0] < need + p.pitch * p.bytes && l.plane_sizes[0] == l.strides[0] * 32;
+        }
+        W737_EXPECT(ok);
+    }
 }
 
 inline void RoundTrip(const AIMapper& m, const AllocateFn& allocate, const BufferRequest& req, int seed,
