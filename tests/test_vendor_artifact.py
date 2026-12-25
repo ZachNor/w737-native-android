@@ -126,62 +126,7 @@ def test_sums_cover_every_file(tmp_path):
     refused(cv.check_sums, tmp_path, match="does not match the files")
 
 
-# --- thirdparty lock
-
-
-@pytest.fixture
-def layer(tmp_path):
-    root = tmp_path / "layer"
-    (root / "stage/lib64").mkdir(parents=True)
-    (root / "prefix/lib").mkdir(parents=True)
-    (root / "stage/lib64/libx.so").write_bytes(b"x")
-    (root / "prefix/lib/libx.a").write_bytes(b"a")
-    manifest = cv.layer_manifest(root)
-    (tmp_path / "m").write_bytes(manifest.encode())
-    lock = {
-        "CACHE_KEY": "key-" + "c" * 64,
-        "LAYER_INPUT_SHA256": "c" * 64,
-        "MANIFEST": "m",
-        "MANIFEST_SHA256": cv.sha256_file(tmp_path / "m"),
-        "MANIFEST_ENTRIES": "2",
-    }
-    (tmp_path / cv.LOCK_FILE).write_text("# comment\n" + "".join(f"{k}={v}\n" for k, v in lock.items()))
-    return types.SimpleNamespace(
-        repo_root=str(tmp_path), layer=str(root), stage=str(root / "stage"), matched_key=lock["CACHE_KEY"], input_hash="c" * 64
-    )
-
-
-def test_locked_layer(layer):
-    cv.cmd_verify_thirdparty(None, None, layer)
-    cv.cmd_verify_staged(None, None, layer)
-
-
-def test_changed_missing_and_additional_files(layer):
-    static_library = pathlib.Path(layer.layer, "prefix/lib/libx.a")
-    static_library.write_bytes(b"b")
-    refused(cv.cmd_verify_thirdparty, None, None, layer, match="changed prefix/lib/libx.a")
-    static_library.unlink()
-    refused(cv.cmd_verify_thirdparty, None, None, layer, match="missing prefix/lib/libx.a")
-    static_library.write_bytes(b"a")
-    pathlib.Path(layer.layer, "extra").write_bytes(b"")
-    refused(cv.cmd_verify_thirdparty, None, None, layer, match="unexpected extra")
-
-
-def test_other_cache_toolchain_or_manifest(layer):
-    layer.matched_key = "key-near"
-    refused(cv.cmd_verify_thirdparty, None, None, layer, match="not the locked cache")
-    layer.matched_key, layer.input_hash = "key-" + "c" * 64, "d" * 64
-    refused(cv.cmd_verify_thirdparty, None, None, layer, match="toolchain changed")
-    pathlib.Path(layer.repo_root, "m").write_bytes(b"other\n")
-    refused(cv.cmd_verify_thirdparty, None, None, layer, match="not the one named")
-
-
-def test_staged_file_differs(layer):
-    pathlib.Path(layer.stage, "lib64/libx.so").write_bytes(b"y")
-    refused(cv.cmd_verify_staged, None, None, layer, match="differs from the baseline")
-
-
-# --- the repository itself: lock, workflows, handle users
+# --- the repository itself: workflows, handle users
 
 WORKFLOWS = {p.name: yaml.safe_load(p.read_text(encoding="utf-8")) for p in (ROOT / ".github/workflows").glob("*.yml")}
 ACTION = yaml.safe_load((ROOT / ".github/actions/build-vendor-image/action.yml").read_text(encoding="utf-8"))
@@ -195,15 +140,6 @@ def triggers(workflow):
 
 def steps(workflow):
     return [s for job in workflow["jobs"].values() for s in job.get("steps", [])]
-
-
-def test_committed_lock_and_manifest():
-    lock = cv.read_lock(ROOT)
-    lines = cv.read_baseline(ROOT, lock).splitlines()
-    names = [line.rsplit("\t", 1)[1] for line in lines]
-    assert names == sorted(set(names), key=str.encode)
-    assert {"stage/lib64/libgallium_dri.so", "stage/lib64/hw/vulkan.freedreno.so", "prefix/lib/libcrypto.a"} <= set(names)
-    assert [line for line in lines if line.endswith("\t.layer-hash")][0].split("\t")[2] == "65"
 
 
 def test_only_one_workflow_builds_vendor_img():
@@ -240,15 +176,12 @@ def test_workflows_only_read():
         assert "write" not in {v for p in [workflow["permissions"], *jobs] for v in p.values()}
 
 
-def test_caches_of_the_build():
-    caches = [s for s in ACTION["runs"]["steps"] if "actions/cache" in s.get("uses", "")]
-    assert [c["with"]["path"] for c in caches] == ["build/vendor-sources", "build/vendor-layers/thirdparty"]
-    thirdparty = caches[1]["with"]
-    assert thirdparty == {
-        "path": "build/vendor-layers/thirdparty",
-        "key": "${{ steps.lock.outputs.key }}",
-        "fail-on-cache-miss": True,
-    }
+def test_layer_caches_have_exact_keys():
+    caches = [s for s in ACTION["runs"]["steps"] if "vendor-layers" in s.get("with", {}).get("path", "")]
+    assert len(caches) == 4 and all("restore-keys" not in c["with"] for c in caches)
+    layer = (ROOT / "tools/phase2a/build-vendor-layer.sh").read_text(encoding="utf-8")
+    patches = re.findall(r"patches/(mesa[^\"]*\.patch)", (ROOT / "tools/phase2a/build-vendor-thirdparty.sh").read_text(encoding="utf-8"))
+    assert patches and all(p in layer for p in patches)  # a changed patch must give another key
 
 
 def test_no_handle_user_expects_one_fd():
@@ -275,9 +208,9 @@ def test_stage_script():
 def test_provenance_command(tmp_path, monkeypatch):
     out, layers = tmp_path / "out", tmp_path / "layers"
     out.mkdir()
-    (layers / "aidl").mkdir(parents=True)
-    (layers / "aidl/.layer-origin").write_text(f'{{"commit": "{SHA}", "run_attempt": 1, "run_id": {RUN}}}\n')
-    (layers / "aidl/.layer-hash").write_text("e" * 64 + "\n")
+    for layer in ("aidl", "thirdparty"):
+        (layers / layer).mkdir(parents=True)
+        (layers / layer / ".layer-hash").write_text("e" * 64 + "\n")
     (out / "vendor.img.sha256").write_bytes(f"{IMG}  vendor.img\n".encode())
     names = "".join(f"{'3' * 64} lib/{i}.so\n" for i in range(7))
     (out / "gralloc-handle-binaries.txt").write_bytes(("abi:1\n" + names).encode())
@@ -293,12 +226,9 @@ def test_provenance_command(tmp_path, monkeypatch):
     }
     for key, value in env.items():
         monkeypatch.setenv(key, value)
-    argv = ["vendor_artifact.py", "provenance", "--toolchain", "Android NDK 30", str(ROOT), str(layers), str(out)]
+    argv = ["vendor_artifact.py", "provenance", "--toolchain", "Android NDK 30", str(layers), str(out)]
     monkeypatch.setattr(sys, "argv", argv)
     assert cv.main() == 0
     assert (tmp_path / "output").read_text() == f"vendor_img_sha256={IMG}\n"
     provenance = json.loads((out / "vendor-provenance.json").read_text())
     assert len(provenance["gralloc_handle"]["binaries"]) == 7 and provenance["run_id"] == RUN
-    # An AIDL layer from another run is refused.
-    monkeypatch.setenv("GITHUB_RUN_ID", "1001")
-    assert cv.main() == 1

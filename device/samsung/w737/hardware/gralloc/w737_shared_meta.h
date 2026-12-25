@@ -101,13 +101,13 @@ inline void unmap_shared_meta(SharedMetaMapping* map) {
     *map = {};
 }
 
-inline MetaStatus map_shared_meta(int fd, uint64_t reserved_size, SharedMetaMapping* out) {
+inline MetaStatus map_shared_meta(int fd, uint64_t reserved_size, SharedMetaMapping* out, bool write = true) {
     if (!check_shared_meta_fd(fd, reserved_size)) return MetaStatus::kBadBuffer;
     SharedMetaMapping map{};
     map.len = shared_meta_length(reserved_size);
-    map.writable = true;
-    void* p = ::mmap(nullptr, map.len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (p == MAP_FAILED && (errno == EACCES || errno == EPERM)) {
+    map.writable = write;
+    void* p = ::mmap(nullptr, map.len, write ? PROT_READ | PROT_WRITE : PROT_READ, MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED && write && (errno == EACCES || errno == EPERM)) {
         map.writable = false;
         p = ::mmap(nullptr, map.len, PROT_READ, MAP_SHARED, fd, 0);
     }

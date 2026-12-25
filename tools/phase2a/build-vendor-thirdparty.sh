@@ -19,7 +19,7 @@ STAGE_DIR="$LAYER_DIR/stage"
 CROSS_PREFIX="$LAYER_DIR/prefix"
 
 [ -d "$SOURCES_DIR" ] || die "SOURCES_DIR not found: $SOURCES_DIR"
-require_tools cmake docker make ninja patchelf python3 tar xz
+require_tools cmake docker make ninja patch patchelf python3 tar xz
 
 mkdir -p \
 	"$CROSS_PREFIX/bin" \
@@ -42,6 +42,8 @@ python3 -m venv "$PYVENV"
 "$PYVENV/bin/pip" install --quiet --upgrade pip
 "$PYVENV/bin/pip" install --quiet "meson==1.12.1" mako pyyaml jinja2 ply packaging
 export PATH="$PYVENV/bin:$PATH"
+# Mesa's code generators iterate over sets; without this every build gives other code.
+export PYTHONHASHSEED=0
 printf 'Using Meson %s\n' "$(meson --version)"
 
 PKG_WRAPPER="$WORK_DIR/cross-pkg-config"
@@ -182,6 +184,7 @@ SRC="$WORK_DIR/src-mesa"
 BLD="$WORK_DIR/bld-mesa"
 INST="$WORK_DIR/inst-mesa"
 extract_tar "$SOURCES_DIR/mesa-25.3.6.tar.xz" "$SRC"
+patch -d "$SRC" -p1 --forward --fuzz=0 <"$SCRIPT_DIR/patches/mesa-25.3.6-yuv-full-range.patch"
 meson setup "$BLD" "$SRC" \
 	--cross-file "$MESA_CROSS_FILE" \
 	-Dbuildtype=release \

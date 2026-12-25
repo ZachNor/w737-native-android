@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Test of the W737 buffer handle, the allocation code and the mapper, all compiled into one program.
+// Test of the W737 buffer handle, the allocation code, the mapper and the gralloc module for Mesa, all
+// compiled into one program.
 //   Host (x86_64, sanitizers): a memfd stands in for the DMA-BUF; with W737_FAULTS every system
 //   call of allocation and import is made to fail once.
 //   QEMU ARM64 (static bionic): --dma-heap uses the real heap of the W737 kernel.
@@ -7,12 +8,15 @@
 
 #include "w737_mapper_v5.cpp"
 
+#include "../compat/w737_hardware.cpp"
+
 #include "w737_gralloc_selftest.h"
 
 #include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <string>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -242,6 +246,91 @@ void TestOtherProcess(const AIMapper& m) {
     W737_EXPECT(Unlock(m, mine) && m.v5.freeBuffer(mine) == AIMAPPER_ERROR_NONE);
 }
 
+// What Mesa gets for each dataspace that a producer sets, through the module that it loads.
+void TestColorInfo(const AIMapper& m) {
+    const hw_module_t* module = nullptr;
+    if (!W737_EXPECT(hw_get_module("gralloc", &module) == 0 && module != nullptr)) return;
+    const auto* gralloc = reinterpret_cast<const gralloc_module_t*>(module);
+    const auto ask = [gralloc](buffer_handle_t handle, CrosGralloc0BufferColorInfo* info) {
+        *info = {-7, -7};
+        return gralloc->perform(gralloc, 6, handle, info);
+    };
+    constexpr int kNone = 0;  // refused: Mesa uses BT.601 limited
+    struct Case {
+        const char* name;
+        int dataspace;
+        int expected;
+    };
+    static constexpr Case kCases[] = {
+            {"BT.709 limited", 0x10c10000, 0x10c10000},
+            {"BT.709 full", 0x08c10000, 0x08c10000},
+            {"BT.601 625 limited", 0x10c20000, 0x10c20000},
+            {"BT.601 625 full (JFIF)", 0x08c20000, 0x08c20000},
+            {"BT.601 525 limited", 0x10c40000, 0x10c40000},
+            {"BT.601 525 full", 0x08c40000, 0x08c40000},
+            {"BT.2020 limited", 0x10c60000, 0x10c60000},
+            {"BT.2020 PQ full", 0x09c60000, 0x09c60000},
+            {"legacy JFIF", 0x101, 0x08c20000},
+            {"legacy BT.601 625", 0x102, 0x10c20000},
+            {"legacy BT.601 525", 0x103, 0x10c40000},
+            {"legacy BT.709", 0x104, 0x10c10000},
+            {"BT.709, range unspecified", 0x00c10000, 0x10c10000},
+            {"BT.709, range extended", 0x18c10000, 0x10c10000},
+            {"standard unspecified, full", 0x08000000, 0x08000000},
+            {"unknown", 0, kNone},
+            {"arbitrary", 1, kNone},
+            {"only a transfer function", 0x00c00000, kNone},
+            {"DCI-P3", 0x10ca0000, kNone},
+    };
+    const int fds = OpenFdCount();
+    for (const BufferRequest& req : {Requests()[1], Requests()[5], Requests()[7]}) {  // NV12, YV12, P010
+        NativeHandle nh{};
+        if (!W737_EXPECT(Allocate(req, &nh))) return;
+        const RawHandle raw(nh);
+        buffer_handle_t buffer = nullptr;
+        if (!W737_EXPECT(m.v5.importBuffer(raw.get(), &buffer) == AIMAPPER_ERROR_NONE)) return;
+        CrosGralloc0BufferColorInfo info{};
+        W737_EXPECT(ask(raw.get(), &info) == -EINVAL && info.dataspace == -7);  // nothing written yet
+        for (const Case& c : kCases) {
+            // The producer writes through its import, the GPU driver reads through another handle.
+            W737_EXPECT(SetDataspace(m, buffer, c.dataspace) == AIMAPPER_ERROR_NONE);
+            const int rc = ask(raw.get(), &info);
+            const bool ok = c.expected == kNone
+                                    ? rc == -EINVAL && info.dataspace == -7 && info.chroma_siting == -7
+                                    : rc == 0 && info.dataspace == c.expected && info.chroma_siting == 2;
+            if (!W737_EXPECT(ok)) {
+                std::fprintf(stderr, "[GRALLOC]   %s: rc %d, 0x%x\n", c.name, rc, static_cast<unsigned>(info.dataspace));
+            }
+        }
+        CrosGralloc0BufferInfo layout{};
+        W737_EXPECT(gralloc->perform(gralloc, 4, raw.get(), &layout) == 0 && layout.fds[0] == nh.fds[0].get());
+        W737_EXPECT(gralloc->perform(gralloc, 5, raw.get(), &info) == -EINVAL);
+        W737_EXPECT(gralloc->perform(gralloc, 6, raw.get(), static_cast<void*>(nullptr)) == -EINVAL);
+        W737_EXPECT(m.v5.freeBuffer(buffer) == AIMAPPER_ERROR_NONE);
+
+        // Metadata that cannot be trusted is not read.
+        const ScopedFd plain(::memfd_create("not-metadata", MFD_CLOEXEC));
+        W737_EXPECT(plain.ok() && ::ftruncate(plain.get(), 4096) == 0);
+        const RawHandle foreign({nh.fds[0].get(), plain.get()}, nh.ints);
+        W737_EXPECT(ask(foreign.get(), &info) == -EINVAL && info.dataspace == -7);
+        const RawHandle old({nh.fds[0].get()}, nh.ints);
+        W737_EXPECT(ask(old.get(), &info) == -EINVAL && ask(nullptr, &info) == -EINVAL);
+    }
+
+    // RGB buffers have a dataspace too, but no YUV matrix.
+    NativeHandle rgb{};
+    buffer_handle_t buffer = nullptr;
+    if (!W737_EXPECT(Allocate(Requests()[0], &rgb))) return;
+    const RawHandle raw(rgb);
+    CrosGralloc0BufferColorInfo info{};
+    if (!W737_EXPECT(m.v5.importBuffer(raw.get(), &buffer) == AIMAPPER_ERROR_NONE)) return;
+    W737_EXPECT(SetDataspace(m, buffer, 0x08810000) == AIMAPPER_ERROR_NONE && ask(raw.get(), &info) == -EINVAL);
+    W737_EXPECT(m.v5.freeBuffer(buffer) == AIMAPPER_ERROR_NONE);
+    rgb.fds.clear();
+    W737_EXPECT(OpenFdCount() == fds && BufferMapCount() == 0);
+    std::printf("[GRALLOC] color info: %zu dataspaces on 3 YUV formats checked\n", std::size(kCases));
+}
+
 // What was written before the dataspace is visible to whoever sees the new dataspace.
 void TestPublication() {
     const ScopedFd fd = create_shared_meta(0);
@@ -317,6 +406,7 @@ int main(int argc, char** argv) {
     TestExec();
     TestOtherProcess(*mapper);
     selftest::Run(*mapper, Allocate, iterations, real_heap);
+    TestColorInfo(*mapper);
 #ifdef W737_FAULTS
     TestFaults(*mapper);
 #endif

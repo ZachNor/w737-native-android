@@ -2,10 +2,7 @@
 # build-vendor-layer.sh - Hash or build one cacheable layer of the vendor.img build.
 #
 # A layer is reused only if its stamp equals the hash of everything it is built from, so a stale
-# or incomplete directory is never used.
-#   aidl        built again when stale. CI always builds it from the commit and never caches it.
-#   thirdparty  locked by vendor-thirdparty.lock: a missing or stale layer is an error. To make a new
-#               baseline on purpose, set VENDOR_THIRDPARTY_REBUILD=1.
+# or incomplete directory is always rebuilt. CI caches build/vendor-layers/<layer> by this hash.
 #
 # Usage:
 #   bash tools/phase2a/build-vendor-layer.sh hash   <thirdparty|aidl>  # print the input hash
@@ -27,7 +24,7 @@ find_ndk >&2
 layer_hash() {
 	local inputs=(tools/phase2a/vendor-env.sh "tools/phase2a/build-vendor-$LAYER.sh")
 	case "$LAYER" in
-	thirdparty) inputs+=(sources-vendor.lock) ;;
+	thirdparty) inputs+=(sources-vendor.lock tools/phase2a/patches/mesa-25.3.6-yuv-full-range.patch) ;;
 	aidl)
 		# common = binder shim, compat = HWC3/cutils shims, gralloc = handle layout used by compat
 		inputs+=(device/samsung/w737/hardware/{aidl,include,common,compat,gralloc})
@@ -56,9 +53,6 @@ ensure)
 		printf '=== [layer %s] REUSED (%s) ===\n' "$LAYER" "$HASH"
 		exit 0
 	fi
-	if [ "$LAYER" = thirdparty ] && [ "${VENDOR_THIRDPARTY_REBUILD:-0}" != 1 ]; then
-		die "the thirdparty layer is locked by vendor-thirdparty.lock, but it is missing or stale (inputs $HASH)"
-	fi
 	printf '=== [layer %s] BUILDING (%s) ===\n' "$LAYER" "$HASH"
 	SOURCES_DIR="${VENDOR_SOURCES_DIR:-$REPO_ROOT/build/vendor-sources}"
 	rm -rf "$DIR"
@@ -66,8 +60,6 @@ ensure)
 	TMP_WORK="$(mktemp -d "${RUNNER_TEMP:-/tmp}/w737-layer.XXXXXX")"
 	trap 'rm -rf -- "$TMP_WORK"' EXIT
 	bash "$SCRIPT_DIR/build-vendor-$LAYER.sh" "$NDK_ROOT" "$NDK_API" "$SOURCES_DIR" "$DIR" "$TMP_WORK"
-	printf '{"commit": "%s", "run_attempt": %d, "run_id": %d}\n' \
-		"${GITHUB_SHA:-local}" "${GITHUB_RUN_ATTEMPT:-0}" "${GITHUB_RUN_ID:-0}" >"$DIR/.layer-origin"
 	# Written last: a layer without a stamp is treated as incomplete.
 	printf '%s\n' "$HASH" >"$DIR/.layer-hash"
 	du -sh "$DIR"

@@ -2,8 +2,10 @@
 // Minimal Android libhardware shim for /vendor/lib[64]/libhardware.so
 // Implements hw_get_module("gralloc") -> "CrOS Gralloc" perform() adapter over
 // W737GrallocHandle so Mesa 25.3.6 (freedreno/turnip) extracts exact DMA-BUF
-// plane offsets/strides/fourcc without needing Gralloc0/HWC2 legacy .so modules.
+// plane offsets/strides/fourcc without needing Gralloc0/HWC2 legacy .so modules, and the YUV matrix
+// and range from the buffer's dataspace.
 
+#include "../gralloc/w737_color_info.h"
 #include "../gralloc/w737_gralloc_handle.h"
 
 #include <cerrno>
@@ -21,6 +23,7 @@ constexpr uint32_t kHardwareModuleTag =
         static_cast<uint32_t>('T');
 
 constexpr int kCrosGrallocDrmGetBufferInfo = 4;
+constexpr int kCrosGrallocDrmGetBufferColorInfo = 6;
 
 struct CrosGralloc0BufferInfo {
     uint32_t drm_fourcc;
@@ -30,6 +33,12 @@ struct CrosGralloc0BufferInfo {
     int offset[4];
     int stride[4];
 };
+
+struct CrosGralloc0BufferColorInfo {
+    int32_t dataspace;
+    int32_t chroma_siting;
+};
+static_assert(sizeof(CrosGralloc0BufferColorInfo) == 8, "ABI of u_gralloc_cros_api.c");
 
 struct hw_module_methods_t;
 struct android_ycbcr;
@@ -69,16 +78,32 @@ struct gralloc_module_t {
     void* reserved_proc[3];
 };
 
+// An error makes Mesa use BT.601 limited. *info is written only on success.
+int get_buffer_color_info(buffer_handle_t handle, CrosGralloc0BufferColorInfo* info) {
+    const auto* wg = w737::gralloc::from_native_handle(handle);
+    int32_t dataspace = 0;
+    if (!wg || !info || !w737::gralloc::read_yuv_dataspace(wg, &dataspace)) {
+        return -EINVAL;
+    }
+    info->dataspace = dataspace;
+    info->chroma_siting = 2;  // SITED_INTERSTITIAL, as the mapper reports; Mesa's default too
+    return 0;
+}
+
 int w737_gralloc_perform(const gralloc_module_t* /*module*/, int operation, ...) {
-    if (operation != kCrosGrallocDrmGetBufferInfo) {
+    if (operation != kCrosGrallocDrmGetBufferInfo && operation != kCrosGrallocDrmGetBufferColorInfo) {
         return -EINVAL;
     }
     va_list args;
     va_start(args, operation);
     const buffer_handle_t handle = va_arg(args, buffer_handle_t);
-    auto* info = va_arg(args, CrosGralloc0BufferInfo*);
+    void* const result = va_arg(args, void*);
     va_end(args);
 
+    if (operation == kCrosGrallocDrmGetBufferColorInfo) {
+        return get_buffer_color_info(handle, static_cast<CrosGralloc0BufferColorInfo*>(result));
+    }
+    auto* info = static_cast<CrosGralloc0BufferInfo*>(result);
     if (!info) {
         return -EINVAL;
     }

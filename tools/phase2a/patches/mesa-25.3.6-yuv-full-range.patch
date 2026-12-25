@@ -1,0 +1,18 @@
+st: take the YUV range of every new EGLImage, not only the full one
+
+yuv_full_range was set for a full-range image and never cleared. A texture that got a limited-range
+image after a full-range one (SurfaceTexture binds all its images to one texture) kept the full range.
+The colour space next to it is assigned every time.
+
+--- a/src/mesa/state_tracker/st_cb_eglimage.c
++++ b/src/mesa/state_tracker/st_cb_eglimage.c
+@@ -643,8 +643,7 @@
+       break;
+    }
+ 
+-   if (stimg->yuv_range == __DRI_YUV_FULL_RANGE)
+-      texObj->yuv_full_range = true;
++   texObj->yuv_full_range = stimg->yuv_range == __DRI_YUV_FULL_RANGE;
+ 
+    texObj->CompressionRate = stimg->texture->compression_rate;
+ 

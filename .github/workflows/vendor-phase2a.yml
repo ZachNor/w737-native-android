@@ -15,8 +15,6 @@ on:
       - 'tools/fetch-kernel-dist.sh'
       - 'kernel-dist.lock'
       - 'sources-vendor.lock'
-      - 'vendor-thirdparty.lock'
-      - 'vendor-thirdparty.manifest'
       - '.github/actions/build-vendor-image/**'
       - '.github/workflows/vendor-phase2a.yml'
       - '.github/workflows/qemu-phase2a-smoke.yml'
@@ -79,7 +77,7 @@ jobs:
           shellcheck -x -P SCRIPTDIR -s bash tools/phase2a/*.sh tools/install/extract-w737-blobs.sh tools/fetch-sources.sh
           shellcheck -s sh device/samsung/w737/ramdisk/init device/samsung/w737/bin/w737-boot-tune.sh
 
-      - name: Build vendor.img (locked thirdparty layer, everything else from this commit)
+      - name: Build vendor.img (cached thirdparty & aidl layers)
         uses: ./.github/actions/build-vendor-image
         with:
           out-dir: out/phase2a-vendor
@@ -92,7 +90,7 @@ jobs:
           set -euo pipefail
           ndk="$(sed -n 's/^ndk_revision=//p' out/phase2a-vendor/vendor-build-summary.txt)"
           test -n "$ndk"
-          python3 tools/ci/vendor_artifact.py provenance --toolchain "Android NDK $ndk" . build/vendor-layers out/phase2a-vendor
+          python3 tools/ci/vendor_artifact.py provenance --toolchain "Android NDK $ndk" build/vendor-layers out/phase2a-vendor
 
       - name: Upload the vendor.img artifact
         id: upload

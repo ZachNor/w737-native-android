@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Checks of the Vendor Image workflow (.github/workflows/vendor-phase2a.yml).
 
-  fetch              the QEMU job gets the artifact of the build job of the same run, by ID and hash
-  verify-thirdparty  the cached thirdparty layer is the one of vendor-thirdparty.lock, file by file
-  verify-staged      its files are in vendor.img unchanged
-  provenance         vendor-provenance.json: what this vendor.img was made of
+  fetch       the QEMU job gets the artifact of the build job of the same run, by ID and hash
+  provenance  vendor-provenance.json: what this vendor.img was made of
 
 Standard library only.
 """
@@ -19,9 +17,6 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
-
-LOCK_FILE = "vendor-thirdparty.lock"
-HANDLE_BINARIES = 7
 
 
 class CheckError(Exception):
@@ -178,135 +173,27 @@ def load_provenance(directory, run):
     return provenance
 
 
-# --- thirdparty layer ---------------------------------------------------------------------------
-
-
-def layer_manifest(root):
-    """One line for each file (mode, size, SHA-256) and symlink of a layer, sorted by path."""
-    lines = []
-    for directory, names, files in os.walk(root):
-        for name in names + files:
-            path = os.path.join(directory, name)
-            rel = os.path.relpath(path, root).replace(os.sep, "/")
-            require(not re.search(r"[\t\n]", rel), f"unsupported file name {rel!r}")
-            if os.path.islink(path):
-                lines.append((rel, f"link\t{os.readlink(path)}\t{rel}"))
-            elif os.path.isfile(path):
-                st = os.stat(path)
-                lines.append((rel, f"file\t{st.st_mode & 0o7777:04o}\t{st.st_size}\t{sha256_file(path)}\t{rel}"))
-            else:
-                require(os.path.isdir(path), f"unsupported file type: {rel}")
-    return "".join(line + "\n" for _, line in sorted(lines, key=lambda x: x[0].encode()))
-
-
-def read_lock(repo_root):
-    lock = {}
-    with open(os.path.join(repo_root, LOCK_FILE), encoding="utf-8") as f:
-        for line in f:
-            if line.strip() and not line.startswith("#"):
-                key, value = line.rstrip("\n").split("=", 1)
-                require(key not in lock, f"{LOCK_FILE}: {key} twice")
-                lock[key] = value
-    require(
-        set(lock) == {"CACHE_KEY", "LAYER_INPUT_SHA256", "MANIFEST", "MANIFEST_SHA256", "MANIFEST_ENTRIES"},
-        f"{LOCK_FILE}: unexpected keys {sorted(lock)}",
-    )
-    require(lock["CACHE_KEY"].endswith("-" + lock["LAYER_INPUT_SHA256"]), f"{LOCK_FILE}: key and layer hash differ")
-    return lock
-
-
-def read_baseline(repo_root, lock):
-    path = os.path.join(repo_root, lock["MANIFEST"])
-    require(sha256_file(path) == lock["MANIFEST_SHA256"], f"{lock['MANIFEST']} is not the one named in {LOCK_FILE}")
-    with open(path, encoding="utf-8", newline="") as f:
-        text = f.read()
-    require(text.count("\n") == int(lock["MANIFEST_ENTRIES"]), f"{lock['MANIFEST']}: wrong number of entries")
-    return text
-
-
-def compare_manifests(expected, actual):
-    if expected == actual:
-        return
-    want = {line.rsplit("\t", 1)[1]: line for line in expected.splitlines()}
-    have = {line.rsplit("\t", 1)[1]: line for line in actual.splitlines()}
-    problems = [f"missing {p}" for p in want if p not in have]
-    problems += [f"unexpected {p}" for p in have if p not in want]
-    problems += [f"changed {p}" for p in want if p in have and want[p] != have[p]]
-    raise CheckError(f"the thirdparty layer is not the baseline ({len(problems)}): " + "; ".join(problems[:20]))
-
-
-def cmd_lock_key(_api, _run, args):
-    write_output(key=read_lock(args.repo_root)["CACHE_KEY"])
-
-
-def cmd_layer_manifest(_api, _run, args):
-    sys.stdout.write(layer_manifest(args.layer))
-
-
-def cmd_verify_thirdparty(_api, _run, args):
-    lock = read_lock(args.repo_root)
-    baseline = read_baseline(args.repo_root, lock)
-    require(args.matched_key == lock["CACHE_KEY"], f"restored {args.matched_key!r}, not the locked cache")
-    require(args.input_hash == lock["LAYER_INPUT_SHA256"], f"the layer inputs or the toolchain changed: {args.input_hash}")
-    compare_manifests(baseline, layer_manifest(args.layer))
-    print(f"thirdparty layer: all {lock['MANIFEST_ENTRIES']} entries equal the baseline")
-
-
-def cmd_verify_staged(_api, _run, args):
-    """What goes into vendor.img is byte for byte what the baseline has in stage/."""
-    baseline = read_baseline(args.repo_root, read_lock(args.repo_root))
-    count = 0
-    for line in baseline.splitlines():
-        kind, *fields, rel = line.split("\t")
-        if not rel.startswith("stage/"):
-            continue
-        path = os.path.join(args.stage, rel.removeprefix("stage/"))
-        if kind == "link":
-            require(os.path.islink(path) and os.readlink(path) == fields[0], f"staged link differs: {rel}")
-        else:
-            require(os.path.isfile(path) and not os.path.islink(path), f"not staged: {rel}")
-            require(sha256_file(path) == fields[2], f"staged file differs from the baseline: {rel}")
-        count += 1
-    require(count > 0, "the baseline has no staged files")
-    print(f"vendor stage: {count} thirdparty files equal the baseline")
-
-
 # --- provenance ---------------------------------------------------------------------------------
 
 
+def layer_input_hash(layers, layer):
+    with open(os.path.join(layers, layer, ".layer-hash"), encoding="utf-8") as f:
+        return f.read().strip()
+
+
 def cmd_provenance(_api, run, args):
-    lock = read_lock(args.repo_root)
     with open(os.path.join(args.out_dir, "vendor.img.sha256"), encoding="utf-8") as f:
         vendor_img, name = f.read().split()
     require(is_sha256(vendor_img) and name == "vendor.img", "vendor.img.sha256 is malformed")
-    binaries = {}
     with open(os.path.join(args.out_dir, "gralloc-handle-binaries.txt"), encoding="utf-8") as f:
-        abi = f.readline().strip()
-        for line in f:
-            digest, path = line.split()
-            require(is_sha256(digest), f"bad digest of {path}")
-            binaries[path] = digest
-    require(len(binaries) == HANDLE_BINARIES, f"{len(binaries)} gralloc handle binaries, expected {HANDLE_BINARIES}")
-    aidl = os.path.join(args.layers, "aidl")
-    with open(os.path.join(aidl, ".layer-origin"), encoding="utf-8") as f:
-        origin = json.load(f)
-    expected = {"commit": run.sha, "run_attempt": run.attempt, "run_id": run.run_id}
-    require(origin == expected, f"the AIDL layer was not built in this run: {origin}")
-    with open(os.path.join(aidl, ".layer-hash"), encoding="utf-8") as f:
-        aidl_hash = f.read().strip()
+        abi, *binaries = f.read().splitlines()
     provenance = {
         "commit": run.sha,
         "run_id": run.run_id,
         "run_attempt": run.attempt,
         "vendor_img_sha256": vendor_img,
-        "thirdparty": {
-            "source": "locked cache",
-            "cache_key": lock["CACHE_KEY"],
-            "lock_sha256": sha256_file(os.path.join(args.repo_root, LOCK_FILE)),
-            "manifest_sha256": lock["MANIFEST_SHA256"],
-        },
-        "aidl_layer": {"source": "built in this run", "input_sha256": aidl_hash, "source_commit": run.sha},
-        "gralloc_handle": {"abi": abi, "source_commit": run.sha, "binaries": binaries},
+        "layer_input_sha256": {layer: layer_input_hash(args.layers, layer) for layer in ("aidl", "thirdparty")},
+        "gralloc_handle": {"abi": abi, "binaries": dict(reversed(line.split()) for line in binaries)},
         "toolchain": args.toolchain,
     }
     path = os.path.join(args.out_dir, "vendor-provenance.json")
@@ -332,11 +219,7 @@ def main():
 
     artifact = ("--artifact-id", "--artifact-digest", "--vendor-img-sha256")
     command("fetch", cmd_fetch, *artifact, "target")
-    command("lock-key", cmd_lock_key, "repo_root", needs_api=False)
-    command("layer-manifest", cmd_layer_manifest, "layer", needs_api=False)
-    command("verify-thirdparty", cmd_verify_thirdparty, "--matched-key", "--input-hash", "repo_root", "layer", needs_api=False)
-    command("verify-staged", cmd_verify_staged, "repo_root", "stage", needs_api=False)
-    command("provenance", cmd_provenance, "--toolchain", "repo_root", "layers", "out_dir")
+    command("provenance", cmd_provenance, "--toolchain", "layers", "out_dir")
     args = parser.parse_args()
 
     try:

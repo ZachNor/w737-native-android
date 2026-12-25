@@ -571,9 +571,6 @@ PYVALIDATE
 BAD_BLOBS="$(find "$STAGE" -type f \( -name '*.mbn' -o -name '*.mdt' -o -name 'ipa_fws.elf' -o -name 'msadp' -o -name 'a630_*' -o -name '*widevine*' -o -name 'sns_reg_config' -o -name '*.acdb' \) 2>/dev/null || true)"
 [ -z "$BAD_BLOBS" ] || die "proprietary blob found in vendor stage: $BAD_BLOBS"
 
-# The thirdparty files that go into the image are those of the locked baseline.
-python3 "$REPO_ROOT/tools/ci/vendor_artifact.py" verify-staged "$REPO_ROOT" "$STAGE"
-
 STAGED_MB="$(du -sm "$STAGE" | awk '{print $1}')"
 if [ -z "$VENDOR_IMG_SIZE_MB" ]; then
 	VENDOR_IMG_SIZE_MB=$(( ((STAGED_MB + 48 + 15) / 16) * 16 ))

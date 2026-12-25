@@ -56,7 +56,7 @@ printf '=== [components] Compiling W737 HALs ===\n'
 "$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/android.hardware.security.keymint-service.w737" 2>/dev/null || true
 normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.security.keymint-service.w737"
 
-# 8b0. Test of the gralloc handle, allocation code and mapper in one program. On this host a memfd
+# 8b0. Test of the gralloc handle, allocation code, mapper and libhardware module in one program. On this host a memfd
 # stands in for the DMA-BUF and failures are injected; needs Clang for the _Nonnull AIDL headers.
 HOST_CLANG="$(command -v clang++-18 || command -v clang++ || true)"
 [ -n "$HOST_CLANG" ] || die "clang++ not found (needed for the gralloc host test)"
@@ -84,7 +84,7 @@ setarch "$(uname -m)" -R "$WORK_DIR/host-gralloc-test-thread" --memfd 100
 # no Android linker. Never staged into vendor.img.
 "$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -static \
 	"${GRALLOC_TEST_INC[@]}" \
-	"$DEV_DIR/hardware/gralloc/w737_gralloc_test.cpp" -o "$WORK_DIR/w737-gralloc-test"
+	"$DEV_DIR/hardware/gralloc/w737_gralloc_test.cpp" -ldl -o "$WORK_DIR/w737-gralloc-test"
 "$STRIP" "$WORK_DIR/w737-gralloc-test"
 
 # 8b. Native AIDL Graphics Allocator V2 Service
