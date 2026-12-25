@@ -164,6 +164,19 @@ service vendor.w737-sensors /vendor/bin/hw/android.hardware.sensors-service.w737
     group system
     seclabel u:r:vendor_init:s0
 
+# Venus video decoder check: "setprop debug.w737.venus_probe 1" decodes the built-in test pictures and logs the
+# result under the tag w737_codec2. Never runs by itself. Same user and groups as the later Codec2 service.
+service vendor.w737-venus-probe /vendor/bin/hw/android.hardware.media.c2-service.w737 --probe
+    user mediacodec
+    group camera mediacodec
+    disabled
+    oneshot
+    seclabel u:r:vendor_init:s0
+
+on property:debug.w737.venus_probe=1
+    start vendor.w737-venus-probe
+    setprop debug.w737.venus_probe 0
+
 # Qualcomm QRTR name server, rmtfs (read-only EFS), and TFTP server for WCN3990 Wi-Fi / MSS remoteproc
 service vendor.qrtr-ns /vendor/bin/qrtr-ns -f 1
     class core

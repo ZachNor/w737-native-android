@@ -55,6 +55,8 @@ for sanitizer in address,undefined thread; do
 		"$DEV_DIR/hardware/bluetooth/w737_bluetooth_test.cpp" -o "$WORK/host-bluetooth-test-${sanitizer%%,*}"
 	g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize="$sanitizer" -fno-sanitize-recover=all \
 		"$DEV_DIR/hardware/sensors/w737_sensors_test.cpp" -o "$WORK/host-sensors-test-${sanitizer%%,*}"
+	g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize="$sanitizer" -fno-sanitize-recover=all \
+		"$DEV_DIR/hardware/codec2/w737_codec2_test.cpp" -o "$WORK/host-codec2-test-${sanitizer%%,*}"
 done
 "$WORK/host-light-test" --self-test
 "$WORK/host-vcm-test" --self-test
@@ -65,9 +67,12 @@ done
 "$WORK/host-health-test"
 "$WORK/host-bluetooth-test-address" 5
 "$WORK/host-sensors-test-address"
+python3 "$SCRIPT_DIR/gen-venus-vectors.py" --check
+"$WORK/host-codec2-test-address"
 # ThreadSanitizer cannot run with the address layout randomization of newer kernels.
 setarch "$(uname -m)" -R "$WORK/host-bluetooth-test-thread" 5
 setarch "$(uname -m)" -R "$WORK/host-sensors-test-thread"
+setarch "$(uname -m)" -R "$WORK/host-codec2-test-thread"
 
 printf '=== [3/8] Cross-compiling W737 native ARM64/ARM32 Bionic HALs ===\n'
 make -C "$DEV_DIR/hardware" \
@@ -88,6 +93,7 @@ for bin64 in \
 	"$STAGE/bin/hw/android.hardware.audio-service.w737" \
 	"$STAGE/bin/hw/android.hardware.bluetooth-service.w737" \
 	"$STAGE/bin/hw/android.hardware.sensors-service.w737" \
+	"$STAGE/bin/hw/android.hardware.media.c2-service.w737" \
 	"$STAGE/bin/hw/android.hardware.security.keymint-service.w737" \
 	"$STAGE/bin/hw/android.hardware.graphics.allocator-service.w737" \
 	"$STAGE/bin/hw/w737-camera-vcm-ctl" \
@@ -420,6 +426,28 @@ assert "adaptive-playback" not in v4l2_xml, "adaptive-playback must NOT be in me
 
 mc_xml = (stage / "etc/media_codecs.xml").read_text(encoding="utf-8")
 assert 'name="c2.android.av1-dav1d.decoder"' in mc_xml and 'max="1280x720"' in mc_xml, "AV1 720p cap missing"
+mc_root = ET.fromstring(mc_xml.encode("utf-8"))
+for inc in mc_root.iter("Include"):
+    href = inc.get("href")
+    assert (stage / "etc" / href).is_file(), f"media_codecs.xml includes {href}, which is not staged"
+    # Venus codecs may be advertised only together with the service that provides them.
+    assert href != "media_codecs_v4l2_c2_video.xml", "c2.v4l2.* codecs have no IComponentStore service yet"
+for codec in mc_root.iter("MediaCodec"):
+    if codec.get("name").startswith("c2.android."):
+        assert codec.get("update") == "true", f"{codec.get('name')}: without update=true Android refuses the entry"
+for codec in ET.fromstring(v4l2_xml.encode("utf-8")).iter("MediaCodec"):
+    if codec.get("name").endswith(".decoder"):
+        limit = codec.find("Limit[@name='concurrent-instances']")
+        assert limit is not None and limit.get("max") == "4", f"{codec.get('name')} must allow 4 instances"
+
+ueventd = (stage / "etc/ueventd.rc").read_text(encoding="utf-8")
+for node in ("/dev/video12", "/dev/video13"):
+    assert node not in ueventd, f"ueventd.rc: {node} is a camera node here; Venus nodes are found by QUERYCAP"
+probe_rc = (stage / "etc/init/init.w737.rc").read_text(encoding="utf-8").split("service vendor.w737-venus-probe ", 1)[1]
+probe_rc = probe_rc.split("\n\n", 1)[0]
+for req in ("--probe", "user mediacodec", "group camera mediacodec", "disabled", "oneshot"):
+    assert req in probe_rc, f"vendor.w737-venus-probe: missing '{req}'"
+print("  [CODEC OK] media_codecs.xml, Venus limits, ueventd.rc and the Venus probe service agree")
 
 for idc_name in ("Vendor_06cb_Product_5810.idc", "Vendor_2d1f_Product_005d.idc"):
     idc_txt = (stage / "usr/idc" / idc_name).read_text(encoding="utf-8")

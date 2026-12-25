@@ -57,5 +57,5 @@
     <!-- Future hardware HALs (re-enable individually only when their AIDL binder daemon is running):
          android.hardware.power (IPower/default v5)
          android.hardware.camera.provider (ICameraProvider/libcamera/0 v3)
-         android.hardware.media.c2 (IComponentStore/v4l2 v1) -->
+         android.hardware.media.c2 (IComponentStore/default v1) -->
 </manifest>

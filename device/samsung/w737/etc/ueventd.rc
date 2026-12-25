@@ -9,11 +9,9 @@
 /dev/dri/card0            0660   system     graphics
 /dev/dri/renderD128       0666   system     graphics
 
-# Qualcomm Venus Hardware Video Codec (v4l2_codec2)
-/dev/video12              0660   mediacodec mediacodec
-/dev/video13              0660   mediacodec mediacodec
-
-# Qualcomm CAMSS + s5k4h5yc + s5k5e3yx + dw9807-vcm (libcamera Camera HAL v3)
+# Qualcomm CAMSS + s5k4h5yc + s5k5e3yx + dw9807-vcm (libcamera Camera HAL v3) and Venus video codec.
+# Venus shares /dev/video* with CAMSS and its numbers depend on the probe order, so it gets no rule of its
+# own: the codec service runs with the extra group "camera" and finds its nodes by VIDIOC_QUERYCAP.
 /dev/media0               0660   cameraserver camera
 /dev/video*               0660   cameraserver camera
 /dev/v4l-subdev*          0660   cameraserver camera

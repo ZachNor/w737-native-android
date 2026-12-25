@@ -6,13 +6,14 @@
         <Setting name="max-video-encoder-input-buffers" value="12" />
     </Settings>
 
-    <Include href="media_codecs_v4l2_c2_video.xml" />
-    <Include href="media_codecs_google_audio.xml" />
-    <Include href="media_codecs_google_telephony.xml" />
-    <Include href="media_codecs_google_video.xml" />
+    <!-- media_codecs_v4l2_c2_video.xml (Venus, c2.v4l2.*) is not included until its IComponentStore service
+         exists: codecs without a service must not be advertised.
+         The software codecs come from /apex/com.android.media.swcodec/etc/media_codecs.xml, which Android reads
+         before this file. -->
 
+    <!-- update="true" is required for a codec that the APEX file already has; without it the entry is refused. -->
     <Decoders>
-        <MediaCodec name="c2.android.vp8.decoder" type="video/x-vnd.on2.vp8" rank="512">
+        <MediaCodec name="c2.android.vp8.decoder" type="video/x-vnd.on2.vp8" rank="512" update="true">
             <Limit name="size" min="2x2" max="1920x1080" />
             <Limit name="alignment" value="2x2" />
             <Limit name="block-size" value="16x16" />
@@ -22,7 +23,7 @@
             <Feature name="adaptive-playback" />
         </MediaCodec>
         <!-- Cap software AV1 dav1d decoder at 1280x720 so YouTube picks 1440p60 Venus VP9/AVC -->
-        <MediaCodec name="c2.android.av1-dav1d.decoder" type="video/av01" rank="512">
+        <MediaCodec name="c2.android.av1-dav1d.decoder" type="video/av01" rank="512" update="true">
             <Limit name="size" min="2x2" max="1280x720" />
             <Limit name="alignment" value="2x2" />
             <Limit name="block-size" value="16x16" />

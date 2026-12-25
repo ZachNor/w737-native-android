@@ -35,7 +35,7 @@
             <Limit name="block-size" value="16x16" />
             <Limit name="blocks-per-second" range="1-4177920" />
             <Limit name="bitrate" range="1-100000000" />
-            <Limit name="concurrent-instances" max="16" />
+            <Limit name="concurrent-instances" max="4" />
             <Limit name="performance-point-3840x2160" range="120-120" />
             <Limit name="performance-point-2560x1440" range="120-120" />
             <Limit name="performance-point-1920x1080" range="240-240" />
@@ -47,7 +47,7 @@
             <Limit name="block-size" value="16x16" />
             <Limit name="blocks-per-second" range="1-4177920" />
             <Limit name="bitrate" range="1-100000000" />
-            <Limit name="concurrent-instances" max="16" />
+            <Limit name="concurrent-instances" max="4" />
             <Limit name="performance-point-3840x2160" range="120-120" />
             <Limit name="performance-point-2560x1440" range="120-120" />
             <Limit name="performance-point-1920x1080" range="240-240" />
@@ -59,7 +59,7 @@
             <Limit name="block-size" value="16x16" />
             <Limit name="blocks-per-second" range="1-4177920" />
             <Limit name="bitrate" range="1-100000000" />
-            <Limit name="concurrent-instances" max="16" />
+            <Limit name="concurrent-instances" max="4" />
             <Limit name="performance-point-3840x2160" range="60-60" />
             <Limit name="performance-point-2560x1440" range="120-120" />
             <Limit name="performance-point-1920x1080" range="240-240" />
