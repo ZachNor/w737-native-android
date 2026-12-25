@@ -930,7 +930,7 @@ inline void TestFailures() {
     for (int i = 0; i < 4; ++i) sessions.push_back(limiter.TryAcquire());
     CHECK(sessions[3] != nullptr && limiter.TryAcquire() == nullptr);
     sessions.erase(sessions.begin());
-    CHECK(limiter.TryAcquire() != nullptr && limiter.TryAcquire() != nullptr);
+    for (int i = 0; i < 2; ++i) CHECK(limiter.TryAcquire() != nullptr);  // each one is free again at once
 }
 
 // Four sessions at once, each driven from several threads.
