@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Host self-test for w737_health_info.h with a fake /sys/class/power_supply, run by
+// Host self-test for w737_health_info.h with a fake /sys/class/power_supply and for w737_health_monitor.h, run by
 // tools/phase2a/build-vendor-img.sh.
 
 #include <cstdint>
@@ -34,6 +34,7 @@ struct HealthInfo {
 }  // namespace aidl::android::hardware::health
 
 #include "w737_health_info.h"
+#include "w737_health_monitor.h"
 
 #include <chrono>
 #include <cstdio>
@@ -155,6 +156,42 @@ void test_shutdown_is_left_to_android() {
           "the fallback without a battery has no capacity level either");
 }
 
+void test_uevents() {
+    using namespace std::string_view_literals;
+    using w737::is_power_supply_event;
+    check(is_power_supply_event("change@/devices/x\0ACTION=change\0SUBSYSTEM=power_supply\0SEQNUM=1\0"sv), "ours");
+    check(is_power_supply_event("SUBSYSTEM=power_supply"sv), "without the last zero byte");
+    check(!is_power_supply_event("add@/devices/usb1\0SUBSYSTEM=usb\0SEQNUM=2\0"sv), "another subsystem");
+    check(!is_power_supply_event("change@/x\0SUBSYSTEM=power_supply2\0"sv), "another name");
+    check(!is_power_supply_event("change@/x\0XSUBSYSTEM=power_supply\0"sv), "another key");
+    check(!is_power_supply_event(""sv) && !is_power_supply_event("\0\0"sv), "empty");
+}
+
+void test_schedule() {
+    using w737::UpdateSchedule;
+    UpdateSchedule s(1000);
+    check(s.timeout_ms(1000) == 30000 && !s.due(30999) && s.due(31000), "every 30 s without events");
+    s.updated(31000);
+    check(!s.due(60999) && s.due(61000), "and again");
+
+    s.on_event(40000);
+    check(!s.due(40099) && s.due(40100), "soon after an event");
+    s.on_event(40050);
+    check(s.due(40100), "more events do not put it off");
+    s.updated(40100);
+    int64_t now = 40100;
+    int updates = 0;
+    while (now < 55000) {
+        now += s.timeout_ms(now);
+        if (now >= 55000) break;
+        check(s.due(now), "due when the time is over");
+        s.updated(now);
+        ++updates;
+    }
+    check(updates == 7, "seven more looks, one every 2 s");
+    check(s.timeout_ms(now) <= 30000 && !s.due(54200 + 29000), "then every 30 s again");
+}
+
 }  // namespace
 
 int main() {
@@ -162,6 +199,8 @@ int main() {
     test_system_supplies_are_kept();
     test_sysfs_values_are_trimmed();
     test_shutdown_is_left_to_android();
+    test_uevents();
+    test_schedule();
     if (failures) {
         std::fprintf(stderr, "w737_health_test: %d check(s) FAILED\n", failures);
         return 1;

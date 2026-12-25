@@ -18,17 +18,22 @@
 #include <aidl/android/hardware/health/StorageInfo.h>
 
 #include "w737_health_info.h"
+#include "w737_health_monitor.h"
 
+#include <android/log.h>
 #include <android/binder_manager.h>
 #include <android/binder_process.h>
 #include <android/binder_stability.h>
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <cstdint>
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <poll.h>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -44,6 +49,15 @@ using ::aidl::android::hardware::health::HealthInfo;
 using ::aidl::android::hardware::health::IHealthInfoCallback;
 using ::aidl::android::hardware::health::StorageInfo;
 using ::w737::collect_health_info;
+
+void log_health(const std::string& message) {
+    __android_log_write(ANDROID_LOG_INFO, "w737_health", message.c_str());
+}
+
+int64_t now_ms() {
+    using std::chrono::steady_clock;
+    return std::chrono::duration_cast<std::chrono::milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
 
 class W737Health final : public BnHealth {
 public:
@@ -78,6 +92,12 @@ public:
         std::vector<std::shared_ptr<IHealthInfoCallback>> targets;
         {
             std::lock_guard<std::mutex> lk(mu_);
+            if (snapshot.chargerUsbOnline != last_info_.chargerUsbOnline ||
+                snapshot.batteryStatus != last_info_.batteryStatus) {
+                log_health("charger " + std::string(snapshot.chargerUsbOnline ? "online" : "offline") +
+                           ", battery status " + std::to_string(static_cast<int>(snapshot.batteryStatus)) + ", " +
+                           std::to_string(snapshot.batteryLevel) + " %");
+            }
             last_info_ = snapshot;
             targets = callbacks_;
         }
@@ -171,6 +191,24 @@ private:
     std::vector<std::shared_ptr<IHealthInfoCallback>> callbacks_;
 };
 
+// Never returns.
+void watch_power_supplies(W737Health& service) {
+    const int fd = w737::open_uevent_socket();
+    log_health(fd >= 0 ? "listening to uevents"
+                       : "no uevents, looking every 30 s: " + std::string(std::strerror(-fd)));
+    w737::UpdateSchedule schedule(now_ms());
+    for (;;) {
+        pollfd p{fd, POLLIN, 0};  // poll() ignores a negative fd
+        if (::poll(&p, 1, schedule.timeout_ms(now_ms())) > 0 && w737::read_power_supply_events(fd)) {
+            schedule.on_event(now_ms());
+        }
+        if (schedule.due(now_ms())) {
+            service.update();
+            schedule.updated(now_ms());
+        }
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -189,12 +227,7 @@ int main() {
     }
     std::cout << "w737_health_service: registered android.hardware.health.IHealth/default\n";
 
-    std::thread([service]() {
-        for (;;) {
-            std::this_thread::sleep_for(std::chrono::seconds(30));
-            service->update();
-        }
-    }).detach();
+    std::thread([service]() { watch_power_supplies(*service); }).detach();
 
     ABinderProcess_joinThreadPool();
     return 0;
