@@ -21,6 +21,10 @@ pwsh -File tools\install\install-phase2a-android.ps1 -Candidate <đường dẫn
 | Nguồn gốc | File candidate trùng từng byte với bản CI đã công bố; `vendor-provenance.json` khớp |
 | Ảnh | `SHA256SUMS` và SHA-256 của `vendor.img` sau giải nén |
 
+**Không bấm "Re-run all jobs" trên một run Vendor Image đã có candidate, nhất là #77 (`7359b00`).** Guard từ chối build lại, nhưng run sẽ chuyển sang đỏ và sang attempt 2, và candidate đúng sẽ bị từ chối: chỉ attempt 1 được chấp nhận.
+
+Vì vậy candidate sinh ra sau "Re-run failed jobs" (attempt 2 trở lên) cũng bị từ chối, dù pipeline vẫn tạo được: cần một commit mới. Run Lint thì được chạy lại.
+
 Artifact trên GitHub hết hạn sau 30 ngày. Sau đó kiểm tra sẽ thất bại, kể cả khi còn bản lưu trên PC.
 
 ## 2. Ghi vào tablet (cần được duyệt riêng cho từng lần)
@@ -33,9 +37,9 @@ pwsh -File tools\install\install-phase2a-android.ps1 -Candidate <file> -Apply `
 ```
 
 `tools/install/stage-vendor-img.sh` chạy trên Debian:
-1. Tìm LUN 0 theo HCTL `0:0:0:0` và phân vùng `W737_A16` theo label; từ chối phân vùng 1 đến 6.
-2. Sao lưu `vendor.img` và `grubenv` vào `/root/w737-backup-pre-<commit>/`, kèm `SHA256SUMS`.
-3. Giải nén sang file mới, kiểm SHA-256, rồi mới đổi tên thay file cũ; xóa cache và đọc lại.
+1. Tìm LUN 0 theo HCTL `0:0:0:0` và phân vùng `W737_A16` theo label; chỉ chấp nhận đúng phân vùng 7.
+2. Sao lưu `vendor.img` và `grubenv` vào `/root/w737-backup-pre-<commit>/`, kèm `SHA256SUMS`, và đối chiếu cả hai bản sao.
+3. Giải nén sang file mới, kiểm SHA-256, rồi mới đổi tên thay file cũ; xóa cache và đọc lại. Lỗi trước khi đổi tên thì file mới bị xóa và ảnh cũ còn nguyên.
 
 Nó không format, không ghi `/boot/efi`, không đặt GRUB one-shot và không reboot. Hai việc cuối là bước riêng.
 
@@ -71,5 +75,9 @@ JSON
 ## 4. Giới hạn đã biết của ledger
 
 Ngày 2026-12-25, `GITHUB_TOKEN` bị GitHub trả HTTP 403 khi tạo tag trên commit cũ `09f8cef`, sau khi commit mới hơn đã sửa file trong `.github/workflows/`. Lần chạy đầu, khi commit đó còn là đầu branch, thì tạo được. Tắt ruleset vẫn bị 403, nên ruleset không phải nguyên nhân. Nhiều khả năng là do token không có quyền với file workflow, nhưng GitHub không nói rõ.
+
+Căn cứ: dữ liệu quyền trong tài liệu GitHub (`github/docs`, `server-to-server-permissions.json`) xếp `POST /repos/{owner}/{repo}/git/refs` vào cả `Contents: write` lẫn `Workflows: write`, và `GITHUB_TOKEN` không thể được cấp quyền `workflows`. Đây **vẫn là suy luận**: log chỉ có mã 403, không có response body.
+
+`github-actions[bot]` tạo tag khi ruleset 30496274 đang bật thì chưa được chứng minh. Lần build thật kế tiếp sẽ tự kiểm chứng; nếu bị từ chối, pipeline dừng và không có candidate.
 
 Hệ quả: **không push thay đổi workflow khi một Vendor Image đang chạy.** Nếu vẫn xảy ra, job ledger thất bại và không có candidate; phải push commit mới.

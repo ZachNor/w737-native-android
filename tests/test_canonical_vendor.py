@@ -12,11 +12,21 @@ import urllib.error
 import zipfile
 
 import pytest
+import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "tools/ci"), str(ROOT / "tools/install")]
 import canonical_vendor as cv  # noqa: E402
 import install_candidate as ic  # noqa: E402
+
+
+
+def unavailable(tool):
+    """CI has every tool. A test that cannot run there is a failure, not a skip."""
+    if os.environ.get("CI"):
+        pytest.fail(f"{tool} is missing on CI")
+    pytest.skip(f"no {tool}")
+
 
 SHA = "a" * 40
 OTHER = "b" * 40
@@ -452,7 +462,6 @@ def test_staged_file_differs(layer):
 
 # --- the repository itself: lock, workflows, handle users
 
-yaml = pytest.importorskip("yaml")
 WORKFLOWS = {p.name: yaml.safe_load(p.read_text(encoding="utf-8")) for p in (ROOT / ".github/workflows").glob("*.yml")}
 ACTION = yaml.safe_load((ROOT / ".github/actions/build-vendor-image/action.yml").read_text(encoding="utf-8"))
 VENDOR = WORKFLOWS["vendor-phase2a.yml"]
@@ -614,7 +623,7 @@ def compress(data, path):
         path.write_bytes(zstd.compress(data))
     except ImportError:
         if shutil.which("zstd") is None:
-            pytest.skip("no zstd")
+            unavailable("zstd")
         path.write_bytes(subprocess.run(["zstd", "-q", "-c"], input=data, stdout=subprocess.PIPE, check=True).stdout)
 
 
@@ -633,8 +642,8 @@ class InstallerApi(FakeApi):
 
 def workflow_run(run_id, workflow):
     repo = {"full_name": REPO}
-    run = lint_run(id=run_id, path=f".github/workflows/{workflow}", head_repository=repo, repository=repo)
-    return run
+    path = f".github/workflows/{workflow}"
+    return lint_run(id=run_id, path=path, head_repository=repo, repository=repo, run_attempt=1)
 
 
 @pytest.fixture
@@ -815,6 +824,7 @@ def test_raw_image_hash(tmp_path):
         (RUN, {"event": "workflow_dispatch"}, "event is"),
         (RUN, {"path": ".github/workflows/other.yml"}, "path is"),
         (RUN, {"repository": {"full_name": "fork/r"}}, "repository is"),
+        (RUN, {"run_attempt": 2}, "attempt 2, expected 1"),
         (501, {"conclusion": "failure"}, "conclusion is 'failure'"),
         (501, {"head_sha": OTHER}, "head_sha is"),
     ],
@@ -822,6 +832,11 @@ def test_raw_image_hash(tmp_path):
 def test_wrong_runs_on_github(site, capsys, run_id, change, match):
     site.api.by_id[run_id].update(change)
     stops(site, capsys, match)
+
+
+def test_lint_may_be_repeated(site):
+    site.api.by_id[501]["run_attempt"] = 3
+    assert site.run() == 0
 
 
 def test_newer_lint_run(site, capsys):
@@ -927,11 +942,46 @@ def test_installer_sources_choose_nothing_by_themselves():
     assert re.findall(r"^.*\$GRUBENV.*$", code, re.M) == [
         '[ "$(stat -c %s "$GRUBENV")" = 1024 ] || die "$GRUBENV is not 1024 bytes"',
         'cp -- "$GRUBENV" "$BACKUP/grubenv"',
+        '[ "$(sha256_of "$BACKUP/grubenv")" = "$(sha256_of "$GRUBENV")" ] || die "the backup of grubenv differs from $GRUBENV"',
     ]
 
 
-@pytest.mark.skipif(shutil.which("pwsh") is None, reason="no PowerShell")
+def test_stage_script_details():
+    """This script cannot run here; its order and its traps can be checked."""
+    code = (ROOT / "tools/install/stage-vendor-img.sh").read_text(encoding="utf-8")
+    assert not re.search(r"\|\s*(grep|head)\b", code)  # an early exit there kills the writer (SIGPIPE, pipefail)
+    assert '"$part/partition")" -eq 7 ]' in code
+    order = [
+        'NEW=""',
+        "trap '",
+        'mount -t ext4 "$TARGET"',
+        'cp -- "$IMG" "$BACKUP/vendor.img"',
+        '"$(sha256_of "$BACKUP/vendor.img")"',
+        '"$(sha256_of "$BACKUP/grubenv")"',
+        'NEW="$IMG.new"\n',
+        'zstd -d -q -- "$ZST" -o "$NEW"',
+        '[ "$(sha256_of "$NEW")" = "$IMG_SHA256" ]',
+        '[[ "$HEADER"',
+        'mv -f -- "$NEW" "$IMG"\nNEW=""\n',
+        "drop_caches",
+        '[ "$(sha256_of "$IMG")" = "$IMG_SHA256" ]',
+    ]
+    positions = [code.index(text) for text in order]
+    assert positions == sorted(positions)
+    assert """trap '[ -z "$NEW" ] || rm -f -- "$NEW"; if findmnt""" in code
+
+
+@pytest.mark.parametrize("ci, expected", [("true", "Failed"), ("", "Skipped")])
+def test_missing_tools_fail_on_ci(monkeypatch, ci, expected):
+    monkeypatch.setenv("CI", ci)
+    with pytest.raises(BaseException) as e:
+        unavailable("zstd")
+    assert type(e.value).__name__ == expected
+
+
 def test_powershell_wrapper(tmp_path):
+    if shutil.which("pwsh") is None:
+        unavailable("pwsh")
     script = ROOT / "tools/install/install-phase2a-android.ps1"
     for arguments, match in (
         (["-Candidate", str(tmp_path / "none.json")], "FileNotFoundError"),

@@ -42,7 +42,7 @@ for part in "${LUN0[0]}/$DISK"*; do
 	dev="/dev/$(basename "$part")"
 	[ "$(blkid -s LABEL -o value "$dev" 2>/dev/null || true)" = W737_A16 ] || continue
 	[ -z "$TARGET" ] || die "two partitions are labelled W737_A16"
-	[ "$(cat "$part/partition")" -ge 7 ] || die "$dev is one of the protected partitions 1 to 6"
+	[ "$(cat "$part/partition")" -eq 7 ] || die "$dev is labelled W737_A16 but is not partition 7"
 	TARGET="$dev"
 done
 [ -n "$TARGET" ] || die "no partition labelled W737_A16 on LUN 0"
@@ -57,7 +57,8 @@ GRUBENV=/boot/efi/EFI/BOOT/grubenv
 [ "$(stat -c %s "$GRUBENV")" = 1024 ] || die "$GRUBENV is not 1024 bytes"
 
 MNT="$(mktemp -d /mnt/w737-a16.XXXXXX)"
-trap 'if findmnt -no TARGET "$MNT" >/dev/null; then umount "$MNT"; fi; rmdir "$MNT"' EXIT
+NEW="" # set while this run has an unfinished image on the target
+trap '[ -z "$NEW" ] || rm -f -- "$NEW"; if findmnt -no TARGET "$MNT" >/dev/null; then umount "$MNT"; fi; rmdir "$MNT"' EXIT
 mount -t ext4 "$TARGET" "$MNT"
 IMG="$MNT/android/vendor.img"
 [ -f "$IMG" ] || die "no android/vendor.img on W737_A16"
@@ -74,17 +75,21 @@ cp -- "$GRUBENV" "$BACKUP/grubenv"
 (cd "$BACKUP" && sha256sum vendor.img grubenv >SHA256SUMS)
 sync
 [ "$(sha256_of "$BACKUP/vendor.img")" = "$OLD_SHA256" ] || die "the backup differs from the installed image"
+[ "$(sha256_of "$BACKUP/grubenv")" = "$(sha256_of "$GRUBENV")" ] || die "the backup of grubenv differs from $GRUBENV"
 
 # The installed image stays in place until the new one is complete and verified.
-zstd -d -q -- "$ZST" -o "$IMG.new"
-if [ "$(sha256_of "$IMG.new")" != "$IMG_SHA256" ] || ! dumpe2fs -h "$IMG.new" 2>/dev/null | grep -Eq '^Block size: +4096$'; then
-	rm -f -- "$IMG.new"
-	die "the decompressed vendor.img is not the candidate; the installed one is unchanged"
-fi
-chown --reference="$IMG" "$IMG.new"
-chmod --reference="$IMG" "$IMG.new"
+# Until then every exit removes it.
+NEW="$IMG.new"
+zstd -d -q -- "$ZST" -o "$NEW" || die "cannot decompress $ZST; the installed vendor.img is unchanged"
+[ "$(sha256_of "$NEW")" = "$IMG_SHA256" ] || die "the decompressed vendor.img is not the candidate; the installed one is unchanged"
+HEADER="$(dumpe2fs -h "$NEW" 2>/dev/null)" || die "the new vendor.img is not ext4; the installed one is unchanged"
+BLOCK_SIZE_LINE=$'\n''Block size: +4096'$'\n'
+[[ "$HEADER"$'\n' =~ $BLOCK_SIZE_LINE ]] || die "the new vendor.img has no 4096-byte blocks; the installed one is unchanged"
+chown --reference="$IMG" "$NEW"
+chmod --reference="$IMG" "$NEW"
 sync
-mv -f -- "$IMG.new" "$IMG"
+mv -f -- "$NEW" "$IMG"
+NEW=""
 sync
 echo 3 >/proc/sys/vm/drop_caches
 [ "$(sha256_of "$IMG")" = "$IMG_SHA256" ] || die "vendor.img reads back differently; restore it from $BACKUP before booting Android"

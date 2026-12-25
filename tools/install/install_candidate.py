@@ -73,7 +73,7 @@ def load_candidate(path):
     return c, raw
 
 
-def check_run(api, run_id, workflow, commit):
+def check_run(api, run_id, workflow, commit, attempt=None):
     run = api.get(f"actions/runs/{run_id}")
     require(run is not None, f"run {run_id} does not exist in {REPO}")
     require(run["id"] == run_id, "another run was returned")
@@ -90,6 +90,8 @@ def check_run(api, run_id, workflow, commit):
         require(got == value, f"run {run_id}: {key} is {got!r}, expected {value!r}")
     for key in ("repository", "head_repository"):
         require(run[key]["full_name"] == REPO, f"run {run_id}: {key} is {run[key]['full_name']!r}")
+    if attempt is not None:
+        require(run["run_attempt"] == attempt, f"run {run_id}: attempt {run['run_attempt']}, expected {attempt}")
 
 
 def raw_image_sha256(path):
@@ -121,7 +123,8 @@ def verify(api, candidate_path, work_dir):
     # What canonical_vendor.py calls a run: here the one that the operator's file names, not the newest.
     build = types.SimpleNamespace(repo=REPO, sha=commit, run_id=c["vendor_image_run_id"])
 
-    check_run(api, c["vendor_image_run_id"], cv.VENDOR_WORKFLOW, commit)
+    # A repeated Vendor Image run is not trusted, whatever its result. Lint may be repeated.
+    check_run(api, c["vendor_image_run_id"], cv.VENDOR_WORKFLOW, commit, attempt=1)
     check_run(api, c["lint_run_id"], cv.LINT_WORKFLOW, commit)
     lint = cv.newest_lint_run(api, build)
     require(lint is not None and lint["id"] == c["lint_run_id"], "a newer lint run exists for this commit")

@@ -29,7 +29,8 @@ jobs:
             device-tree-compiler \
             python3 \
             python3-pytest \
-            python3-yaml
+            python3-yaml \
+            zstd
 
       - name: Scan index & Git history for blobs, secrets, and CRLF
         run: bash tools/ci/check-no-blobs.sh
