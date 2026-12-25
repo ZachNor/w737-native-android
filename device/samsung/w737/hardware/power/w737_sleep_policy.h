@@ -144,4 +144,60 @@ private:
     int64_t check_until_ = 0;
 };
 
+// Keeps the alarm and the wake lock in the only safe order. Android suspends within a millisecond after the lock is
+// gone and may freeze this process before its next line, so the alarm that wakes the machine must be running by then.
+class SleepGate {
+public:
+    static constexpr int64_t kLockRetryMs = 5'000;
+
+    class Kernel {
+    public:
+        virtual ~Kernel() = default;
+        virtual int64_t now_ms() = 0;
+        virtual bool set_alarm(int64_t at_ms) = 0;  // -1: no alarm. A time that has passed fires at once
+        virtual bool alarm_pending() = 0;           // asks the kernel; false as well after the alarm fired
+        virtual bool stay_awake() = 0;              // takes the lock; again is no harm
+        virtual bool allow_sleep() = 0;
+    };
+
+    enum class Result {
+        kOk,
+        kRetry,   // awake for now; an alarm runs or has just fired, so the next round comes by itself
+        kBroken,  // the alarm does not work: deep sleep must stay off
+    };
+
+    // The lock must be held when this starts
+    explicit SleepGate(Kernel& kernel) : kernel_(kernel) {}
+
+    Result apply(bool allow, int64_t next_update_ms) {
+        if (!allow) {
+            if (!take_lock()) {
+                // The machine can still sleep, so it must not lose its alarm
+                kernel_.set_alarm(kernel_.now_ms() + kLockRetryMs);
+                return Result::kRetry;
+            }
+            return kernel_.set_alarm(next_update_ms) ? Result::kOk : Result::kBroken;
+        }
+        const bool alarm_set = next_update_ms >= 0 && kernel_.set_alarm(next_update_ms);
+        if (alarm_set && kernel_.alarm_pending()) {
+            if (!released_) released_ = kernel_.allow_sleep();
+            return Result::kOk;
+        }
+        take_lock();
+        // Another event came just before the alarm was due, and it fired while we set it again: nothing is wrong
+        return alarm_set && kernel_.now_ms() >= next_update_ms ? Result::kRetry : Result::kBroken;
+    }
+
+    bool released() const { return released_; }
+
+private:
+    bool take_lock() {
+        if (released_ && kernel_.stay_awake()) released_ = false;
+        return !released_;
+    }
+
+    Kernel& kernel_;
+    bool released_ = false;
+};
+
 }  // namespace w737

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Holds the kernel wake lock w737_no_deep_suspend and lets go of it when w737_sleep_policy.h allows deep sleep. Android
 // then suspends by itself as soon as nobody else holds a wake lock (music, downloads, alarms do). init takes the same
-// lock at boot, so without this service the tablet never sleeps deeply.
+// lock at boot, so without this service the tablet never sleeps deeply. It does nothing unless
+// persist.vendor.w737.autosleep is 1.
 //
 // The light HAL writes bl_power, which inotify reports; chargers come as uevents of the kernel. The timer also runs, and
 // wakes the machine, during deep sleep. Log: logcat -s w737_sleep
@@ -45,7 +46,32 @@ bool write_lock(const char* file) {
     return ok;
 }
 bool stay_awake() { return write_lock("/sys/power/wake_lock"); }
-bool allow_sleep() { return write_lock("/sys/power/wake_unlock"); }
+
+class LinuxKernel : public w737::SleepGate::Kernel {
+public:
+    explicit LinuxKernel(int timer) : timer_(timer) {}
+
+    int64_t now_ms() override { return ::now_ms(); }
+    bool set_alarm(int64_t at_ms) override {
+        itimerspec when{};
+        if (at_ms >= 0) {
+            when.it_value.tv_sec = static_cast<time_t>(at_ms / 1000);
+            when.it_value.tv_nsec = static_cast<long>(at_ms % 1000) * 1'000'000;
+        }
+        if (timerfd_settime(timer_, TFD_TIMER_ABSTIME, &when, nullptr) == 0) return true;
+        LOG(ERROR, "cannot set the alarm: %s", strerror(errno));
+        return false;
+    }
+    bool alarm_pending() override {
+        itimerspec left{};
+        return timerfd_gettime(timer_, &left) == 0 && (left.it_value.tv_sec > 0 || left.it_value.tv_nsec > 0);
+    }
+    bool stay_awake() override { return ::stay_awake(); }
+    bool allow_sleep() override { return write_lock("/sys/power/wake_unlock"); }
+
+private:
+    const int timer_;
+};
 
 [[noreturn]] void disabled(const char* why) {
     stay_awake();
@@ -89,7 +115,7 @@ bool drain(int fd) {
 
 int main() {
     if (!stay_awake()) return 1;
-    if (property("persist.vendor.w737.autosleep") == "0") disabled("switched off by persist.vendor.w737.autosleep");
+    if (property("persist.vendor.w737.autosleep") != "1") disabled("persist.vendor.w737.autosleep is not 1");
 
     const int backlight = open(kBacklightPower, O_RDONLY | O_CLOEXEC);
     if (backlight < 0) disabled("no backlight");
@@ -110,7 +136,8 @@ int main() {
     LOG(INFO, "ready: deep sleep %d s after screen off on battery, charger check every %d s",
         static_cast<int>(delay / 1000), static_cast<int>(check / 1000));
 
-    bool sleeping_allowed = false;
+    LinuxKernel kernel(timer);
+    w737::SleepGate gate(kernel);
     bool touched = false;
     std::string last_state;
     for (;;) {
@@ -122,19 +149,15 @@ int main() {
         const std::string state = std::string("screen ") + (screen_on ? "on" : "off") + ", " + w737::to_string(power);
         if (state != last_state) LOG(INFO, "%s", state.c_str());
         last_state = state;
-        if (policy.may_sleep() != sleeping_allowed) {
-            const bool allow = policy.may_sleep();
-            LOG(INFO, "%s", allow ? "deep sleep allowed" : policy.checking() ? "awake to look for a charger" : "awake");
-            // If the lock cannot be taken back, the state stays as it is and the next round tries again
-            if (allow ? allow_sleep() : stay_awake()) sleeping_allowed = allow;
+        const bool allow = policy.may_sleep();
+        const int64_t at = policy.next_update();
+        if (allow != gate.released()) {
+            const char* what = allow ? "deep sleep allowed" : policy.checking() ? "awake to look for a charger" : "awake";
+            LOG(INFO, "%s, alarm in %d s", what, at < 0 ? -1 : static_cast<int>((at - now_ms()) / 1000));
         }
-
-        itimerspec when{};
-        if (const int64_t at = policy.next_update(); at >= 0) {
-            when.it_value.tv_sec = static_cast<time_t>(at / 1000);
-            when.it_value.tv_nsec = static_cast<long>(at % 1000) * 1'000'000;
-        }
-        if (timerfd_settime(timer, TFD_TIMER_ABSTIME, &when, nullptr) != 0) disabled("timer");
+        const auto result = gate.apply(allow, at);
+        if (result == w737::SleepGate::Result::kBroken) disabled("the alarm does not work");
+        if (result == w737::SleepGate::Result::kRetry) LOG(INFO, "awake, looking again");
 
         epoll_event events[3];
         const int n = epoll_wait(epoll, events, 3, -1);

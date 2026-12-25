@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <map>
+#include <utility>
 
 using w737::Power;
 using w737::SleepPolicy;
@@ -152,6 +153,141 @@ void test_policy() {
     }
 }
 
+using Result = w737::SleepGate::Result;
+
+// The order of the calls is what counts: a machine that sleeps without an alarm may never wake up
+struct FakeKernel : w737::SleepGate::Kernel {
+    std::string calls;
+    int64_t now = 1000;
+    bool lock = true;
+    int64_t alarm = -1;
+    bool fail_alarm = false;
+    bool lose_alarm = false;
+    bool fail_lock = false;
+    int64_t set_takes = 0;  // time that passes before the alarm is set
+
+    int64_t now_ms() override { return now; }
+    bool set_alarm(int64_t at) override {
+        calls += at < 0 ? "clear " : "alarm ";
+        now += set_takes;
+        if (fail_alarm) return false;
+        alarm = lose_alarm ? -1 : at;
+        return true;
+    }
+    bool alarm_pending() override { return alarm > now; }
+    bool stay_awake() override {
+        calls += "lock ";
+        if (fail_lock) return false;
+        lock = true;
+        return true;
+    }
+    bool allow_sleep() override {
+        calls += "unlock ";
+        check(alarm > now, "the lock is never given up without a pending alarm");
+        lock = false;
+        return true;
+    }
+    std::string take() { return std::exchange(calls, {}); }
+};
+
+void test_gate() {
+    {
+        FakeKernel k;
+        w737::SleepGate gate(k);
+        check(gate.apply(false, -1) == Result::kOk && k.take() == "clear " && k.lock, "awake without a timer");
+        check(gate.apply(false, 5000) == Result::kOk && k.take() == "alarm " && k.lock, "waiting");
+        check(gate.apply(true, 9000) == Result::kOk && k.take() == "alarm unlock " && !k.lock, "alarm, then the lock");
+        check(gate.released(), "released");
+        check(gate.apply(true, 9000) == Result::kOk && k.take() == "alarm " && !k.lock, "still allowed");
+        check(gate.apply(false, 9500) == Result::kOk && k.take() == "lock alarm " && k.lock, "lock first on the way back");
+        check(!gate.released(), "not released");
+    }
+    {
+        FakeKernel k;
+        w737::SleepGate gate(k);
+        k.fail_alarm = true;
+        check(gate.apply(true, 9000) == Result::kBroken && k.lock && !gate.released(), "no alarm, no sleep");
+        check(gate.apply(false, 9000) == Result::kBroken && k.lock, "a broken timer is reported while awake, too");
+        k.fail_alarm = false;
+        k.lose_alarm = true;
+        check(gate.apply(true, 9000) == Result::kBroken && k.lock, "the kernel does not know the alarm");
+        k.lose_alarm = false;
+        check(gate.apply(true, -1) == Result::kBroken && k.lock, "sleep without a next look is refused");
+        check(k.calls.find("unlock") == std::string::npos, "never unlocked");
+    }
+    {
+        FakeKernel k;
+        w737::SleepGate gate(k);
+        check(gate.apply(true, 9000) == Result::kOk && !k.lock, "released");
+        k.fail_alarm = true;
+        check(gate.apply(true, 19000) == Result::kBroken && k.lock, "the alarm breaks later: the lock comes back");
+    }
+    {
+        // The alarm is due in the moment in which another event sets it again
+        for (const int64_t late : {0, 1, 700}) {
+            FakeKernel k;
+            w737::SleepGate gate(k);
+            k.now = 8999;
+            k.set_takes = 1 + late;
+            check(gate.apply(true, 9000) == Result::kRetry && k.lock && !gate.released(), "expired before the release");
+            check(k.take() == "alarm ", "no release and no needless lock");
+            FakeKernel r;
+            w737::SleepGate sleeping(r);
+            check(sleeping.apply(true, 9000) == Result::kOk && !r.lock, "released before");
+            r.take();
+            r.now = 9000 + late;
+            check(sleeping.apply(true, 9000) == Result::kRetry && r.lock && !sleeping.released(), "expired while released");
+            check(r.take() == "alarm lock ", "awake for the next round");
+            check(sleeping.apply(true, 20000) == Result::kOk && !r.lock, "and the round after it may sleep again");
+        }
+    }
+    {
+        // The lock cannot be taken back: the machine keeps an alarm, and we try again
+        FakeKernel k;
+        w737::SleepGate gate(k);
+        gate.apply(true, 9000);
+        k.fail_lock = true;
+        k.take();
+        for (const int64_t next : {int64_t{-1}, int64_t{600000}}) {
+            check(gate.apply(false, next) == Result::kRetry && gate.released(), "a lock that was not taken is not forgotten");
+            check(k.take() == "lock alarm " && k.alarm == k.now + w737::SleepGate::kLockRetryMs, "the alarm stays, soon");
+        }
+        k.fail_lock = false;
+        check(gate.apply(false, -1) == Result::kOk && k.take() == "lock clear " && k.lock, "taken at the next try");
+    }
+    {
+        // Policy and gate together: a battery event in the very millisecond of every deadline, for two days
+        FakeKernel k;
+        SleepPolicy policy;
+        w737::SleepGate gate(k);
+        int rounds = 0;
+        int retries = 0;
+        int64_t asleep = 0;
+        policy.update(false, Power::kBattery, true, k.now);
+        while (k.now < 2 * 24 * 60 * kMin) {
+            check(++rounds < 10000, "no busy loop");
+            const int64_t at = policy.next_update();
+            check(at >= 0, "always a next look");
+            const int64_t start = k.now;
+            // First an event just before the deadline whose handling takes until after it, then the alarm itself
+            k.now = std::max(k.now, at - 1);
+            if (!k.lock) asleep += k.now - start;
+            policy.update(false, Power::kBattery, false, k.now);
+            k.set_takes = 3;
+            Result result = gate.apply(policy.may_sleep(), policy.next_update());
+            check(result != Result::kBroken, "an alarm that is just due is not a broken alarm");
+            retries += result == Result::kRetry;
+            k.set_takes = 0;
+            policy.update(false, Power::kBattery, false, k.now);
+            result = gate.apply(policy.may_sleep(), policy.next_update());
+            check(result != Result::kBroken, "the next round goes on");
+            check(k.lock || k.alarm > k.now, "never asleep without an alarm");
+        }
+        check(retries > 100, "the case was met");
+        check(asleep > 40 * 60 * kMin, "and it slept nearly all the time");
+    }
+}
+
 using Files = std::map<std::string, std::map<std::string, std::string>>;
 
 Power power_of(const std::filesystem::path& root, const Files& supplies) {
@@ -212,6 +348,7 @@ void test_power() {
 
 int main() {
     test_policy();
+    test_gate();
     test_power();
     std::puts("w737_sleep_test: OK");
     return 0;
