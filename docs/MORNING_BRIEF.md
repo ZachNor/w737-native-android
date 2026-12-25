@@ -98,10 +98,8 @@ Chạy trên `ubuntu-24.04-arm` bằng `qemu-system-aarch64 -machine virt -cpu m
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\install\install-phase1-kernel.ps1
 ```
 
-### Lệnh 2 — Rút Firmware Tại Chỗ (`HCTL 0:0:0:0 part 3` RO + `0:0:0:4 MSADP`) & Cài Thử Android 16 Alpha Lên `W737_A16` (`part 7`)
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\install\install-phase2a-android.ps1 -GsiPath "C:\Users\ASUS\Downloads\w737-gsi\LineageOS-23.2-20260524-GAPPS-EXT4-GSI.img" -AndroidPartNum 7
-```
+### Lệnh 2 — Kiểm Candidate Cho `vendor.img` (thay lệnh cài lần đầu)
+Lệnh cài lần đầu với `-GsiPath` không còn: nó tự lấy run CI mới nhất. Chỉ dùng candidate được chỉ định rõ, theo `docs/DEPLOYMENT_CANDIDATE.md`.
 
 ---
 
