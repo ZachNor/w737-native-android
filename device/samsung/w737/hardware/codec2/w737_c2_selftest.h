@@ -204,10 +204,17 @@ inline void TestInterface() {
         CHECK(ConfigOne(i, pl) == kC2BadValue && QueryOne<uint32_t>(i, pl.index()) == before);
         FieldValues format;
         CHECK(i.SupportedValues(C2StreamPixelFormatInfo::output::PARAM_TYPE, 8, 4, &format) == kC2Ok);
-        CHECK(format.values == std::vector<int64_t>{0x23});
+        CHECK((format.values == std::vector<int64_t>{0x23, 0x22}));
         CHECK(i.SupportedValues(0x12345678u, 8, 4, &format) == kC2BadIndex);
         CHECK(i.SupportedValues(pl.index(), 9, 4, &format) == kC2NotFound);
+        constexpr uint32_t kFormat = C2StreamPixelFormatInfo::output::PARAM_TYPE;
+        CHECK(QueryOne<uint32_t>(i, kFormat) == 0x23);
+        CHECK(ConfigOne(i, C2StreamPixelFormatInfo::output(0u, 0x22u)) == kC2Ok);
+        CHECK(QueryOne<uint32_t>(i, kFormat) == 0x22);
         CHECK(ConfigOne(i, C2StreamPixelFormatInfo::output(0u, 0x36u)) == kC2BadValue);
+        CHECK(QueryOne<uint32_t>(i, kFormat) == 0x22);
+        CHECK(ConfigOne(i, C2StreamPixelFormatInfo::output(0u, 0x23u)) == kC2Ok);
+        CHECK(QueryOne<uint32_t>(i, kFormat) == 0x23);
 
         // Read-only parameters accept only their own value.
         std::vector<ConfigFailure> failures;
@@ -280,6 +287,73 @@ inline void TestInterface() {
         CHECK(!i.OutputPool(&pool) && i.PictureSize() == std::make_pair(320u, 240u));
     }
     CHECK(FindCodec("c2.v4l2.vp9.decoder") == &kCodecs[2] && FindCodec("c2.v4l2.av1.decoder") == nullptr);
+}
+
+// What MediaCodec.configure() sends for a 720p stream with a surface. One refused value makes it fail.
+inline void TestSurfaceRequest() {
+    for (const CodecInfo& codec : kCodecs) {
+        W737C2Interface i(codec);
+        Blob request;
+        AppendParam(&request, C2StreamPictureSizeInfo::output(0u, 1280u, 720u));
+        AppendParam(&request, C2StreamMaxPictureSizeTuning::output(0u, 1280u, 720u));
+        AppendParam(&request, C2StreamMaxBufferSizeInfo::input(0u, 345600u));
+        AppendParam(&request, C2StreamFrameRateInfo::output(0u, 23.932404f));
+        AppendParam(&request, C2RealTimePriorityTuning(0));
+        AppendParam(&request, C2StreamColorAspectsTuning::output(0u, C2Color::RANGE_LIMITED, C2Color::PRIMARIES_BT709,
+                                                                 C2Color::TRANSFER_170M, C2Color::MATRIX_BT709));
+        AppendParam(&request, C2StreamPixelFormatInfo::output(0u, kPixelFormatImplDefined));
+        Blob out;
+        std::vector<ConfigFailure> failures;
+        CHECK(i.Config(request, &out, &failures) == kC2Ok && failures.empty() && out.size() == request.size());
+        CHECK(i.PictureSize() == std::make_pair(1280u, 720u));
+    }
+}
+
+inline void TestRefusalLog() {
+    W737C2Interface i(kCodecs[0]);
+    RefusalLog log;
+    const auto config = [&](const Blob& request) {
+        Blob out;
+        std::vector<ConfigFailure> failures;
+        const int32_t status = i.Config(request, &out, &failures);
+        return log.Lines(&i, request, status, failures);
+    };
+    using Strings = std::vector<std::string>;
+    CHECK(config(One(C2StreamPixelFormatInfo::output(0u, 0x22u))).empty());
+    const Blob p010 = One(C2StreamPixelFormatInfo::output(0u, 0x36u));
+    CHECK((config(p010) == Strings{std::string("config: refused 0xd2001802 (") + C2_PARAMKEY_PIXEL_FORMAT +
+                                   "), bad value, offset 8 size 4, got 0x36"}));
+    CHECK(config(p010).empty());  // only once
+    CHECK(config(One(C2StreamPixelFormatInfo::output(0u, 0x1u))).size() == 1);
+    CHECK((config(One(C2PortActualDelayTuning::input(5u))) ==
+           Strings{std::string("config: refused 0x4000080e (") + C2_PARAMKEY_INPUT_DELAY +
+                   "), read-only, offset 0 size 12, got 0x5"}));
+    CHECK((config(One(C2SecureModeTuning(C2Config::SM_UNPROTECTED))) ==
+           Strings{"config: refused 0x60000825 (unknown), not supported, offset 0 size 12, got 0x0"}));
+    CHECK(config(One(C2SecureModeTuning(C2Config::SM_READ_PROTECTED))).empty());
+    CHECK((config({1, 2, 3}) == Strings{"config: damaged request of 3 bytes"}));
+
+    // A list is cut, and the number of lines is limited.
+    const auto list = C2PortBlockPoolsTuning::output::AllocUnique(3u);
+    for (int k = 0; k < 3; ++k) list->m.values[k] = 7;
+    RefusalLog store;
+    CHECK((store.Lines(nullptr, One(*list), kC2BadIndex, {}) ==
+           Strings{"config: refused 0x5001081a (unknown), not supported, offset 0 size 32, got 0x7 0x0 0x7 0x0 ..."}));
+    CHECK(store.Lines(nullptr, {}, kC2Ok, {}).empty());
+    RefusalLog busy;
+    size_t lines = 0;
+    std::string last;
+    for (uint32_t v = 0; v < 200; ++v) {
+        const Blob request = One(C2StreamPixelFormatInfo::output(0u, 0x1000u + v));
+        Blob out;
+        std::vector<ConfigFailure> failures;
+        const int32_t status = i.Config(request, &out, &failures);
+        for (const std::string& line : busy.Lines(&i, request, status, failures)) {
+            ++lines;
+            last = line;
+        }
+    }
+    CHECK(lines == RefusalLog::kMaxLines + 1 && last == "config: more refusals, not logged");
 }
 
 // ---- Models of the client ----
@@ -621,6 +695,8 @@ inline void TestSurface() {
         Setup s;
         s.client->keep_pictures = keep;
         s.fake.colorspace = V4L2_COLORSPACE_REC709;
+        const C2StreamPixelFormatInfo::output any(0u, kPixelFormatImplDefined);
+        CHECK(ConfigOne(*s.component->interface(), any) == kC2Ok);
         s.Start();
         for (int64_t i = 0; i < 6; ++i) s.Queue(i, kAvcVectors[i], 0, 1000 * i);
         s.QueueEnd(6);
@@ -983,6 +1059,8 @@ inline void TestStress(std::chrono::milliseconds duration) {
 inline void RunCodec2(const LogFn& log) {
     TestParams();
     TestInterface();
+    TestSurfaceRequest();
+    TestRefusalLog();
     log("Codec2 parameters: ok");
     TestSurface();
     TestBufferReuse();

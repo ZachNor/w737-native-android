@@ -79,12 +79,12 @@ ScopedAStatus ToStatus(int32_t status) {
 
 // ---- Graphic buffers ----
 
-// What the graphics allocator gives us for a YCBCR_420_888 video buffer.
-Nv12Layout GrallocNv12Layout(uint32_t width, uint32_t height) {
+// What the graphics allocator gives us for a video buffer.
+Nv12Layout GrallocLayout(uint32_t width, uint32_t height, uint32_t format) {
     using ::aidl::android::hardware::graphics::common::BufferUsage;
     using ::aidl::android::hardware::graphics::common::PixelFormat;
     const auto layout = w737::gralloc::compute_layout(
-            static_cast<int32_t>(width), static_cast<int32_t>(height), 1, PixelFormat::YCBCR_420_888,
+            static_cast<int32_t>(width), static_cast<int32_t>(height), 1, static_cast<PixelFormat>(format),
             static_cast<uint64_t>(BufferUsage::VIDEO_DECODER) | static_cast<uint64_t>(BufferUsage::GPU_TEXTURE), 0);
     Nv12Layout out;
     if (!layout.supported || layout.num_planes != 2 || layout.strides[0] != layout.strides[1]) return out;
@@ -93,6 +93,9 @@ Nv12Layout GrallocNv12Layout(uint32_t width, uint32_t height) {
     out.pixel_bytes = layout.total_pixel_bytes;
     out.alloc_size = layout.total_alloc_size;
     return out;
+}
+Nv12Layout GrallocNv12Layout(uint32_t width, uint32_t height) {
+    return GrallocLayout(width, height, kPixelFormatYuv420);
 }
 
 // LL-NDK, but not declared in the NDK.
@@ -155,6 +158,7 @@ public:
         c2::IGraphicBufferAllocator::Description d;
         d.width = static_cast<int32_t>(width);
         d.height = static_cast<int32_t>(height);
+        // Never what the client has configured: that is IMPLEMENTATION_DEFINED with a surface.
         d.format = static_cast<int32_t>(kPixelFormatYuv420);
         d.usage = static_cast<int64_t>(usage);
         c2::IGraphicBufferAllocator::Allocation a;
@@ -253,10 +257,12 @@ public:
     ScopedAStatus config(const c2::Params& params, bool /*may_block*/, ConfigResult* out) override {
         if (interface_ == nullptr) {
             out->status.status = params.params.empty() ? kC2Ok : kC2BadIndex;
+            LogRefusals(params.params, out->status.status, {});
             return ScopedAStatus::ok();
         }
         std::vector<ConfigFailure> failures;
         out->status.status = interface_->Config(params.params, &out->params.params, &failures);
+        LogRefusals(params.params, out->status.status, failures);
         for (const ConfigFailure& f : failures) {
             c2::SettingResult r;
             r.failure = static_cast<c2::SettingResult::Failure>(f.reason);
@@ -303,8 +309,15 @@ public:
     }
 
 private:
+    void LogRefusals(const Blob& request, int32_t status, const std::vector<ConfigFailure>& failures) {
+        for (const std::string& line : refusals_.Lines(interface_.get(), request, status, failures)) {
+            Log(name_ + ": " + line);
+        }
+    }
+
     const std::string name_;
     const std::shared_ptr<W737C2Interface> interface_;
+    RefusalLog refusals_;
 };
 
 class ComponentInterface : public c2::BnComponentInterface {
@@ -687,6 +700,13 @@ bool CheckGrallocLayout() {
         for (uint32_t height = 2; height <= 2304; height += 14) {
             const Nv12Layout g = GrallocNv12Layout(width, height);
             const Nv12Layout r = ReferenceNv12Layout(width, height);
+            // Same buffer if someone on the way replaces the format.
+            const Nv12Layout any = GrallocLayout(width, height, kPixelFormatImplDefined);
+            if (any.stride != g.stride || any.uv_offset != g.uv_offset || any.pixel_bytes != g.pixel_bytes ||
+                any.alloc_size != g.alloc_size) {
+                Log(Format("FAIL gralloc IMPLEMENTATION_DEFINED is not NV12 at %ux%u", width, height));
+                return false;
+            }
             if (g.stride != r.stride || g.uv_offset != r.uv_offset || g.pixel_bytes != r.pixel_bytes ||
                 g.alloc_size < r.alloc_size) {
                 Log(Format("FAIL gralloc NV12 layout differs from Venus at %ux%u", width, height));

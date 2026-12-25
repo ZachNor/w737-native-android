@@ -43,6 +43,9 @@ ro.config.media_vol_steps=25
 media.c2.hal.selection=aidl
 # ION (16) + BUFFERQUEUE (18), the AOSP default. The Venus service needs GRALLOC (17) and BLOB (19) to be off.
 debug.stagefright.c2-poolmask=0x50000
+# Encoders with an input surface (screenrecord, recording in apps) use the framework's GraphicBufferSource. Without -1
+# the framework makes no input surface at all here, and CCodec::createInputSurface() crashes on the null pointer.
+debug.stagefright.c2inputsurface=-1
 persist.vendor.v4l2_codec2.rank.decoder=1
 ro.vendor.v4l2_codec2.decode_concurrent_instances=4
 

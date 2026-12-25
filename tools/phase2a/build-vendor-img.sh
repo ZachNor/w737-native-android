@@ -466,6 +466,7 @@ for req in ("interface aidl android.hardware.media.c2.IComponentStore/default", 
 assert "oneshot" not in codec2_rc and "disabled" not in codec2_rc, "vendor.w737-codec2 must start and restart"
 props = (stage / "build.prop").read_text(encoding="utf-8").splitlines()
 assert "debug.stagefright.c2-poolmask=0x50000" in props, "the Codec2 service needs c2-poolmask 0x50000"
+assert "debug.stagefright.c2inputsurface=-1" in props, "encoders with an input surface crash without c2inputsurface -1"
 
 ueventd = (stage / "etc/ueventd.rc").read_text(encoding="utf-8")
 for node in ("/dev/video12", "/dev/video13"):

@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -50,6 +51,7 @@ inline constexpr uint32_t kMinOutputDelay = 4;
 inline constexpr uint32_t kMaxOutputDelay = 24;
 inline constexpr uint32_t kInputDelay = 4;
 inline constexpr uint32_t kPixelFormatYuv420 = 0x23;            // HAL_PIXEL_FORMAT_YCBCR_420_888
+inline constexpr uint32_t kPixelFormatImplDefined = 0x22;       // HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED
 inline constexpr uint64_t kGrallocUsageVideoDecoder = 1u << 22;  // passes through C2MemoryUsage unchanged
 
 // C2AndroidMemoryUsage::asGrallocUsage(), without PROTECTED, which we never support.
@@ -192,6 +194,13 @@ public:
             }
         }
         return kC2NotFound;
+    }
+
+    // Empty if there is no such parameter.
+    std::string NameOf(uint32_t index) const {
+        const std::lock_guard<std::mutex> lock(mu_);
+        const auto it = params_.find(index);
+        return it != params_.end() ? it->second.info.name : std::string();
     }
 
     // For every core index that occurs in SupportedParams().
@@ -364,8 +373,11 @@ private:
         Add(C2_PARAMKEY_MAX_PICTURE_SIZE, kWritable, C2StreamMaxPictureSizeTuning::output(0u, 320u, 240u), SizeFields(),
             {kSizeIndex});
         Add(C2_PARAMKEY_CROP_RECT, kReadOnly, C2StreamCropRectInfo::output(0u, C2Rect(320u, 240u)));
+        // With a surface the framework asks for COLOR_FormatSurface, which arrives as IMPLEMENTATION_DEFINED. To
+        // refuse it makes MediaCodec.configure() fail. The buffers are NV12 either way: we always allocate
+        // YCBCR_420_888.
         Add(C2_PARAMKEY_PIXEL_FORMAT, kWritable, C2StreamPixelFormatInfo::output(0u, kPixelFormatYuv420),
-            {Value32(ValuesOf({kPixelFormatYuv420}))});
+            {Value32(ValuesOf({kPixelFormatYuv420, kPixelFormatImplDefined}))});
         Add(C2_PARAMKEY_INPUT_MAX_BUFFER_SIZE, kWritable, C2StreamMaxBufferSizeInfo::input(0u, kMinInputSize),
             {Value32(RangeOf<uint32_t>(kMinInputSize, kMaxInputSize, 1))}, {kMaxSizeIndex});
         AddProfiles();
@@ -547,6 +559,96 @@ private:
     bool default_color_set_ = false;
     uint32_t requested_input_size_ = 0;
     ColorAspects stream_color_;
+};
+
+// Log lines for what Config() refuses. Each refusal is reported once (an unknown parameter once whatever its value),
+// and one object gives at most kMaxLines lines and a last one that says so. Thread-safe.
+class RefusalLog {
+public:
+    static constexpr size_t kMaxLines = 32;
+
+    // interface is nullptr for objects without parameters, which refuse everything.
+    std::vector<std::string> Lines(const W737C2Interface* interface, const Blob& request, int32_t status,
+                                   const std::vector<ConfigFailure>& failures) {
+        std::vector<std::string> out;
+        if (status == kC2Ok) return out;
+        std::vector<ParamView> params;
+        if (!ParseParams(request, &params)) {
+            Report(&out, "damaged", Format("config: damaged request of %zu bytes", request.size()));
+            return out;
+        }
+        std::vector<ConfigFailure> all = failures;
+        if (interface == nullptr) {
+            for (const ParamView& p : params) {
+                ConfigFailure f;
+                f.reason = ConfigFailure::kBadIndex;
+                f.index = p.index;
+                f.size = static_cast<uint32_t>(p.size);
+                all.push_back(std::move(f));
+            }
+        }
+        for (const ConfigFailure& f : all) {
+            const std::string name = interface != nullptr ? interface->NameOf(f.index) : std::string();
+            const std::string what =
+                    Format("config: refused 0x%08x (%s), %s, offset %u size %u", f.index,
+                           name.empty() ? "unknown" : name.c_str(), Reason(f.reason), f.offset, f.size);
+            const std::string line = what + ", got " + Value(params, f);
+            Report(&out, f.reason == ConfigFailure::kBadIndex ? what : line, line);
+        }
+        return out;
+    }
+
+private:
+    static const char* Reason(ConfigFailure::Reason reason) {
+        switch (reason) {
+            case ConfigFailure::kBadType:
+                return "wrong size";
+            case ConfigFailure::kBadPort:
+                return "wrong port";
+            case ConfigFailure::kBadIndex:
+                return "not supported";
+            case ConfigFailure::kReadOnly:
+                return "read-only";
+            case ConfigFailure::kMismatch:
+                return "mismatch";
+            case ConfigFailure::kBadValue:
+                return "bad value";
+        }
+        return "?";
+    }
+
+    // The refused field, or the start of the whole parameter.
+    static std::string Value(const std::vector<ParamView>& params, const ConfigFailure& f) {
+        for (const ParamView& p : params) {
+            if (p.index != f.index) continue;
+            size_t begin = kParamHeaderSize;
+            size_t end = p.size;
+            if (f.offset >= kParamHeaderSize && static_cast<size_t>(f.offset) + f.size <= p.size) {
+                begin = f.offset;
+                end = begin + f.size;
+            }
+            constexpr size_t kMaxBytes = 16;
+            std::string text;
+            for (size_t i = begin; i + 4 <= end && i < begin + kMaxBytes; i += 4) {
+                uint32_t word = 0;
+                std::memcpy(&word, p.data + i, sizeof(word));
+                if (!text.empty()) text += ' ';
+                text += Format("0x%x", word);
+            }
+            if (end - begin > kMaxBytes) text += " ...";
+            return text.empty() ? "nothing" : text;
+        }
+        return "nothing";
+    }
+
+    void Report(std::vector<std::string>* out, const std::string& key, const std::string& line) {
+        const std::lock_guard<std::mutex> lock(mu_);
+        if (seen_.size() > kMaxLines || !seen_.insert(key).second) return;
+        out->push_back(seen_.size() <= kMaxLines ? line : "config: more refusals, not logged");
+    }
+
+    std::mutex mu_;
+    std::set<std::string> seen_;
 };
 
 }  // namespace w737::codec2
