@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Native AIDL ISensors V3 HAL for Samsung Galaxy Book2 (SM-W737PZ): the LSM6DSM accelerometer of the
-// Qualcomm sensor core (SLPI), reached over AF_QIPCRTR (SSC service 400). Log: logcat -s w737_sensors
+// Native AIDL ISensors V3 HAL for Samsung Galaxy Book2 (SM-W737PZ): the LSM6DSM accelerometer and
+// gyroscope and the AK0991x magnetometer of the Qualcomm sensor core (SLPI), reached over AF_QIPCRTR
+// (SSC service 400). Log: logcat -s w737_sensors
 //
 // One thread owns the QRTR socket and writes the event queue. Binder calls only change SensorsCore
 // under a short lock and wake that thread. It sleeps in poll() without a timeout while nothing is due.
@@ -235,7 +236,10 @@ class SensorsDaemon {
 
     SensorsDaemon()
         : core_({.send = [this](const std::vector<uint8_t>& pkt) { packets_.push_back(pkt); },
-                 .emit_accel = [this](int64_t ts, const Vec3& v) { events_.push_back({session_, AccelEvent(ts, v)}); },
+                 .emit_sample =
+                         [this](int32_t handle, int64_t ts, const Vec3& v, int32_t status) {
+                             events_.push_back({session_, SampleEvent(handle, ts, v, status)});
+                         },
                  .emit_flush = [this](int32_t handle) { events_.push_back({session_, FlushEvent(handle)}); },
                  .log = [](const std::string& line) { Log("%s", line.c_str()); }}) {}
 
@@ -259,9 +263,14 @@ class SensorsDaemon {
 
     bool available() const { return available_; }
 
-    bool WaitAccelReady(std::chrono::seconds timeout) {
+    bool WaitAllReady(std::chrono::seconds timeout) {
         std::unique_lock<std::mutex> lock(core_mu_);
-        return ready_cv_.wait_for(lock, timeout, [this] { return core_.accel_ready(); });
+        return ready_cv_.wait_for(lock, timeout, [this] { return core_.all_ready(); });
+    }
+
+    bool SensorReady(int32_t handle) {
+        std::lock_guard<std::mutex> lock(core_mu_);
+        return core_.ready(handle);
     }
 
     // Ends the current session: stops the stream and forgets events that are not delivered yet
@@ -287,7 +296,7 @@ class SensorsDaemon {
             core_.OnClientDisconnect(NowMs());
         }
         Wake();
-        Log("sensorservice died, stream closed");
+        Log("sensorservice died, streams closed");
     }
 
     bool AttachQueues(uint64_t session, const FmqLayout& events, const FmqLayout& wake_lock) {
@@ -332,16 +341,21 @@ class SensorsDaemon {
         bool is_flush() const { return event.sensorType == SensorType::META_DATA; }
     };
 
-    static Event AccelEvent(int64_t ts, const Vec3& v) {
+    static SensorType TypeOf(int32_t handle) {
+        if (handle == kHandleGyro) return SensorType::GYROSCOPE;
+        return handle == kHandleMag ? SensorType::MAGNETIC_FIELD : SensorType::ACCELEROMETER;
+    }
+
+    static Event SampleEvent(int32_t handle, int64_t ts, const Vec3& v, int32_t status) {
         Event::EventPayload::Vec3 vec{};
         vec.x = v.x;
         vec.y = v.y;
         vec.z = v.z;
-        vec.status = SensorStatus::ACCURACY_HIGH;
+        vec.status = static_cast<SensorStatus>(status);
         Event e{};
         e.timestamp = ts;
-        e.sensorHandle = kHandleAccel;
-        e.sensorType = SensorType::ACCELEROMETER;
+        e.sensorHandle = handle;
+        e.sensorType = TypeOf(handle);
         e.payload.set<Event::EventPayload::vec3>(vec);
         return e;
     }
@@ -438,9 +452,9 @@ class SensorsDaemon {
                 OnControl(rx->data(), static_cast<size_t>(n));
             } else if (service_up_ && src.sq_node == ssc_.sq_node && src.sq_port == ssc_.sq_port) {
                 std::lock_guard<std::mutex> lock(core_mu_);
-                const bool was_ready = core_.accel_ready();
+                const bool was_ready = core_.all_ready();
                 core_.OnPacket(rx->data(), static_cast<size_t>(n), NowMs(), NowNs(CLOCK_BOOTTIME));
-                if (!was_ready && core_.accel_ready()) ready_cv_.notify_all();
+                if (!was_ready && core_.all_ready()) ready_cv_.notify_all();
             }
         }
         return true;
@@ -558,22 +572,17 @@ class SensorsService : public aidl_sensors::BnSensors {
     ScopedAStatus getSensorsList(std::vector<SensorInfo>* out) override {
         out->clear();
         if (!daemon_.available()) return ScopedAStatus::ok();
-        SensorInfo s;
-        s.sensorHandle = kHandleAccel;
-        s.name = "LSM6DSM Accelerometer";
-        s.vendor = "STMicroelectronics";
-        s.version = 1;
-        s.type = SensorType::ACCELEROMETER;
-        s.typeAsString = "android.sensor.accelerometer";
-        s.maxRange = 78.4532f;
-        s.resolution = 0.0023956f;
-        s.power = 0.25f;
-        s.minDelayUs = static_cast<int32_t>(kMinPeriodNs / 1000);
-        s.maxDelayUs = static_cast<int32_t>(kMaxPeriodNs / 1000);
-        s.fifoReservedEventCount = 0;
-        s.fifoMaxEventCount = 0;
-        s.flags = SensorInfo::SENSOR_FLAG_BITS_CONTINUOUS_MODE;
-        out->push_back(std::move(s));
+        out->push_back(Info(kHandleAccel, "LSM6DSM Accelerometer", "STMicroelectronics", SensorType::ACCELEROMETER,
+                            "android.sensor.accelerometer", 78.4532f, 0.0023956f, 0.25f));
+        // The framework reads this list once, so do not offer what the SLPI does not have
+        if (daemon_.SensorReady(kHandleGyro)) {
+            out->push_back(Info(kHandleGyro, "LSM6DSM Gyroscope", "STMicroelectronics", SensorType::GYROSCOPE,
+                                "android.sensor.gyroscope", 34.906586f, 0.0012217f, 0.6f));
+        }
+        if (daemon_.SensorReady(kHandleMag)) {
+            out->push_back(Info(kHandleMag, "AK0991x Magnetometer", "Asahi Kasei Microdevices",
+                                SensorType::MAGNETIC_FIELD, "android.sensor.magnetic_field", 4912.0f, 0.15f, 1.1f));
+        }
         return ScopedAStatus::ok();
     }
 
@@ -603,24 +612,24 @@ class SensorsService : public aidl_sensors::BnSensors {
     }
 
     ScopedAStatus activate(int32_t handle, bool enabled) override {
-        if (!IsAccel(handle)) return Status(STATUS_BAD_VALUE);
+        if (!IsSensor(handle)) return Status(STATUS_BAD_VALUE);
         return Status(daemon_.Update([&](SensorsCore& core, bool initialized) {
             if (!initialized) return STATUS_INVALID_OPERATION;
-            core.SetEnabled(enabled);
+            core.SetEnabled(handle, enabled);
             return STATUS_OK;
         }));
     }
 
     ScopedAStatus batch(int32_t handle, int64_t period_ns, int64_t max_latency_ns) override {
-        if (!IsAccel(handle) || period_ns <= 0 || max_latency_ns < 0) return Status(STATUS_BAD_VALUE);
+        if (!IsSensor(handle) || period_ns <= 0 || max_latency_ns < 0) return Status(STATUS_BAD_VALUE);
         return Status(daemon_.Update([&](SensorsCore& core, bool) {
-            core.SetPeriodNs(period_ns);
+            core.SetPeriodNs(handle, period_ns);
             return STATUS_OK;
         }));
     }
 
     ScopedAStatus flush(int32_t handle) override {
-        if (!IsAccel(handle)) return Status(STATUS_BAD_VALUE);
+        if (!IsSensor(handle)) return Status(STATUS_BAD_VALUE);
         return Status(daemon_.Update([&](SensorsCore& core, bool) {
             return core.RequestFlush(handle) ? STATUS_OK : STATUS_BAD_VALUE;
         }));
@@ -647,7 +656,27 @@ class SensorsService : public aidl_sensors::BnSensors {
     static void OnDied(void* cookie) { (*static_cast<std::function<void()>*>(cookie))(); }
     static void OnUnlinked(void* cookie) { delete static_cast<std::function<void()>*>(cookie); }
 
-    bool IsAccel(int32_t handle) const { return daemon_.available() && handle == kHandleAccel; }
+    bool IsSensor(int32_t handle) const { return daemon_.available() && SensorsCore::IsHandle(handle); }
+
+    static SensorInfo Info(int32_t handle, const char* name, const char* vendor, SensorType type, const char* type_name,
+                           float max_range, float resolution, float power_ma) {
+        SensorInfo s;
+        s.sensorHandle = handle;
+        s.name = name;
+        s.vendor = vendor;
+        s.version = 1;
+        s.type = type;
+        s.typeAsString = type_name;
+        s.maxRange = max_range;
+        s.resolution = resolution;
+        s.power = power_ma;
+        s.minDelayUs = static_cast<int32_t>(kMinPeriodNs / 1000);
+        s.maxDelayUs = static_cast<int32_t>(kMaxPeriodNs / 1000);
+        s.fifoReservedEventCount = 0;
+        s.fifoMaxEventCount = 0;
+        s.flags = SensorInfo::SENSOR_FLAG_BITS_CONTINUOUS_MODE;
+        return s;
+    }
 
     void Unlink() {
         if (cookie_) AIBinder_unlinkToDeath(callback_->asBinder().get(), recipient_.get(), cookie_);
@@ -665,8 +694,8 @@ class SensorsService : public aidl_sensors::BnSensors {
 static int RunService() {
     auto& daemon = *new SensorsDaemon;
     // sensorservice reads the sensor list once, so give the SLPI a moment to come up
-    if (daemon.Start() && !daemon.WaitAccelReady(std::chrono::seconds(8))) {
-        Log("the accelerometer is not up yet, registering anyway");
+    if (daemon.Start() && !daemon.WaitAllReady(std::chrono::seconds(8))) {
+        Log("not all sensors are up yet, registering anyway");
     }
 
     ABinderProcess_setThreadPoolMaxThreadCount(2);

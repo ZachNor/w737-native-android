@@ -4,6 +4,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -49,6 +50,12 @@ inline bool WriteStringToFile(const std::string& content, const std::string& pat
     if (!ok) unlink(path.c_str());
     errno = saved_errno;
     return ok;
+}
+
+inline bool RemoveFileIfExists(const std::string& path, std::string* error = nullptr) {
+    if (unlink(path.c_str()) == 0 || errno == ENOENT) return true;
+    if (error != nullptr) *error = strerror(errno);
+    return false;
 }
 
 }  // namespace android::base

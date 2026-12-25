@@ -35,19 +35,19 @@ on init
     write /config/usb_gadget/g1/configs/b.1/strings/0x409/configuration "adb"
     write /config/usb_gadget/g1/configs/b.1/MaxPower 500
     symlink /config/usb_gadget/g1/functions/ffs.adb /config/usb_gadget/g1/configs/b.1/f1
-    mkdir /dev/usb-ffs 0775 shell shell
-    mkdir /dev/usb-ffs/adb 0770 shell shell
-    mount functionfs adb /dev/usb-ffs/adb uid=2000,gid=2000
 
 on fs
     # Configure 4 GB RAM ZRAM lz4 swap from /vendor/etc/fstab.w737
     write /sys/block/zram0/comp_algorithm lz4
     swapon_all /vendor/etc/fstab.w737
-    write /proc/sys/vm/swappiness 60
+    write /proc/sys/vm/swappiness 100
     write /proc/sys/vm/page-cluster 0
     write /proc/sys/vm/vfs_cache_pressure 100
 
 on post-fs
+    # Must be done before adbd starts: adbd uses USB for good if it finds /dev/usb-ffs/adb/ep0, and without
+    # a USB device controller it then tries to bind the gadget every second forever
+    exec u:r:init:s0 root root -- /vendor/bin/w737-boot-tune.sh usb-ffs
     start vendor.w737-logcat-log
     exec_background u:r:init:s0 root root -- /vendor/bin/w737-boot-tune.sh dmesg-snap post-fs
 
@@ -57,6 +57,9 @@ on post-fs-data
     mkdir /data/vendor/wifi 0770 wifi wifi
     mkdir /data/vendor/wifi/wpa 0770 wifi wifi
     mkdir /data/vendor/wifi/wpa/sockets 0770 wifi wifi
+    mkdir /data/vendor/wifi/hostapd 0770 wifi wifi
+    mkdir /data/vendor/wifi/hostapd/ctrl 0770 wifi wifi
+    mkdir /data/vendor/wifi/hostapd/sockets 0770 wifi wifi
     # tqftpserv creates only the last component of its /readwrite/ directory, so without the parent
     # every modem write (server_check.txt, mcfg.tmp) fails
     mkdir /data/vendor/tmp 0771 root root
@@ -79,15 +82,16 @@ on boot
     # Lock deep s2idle suspend until Adreno 630 GMU resume is verified (screen still turns off/locks)
     write /sys/power/wake_lock w737_no_deep_suspend
 
+    # Background work stays on the four small cores, the big ones are for what is on the screen
+    write /dev/cpuset/background/cpus 0-3
+    write /dev/cpuset/system-background/cpus 0-3
+    write /dev/cpuset/restricted/cpus 0-3
+
     # Adreno 630 GPU devfreq responsiveness & CPU policy0 floor (576 MHz)
     write /sys/class/devfreq/5000000.gpu/polling_interval 10
     write /sys/devices/system/cpu/cpufreq/policy0/scaling_governor schedutil
     write /sys/devices/system/cpu/cpufreq/policy4/scaling_governor schedutil
     write /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq 576000
-    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 500
-    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 20000
-    write /sys/devices/system/cpu/cpufreq/policy4/schedutil/up_rate_limit_us 500
-    write /sys/devices/system/cpu/cpufreq/policy4/schedutil/down_rate_limit_us 20000
 
     # WCN3990 Wi-Fi socket receive buffer tuning
     write /proc/sys/net/core/rmem_max 16777216
@@ -126,6 +130,18 @@ service vendor.w737-logcat-log /vendor/bin/w737-boot-tune.sh logcat-log
     disabled
     oneshot
     seclabel u:r:init:s0
+
+# One controlled suspend for tests: "setprop debug.w737.suspend_test 30" suspends the machine and the RTC
+# wakes it 30 s later (10 to 900). Never runs by itself. Log: /mnt/vendor/bootlogs/suspend-test.log
+service vendor.w737-suspend-test /vendor/bin/w737-boot-tune.sh suspend-test
+    user root
+    group root log system
+    disabled
+    oneshot
+    seclabel u:r:init:s0
+
+on property:debug.w737.suspend_test=*
+    start vendor.w737-suspend-test
 
 # Native C++20 AIDL Light HAL V2 Service (drives /sys/class/backlight/w737_bl/*)
 service vendor.w737-lights /vendor/bin/hw/android.hardware.lights-aidl-service.w737
@@ -209,12 +225,23 @@ service vendor.tqftpserv /vendor/bin/tqftpserv
     seclabel u:r:vendor_init:s0
 
 # wpa_supplicant (AIDL ISupplicant V4); started on demand by the Wi-Fi framework
-service wpa_supplicant /vendor/bin/hw/wpa_supplicant -O/data/vendor/wifi/wpa/sockets -dd -g@android:wpa_wlan0
+service wpa_supplicant /vendor/bin/hw/wpa_supplicant -O/data/vendor/wifi/wpa/sockets -g@android:wpa_wlan0
     interface aidl android.hardware.wifi.supplicant.ISupplicant/default
     class main
     socket wpa_wlan0 dgram 660 wifi wifi
     user wifi
     group wifi inet keystore
+    capabilities NET_ADMIN NET_RAW
+    disabled
+    oneshot
+    seclabel u:r:vendor_init:s0
+
+# hostapd (AIDL IHostapd V3); started on demand by the Wi-Fi framework for the hotspot
+service hostapd /vendor/bin/hw/hostapd
+    interface aidl android.hardware.wifi.hostapd.IHostapd/default
+    class main
+    user wifi
+    group wifi net_raw net_admin
     capabilities NET_ADMIN NET_RAW
     disabled
     oneshot

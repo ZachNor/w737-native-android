@@ -5,8 +5,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -16,9 +19,33 @@
 namespace w737::sensors {
 
 constexpr int32_t kHandleAccel = 1;
+constexpr int32_t kHandleGyro = 2;
+constexpr int32_t kHandleMag = 3;
 constexpr int64_t kMinPeriodNs = 10'000'000;       // 100 Hz
 constexpr int64_t kMaxPeriodNs = 200'000'000;      // 5 Hz
 constexpr int64_t kDefaultPeriodNs = 40'000'000;   // activate() without batch()
+
+// Accuracy of a sample: the SLPI and Android use the same values
+constexpr int32_t kStatusUnreliable = 0;
+constexpr int32_t kStatusMedium = 2;
+constexpr int32_t kStatusHigh = 3;
+
+// One SLPI data stream. The calibration streams have no handle: they run while their parent does and
+// report the offset that is subtracted from its samples.
+struct StreamSpec {
+    int32_t handle;
+    const char* type;
+    int parent;               // Index of the stream this one calibrates, or -1
+    int32_t default_status;   // Until a calibration has been reported
+};
+inline constexpr StreamSpec kStreamSpecs[] = {
+        {kHandleAccel, "accel", -1, kStatusHigh},
+        {kHandleGyro, "gyro", -1, kStatusMedium},
+        {kHandleMag, "mag", -1, kStatusUnreliable},
+        {0, "gyro_cal", 1, 0},
+        {0, "mag_cal", 2, 0},
+};
+constexpr size_t kStreamCount = sizeof(kStreamSpecs) / sizeof(kStreamSpecs[0]);
 
 inline float PeriodToRateHz(int64_t period_ns) {
     return 1e9f / static_cast<float>(std::clamp(period_ns, kMinPeriodNs, kMaxPeriodNs));
@@ -44,11 +71,12 @@ class TimestampSync {
     int64_t last_emitted_ns_{0};
 };
 
+// Accel must be there; the other streams are optional and only looked for in the fast phase.
 class SensorsCore {
   public:
     struct Callbacks {
         std::function<void(const std::vector<uint8_t>&)> send;  // A QMI packet for the SSC service
-        std::function<void(int64_t ts_ns, const Vec3&)> emit_accel;
+        std::function<void(int32_t handle, int64_t ts_ns, const Vec3&, int32_t status)> emit_sample;
         std::function<void(int32_t handle)> emit_flush;
         std::function<void(const std::string&)> log;
     };
@@ -63,50 +91,67 @@ class SensorsCore {
     static constexpr int kDisableAttempts = 3;
     static constexpr int64_t kStrayQuietMs = 5000;
 
-    explicit SensorsCore(Callbacks cb) : cb_(std::move(cb)) {}
+    explicit SensorsCore(Callbacks cb) : cb_(std::move(cb)) {
+        for (size_t i = 0; i < kStreamCount; ++i) {
+            streams_[i].spec = &kStreamSpecs[i];
+            streams_[i].status = kStreamSpecs[i].default_status;
+        }
+    }
 
-    bool accel_ready() const { return link_ == Link::kReady; }
-    bool enabled() const { return desired_enabled_; }
+    static bool IsHandle(int32_t handle) { return handle >= kHandleAccel && handle <= kHandleMag; }
+
+    // The SLPI has this sensor
+    bool ready(int32_t handle) const { return IsHandle(handle) && Get(handle).suid.valid(); }
+    bool all_ready() const { return ready(kHandleAccel) && ready(kHandleGyro) && ready(kHandleMag); }
+    bool enabled(int32_t handle) const { return IsHandle(handle) && Get(handle).wanted; }
 
     // ---- Requests from the framework. They take effect at the next Tick(). ----
 
-    void SetEnabled(bool enabled) { desired_enabled_ = enabled; }
-    void SetPeriodNs(int64_t period_ns) { desired_rate_hz_ = PeriodToRateHz(period_ns); }
+    void SetEnabled(int32_t handle, bool enabled) {
+        if (IsHandle(handle)) Get(handle).wanted = enabled;
+    }
+    void SetPeriodNs(int32_t handle, int64_t period_ns) {
+        if (IsHandle(handle)) Get(handle).desired_rate_hz = PeriodToRateHz(period_ns);
+    }
 
     bool RequestFlush(int32_t handle) {
-        if (handle != kHandleAccel || !desired_enabled_) return false;
-        ++pending_flushes_;
+        if (!enabled(handle)) return false;
+        ++Get(handle).pending_flushes;
         return true;
     }
 
-    // The framework died or starts a new session: do not leave the sensor running
+    // The framework died or starts a new session: do not leave a sensor running
     void OnClientDisconnect(int64_t now_ms) {
-        desired_enabled_ = false;
-        pending_flushes_ = 0;
-        Reconcile(now_ms);
+        for (Stream& s : streams_) {
+            s.wanted = false;
+            s.pending_flushes = 0;
+        }
+        ReconcileAll(now_ms);
     }
 
     // ---- Events from the SLPI ----
 
     void OnServiceUp(int64_t now_ms) {
-        link_ = Link::kLookupSuid;
+        service_up_ = true;
         lookup_since_ms_ = now_ms;
-        SendLookup(now_ms);
+        SendLookups(now_ms);
     }
 
-    // Keeps the framework's wishes, so the stream comes back with the service
+    // Keeps the framework's wishes, so the streams come back with the service
     void OnServiceDown() {
-        link_ = Link::kWaitService;
-        accel_suid_ = {};
-        stream_active_ = false;
-        enable_acked_ = false;
-        closing_ = false;
-        disable_txns_.clear();
+        service_up_ = false;
+        for (Stream& s : streams_) {
+            s.suid = {};
+            s.active = false;
+            s.enable_acked = false;
+            s.closing = false;
+            s.disable_txns.clear();
+        }
     }
 
     void OnPacket(const uint8_t* data, size_t size, int64_t now_ms, int64_t now_boottime_ns) {
         QmiMessage m;
-        if (link_ == Link::kWaitService || !ParseQmi({data, size}, &m)) return;
+        if (!service_up_ || !ParseQmi({data, size}, &m)) return;
         if (m.type == kQmiResponse && m.msg_id == kQmiMsgClientReq) {
             OnResponse(m, now_ms);
             return;
@@ -125,29 +170,79 @@ class SensorsCore {
             for (const SscEvent& ev : events) {
                 if (ev.msg_id == kMsgResponseSuid) OnSuidResponse(ev, now_ms);
             }
-        } else if (link_ == Link::kReady && suid == accel_suid_) {
-            OnSamples(events, now_ms, now_boottime_ns);
+            return;
+        }
+        for (Stream& s : streams_) {
+            if (!s.suid.valid() || !(suid == s.suid)) continue;
+            if (s.spec->parent < 0) {
+                OnSamples(s, events, now_ms, now_boottime_ns);
+            } else {
+                OnCalibration(s, events);
+            }
+            return;
         }
     }
 
     // Runs whatever is due
     void Tick(int64_t now_ms) {
-        DrainFlushes();
-        if (link_ == Link::kLookupSuid && now_ms >= next_lookup_ms_) SendLookup(now_ms);
-        Reconcile(now_ms);
+        for (Stream& s : streams_) DrainFlushes(s);
+        if (LookupPending(next_lookup_ms_) && now_ms >= next_lookup_ms_) SendLookups(now_ms);
+        ReconcileAll(now_ms);
     }
 
     // Milliseconds until the next Tick() is needed, or -1 if only an event can change anything
     int NextTimeoutMs(int64_t now_ms) const {
         int64_t due = -1;
-        if (link_ == Link::kLookupSuid) due = next_lookup_ms_;
-        if (link_ == Link::kReady && closing_) due = next_disable_ms_;
-        if (link_ == Link::kReady && stream_active_ && !closing_ && !enable_acked_) due = next_enable_ms_;
+        const auto at = [&due](int64_t t) { due = due < 0 ? t : std::min(due, t); };
+        if (LookupPending(next_lookup_ms_)) at(next_lookup_ms_);
+        for (const Stream& s : streams_) {
+            if (!s.suid.valid()) continue;
+            if (s.closing) at(s.next_disable_ms);
+            if (s.active && !s.closing && !s.enable_acked) at(s.next_enable_ms);
+        }
         return due < 0 ? -1 : static_cast<int>(std::clamp<int64_t>(due - now_ms, 0, 60000));
     }
 
   private:
-    enum class Link { kWaitService, kLookupSuid, kReady };
+    struct Stream {
+        const StreamSpec* spec{nullptr};
+
+        // What the framework wants
+        bool wanted{false};
+        float desired_rate_hz{PeriodToRateHz(kDefaultPeriodNs)};
+        uint32_t pending_flushes{0};
+
+        // What the SLPI does
+        Suid suid;
+        bool active{false};
+        float applied_rate_hz{0.0f};
+        bool enable_acked{false};
+        int enable_attempts{0};
+        uint16_t enable_txn{0};
+        int64_t next_enable_ms{0};
+        bool closing{false};
+        std::vector<uint16_t> disable_txns;
+        int64_t next_disable_ms{0};
+        int64_t closed_at_ms{0};
+
+        TimestampSync timestamps;
+        Vec3 bias;
+        int32_t status{0};
+    };
+
+    Stream& Get(int32_t handle) { return streams_[handle - kHandleAccel]; }
+    const Stream& Get(int32_t handle) const { return streams_[handle - kHandleAccel]; }
+
+    bool Wanted(const Stream& s) const { return s.spec->parent < 0 ? s.wanted : streams_[s.spec->parent].wanted; }
+
+    // Whether a lookup of this stream is still worth sending at that time
+    bool Missing(const Stream& s, int64_t at_ms) const {
+        return !s.suid.valid() && (s.spec->handle == kHandleAccel || at_ms - lookup_since_ms_ < kLookupFastPhaseMs);
+    }
+    bool LookupPending(int64_t at_ms) const {
+        return service_up_ &&
+               std::any_of(std::begin(streams_), std::end(streams_), [&](const Stream& s) { return Missing(s, at_ms); });
+    }
 
     uint16_t Send(const std::vector<uint8_t>& pb) {
         const uint16_t txn = next_txn_++;
@@ -156,60 +251,79 @@ class SensorsCore {
         return txn;
     }
 
-    void SendLookup(int64_t now_ms) {
-        Send(BuildSuidLookupRequest("accel"));
+    void SendLookups(int64_t now_ms) {
+        for (const Stream& s : streams_) {
+            if (Missing(s, now_ms)) Send(BuildSuidLookupRequest(s.spec->type));
+        }
         next_lookup_ms_ = now_ms + (now_ms - lookup_since_ms_ < kLookupFastPhaseMs ? kLookupFastMs : kLookupSlowMs);
     }
 
-    void DrainFlushes() {
-        for (; pending_flushes_ > 0; --pending_flushes_) cb_.emit_flush(kHandleAccel);
+    void DrainFlushes(Stream& s) {
+        for (; s.pending_flushes > 0; --s.pending_flushes) cb_.emit_flush(s.spec->handle);
+    }
+
+    void ReconcileAll(int64_t now_ms) {
+        for (Stream& s : streams_) Reconcile(s, now_ms);
     }
 
     // Moves the stream towards what the framework asked for
-    void Reconcile(int64_t now_ms) {
-        if (link_ != Link::kReady) return;
-        if (desired_enabled_) {
-            const bool changed = !stream_active_ || closing_ || std::fabs(desired_rate_hz_ - applied_rate_hz_) >= 0.5f;
+    void Reconcile(Stream& s, int64_t now_ms) {
+        if (!s.suid.valid()) return;
+        const bool on_change = s.spec->parent >= 0;
+        if (Wanted(s)) {
+            const bool new_rate = !on_change && std::fabs(s.desired_rate_hz - s.applied_rate_hz) >= 0.5f;
+            const bool changed = !s.active || s.closing || new_rate;
             if (changed) {
-                cb_.log("accel on, " + std::to_string(std::lround(desired_rate_hz_)) + " Hz");
-                enable_attempts_ = 0;
+                cb_.log(std::string(s.spec->type) + " on" +
+                        (on_change ? "" : ", " + std::to_string(std::lround(s.desired_rate_hz)) + " Hz"));
+                s.enable_attempts = 0;
             }
-            if (changed || (!enable_acked_ && now_ms >= next_enable_ms_)) SendEnable(now_ms);
-        } else if (stream_active_ && !closing_) {
-            cb_.log("accel off");
-            closing_ = true;
-            disable_txns_.clear();
-            SendDisable(now_ms);
-        } else if (closing_ && now_ms >= next_disable_ms_) {
-            if (disable_txns_.size() < static_cast<size_t>(kDisableAttempts)) {
-                SendDisable(now_ms);
+            if (changed || (!s.enable_acked && now_ms >= s.next_enable_ms)) {
+                if (on_change && s.enable_attempts >= kEnableFastAttempts) {
+                    // The samples are usable without it, so do not keep the thread busy
+                    cb_.log(std::string(s.spec->type) + " does not answer");
+                    s.enable_acked = true;
+                } else {
+                    SendEnable(s, now_ms);
+                }
+            }
+        } else if (s.active && !s.closing) {
+            cb_.log(std::string(s.spec->type) + " off");
+            s.closing = true;
+            s.disable_txns.clear();
+            SendDisable(s, now_ms);
+        } else if (s.closing && now_ms >= s.next_disable_ms) {
+            if (s.disable_txns.size() < static_cast<size_t>(kDisableAttempts)) {
+                SendDisable(s, now_ms);
             } else {
                 cb_.log("the SLPI did not acknowledge the disable request");
-                StreamClosed(now_ms);
+                StreamClosed(s, now_ms);
             }
         }
     }
 
-    void SendEnable(int64_t now_ms) {
-        stream_active_ = true;
-        closing_ = false;
-        disable_txns_.clear();
-        applied_rate_hz_ = desired_rate_hz_;
-        enable_acked_ = false;
-        next_enable_ms_ = now_ms + (++enable_attempts_ <= kEnableFastAttempts ? kEnableRetryMs : kEnableSlowRetryMs);
-        enable_txn_ = Send(BuildEnableStreamRequest(accel_suid_, applied_rate_hz_));
+    void SendEnable(Stream& s, int64_t now_ms) {
+        s.active = true;
+        s.closing = false;
+        s.disable_txns.clear();
+        s.applied_rate_hz = s.desired_rate_hz;
+        s.enable_acked = false;
+        s.next_enable_ms =
+                now_ms + (++s.enable_attempts <= kEnableFastAttempts ? kEnableRetryMs : kEnableSlowRetryMs);
+        s.enable_txn = Send(s.spec->parent < 0 ? BuildEnableStreamRequest(s.suid, s.applied_rate_hz)
+                                               : BuildEnableOnChangeRequest(s.suid));
     }
 
-    void SendDisable(int64_t now_ms) {
-        next_disable_ms_ = now_ms + kDisableRetryMs;
-        disable_txns_.push_back(Send(BuildDisableStreamRequest(accel_suid_)));
+    void SendDisable(Stream& s, int64_t now_ms) {
+        s.next_disable_ms = now_ms + kDisableRetryMs;
+        s.disable_txns.push_back(Send(BuildDisableStreamRequest(s.suid)));
     }
 
-    void StreamClosed(int64_t now_ms) {
-        stream_active_ = false;
-        closing_ = false;
-        disable_txns_.clear();
-        closed_at_ms_ = now_ms;
+    void StreamClosed(Stream& s, int64_t now_ms) {
+        s.active = false;
+        s.closing = false;
+        s.disable_txns.clear();
+        s.closed_at_ms = now_ms;
     }
 
     void OnResponse(const QmiMessage& m, int64_t now_ms) {
@@ -224,10 +338,16 @@ class SensorsCore {
             rejection_logged_ = true;
             return;
         }
-        if (closing_) {
-            if (std::find(disable_txns_.begin(), disable_txns_.end(), m.txn) != disable_txns_.end()) StreamClosed(now_ms);
-        } else if (stream_active_ && m.txn == enable_txn_) {
-            enable_acked_ = true;
+        for (Stream& s : streams_) {
+            if (s.closing) {
+                if (std::find(s.disable_txns.begin(), s.disable_txns.end(), m.txn) != s.disable_txns.end()) {
+                    StreamClosed(s, now_ms);
+                    return;
+                }
+            } else if (s.active && m.txn == s.enable_txn) {
+                s.enable_acked = true;
+                return;
+            }
         }
     }
 
@@ -235,15 +355,16 @@ class SensorsCore {
         std::string type;
         std::vector<Suid> suids;
         // The list stays empty until the sensor registry has been read
-        if (link_ != Link::kLookupSuid || !ParseSuidResponse(ev.payload, &type, &suids)) return;
-        if (type != "accel" || suids.empty() || !suids[0].valid()) return;
-        accel_suid_ = suids[0];
-        link_ = Link::kReady;
-        cb_.log("accel found");
-        Reconcile(now_ms);
+        if (!ParseSuidResponse(ev.payload, &type, &suids) || suids.empty() || !suids[0].valid()) return;
+        for (Stream& s : streams_) {
+            if (type != s.spec->type || s.suid.valid()) continue;
+            s.suid = suids[0];
+            cb_.log(type + " found");
+            Reconcile(s, now_ms);
+        }
     }
 
-    void OnSamples(const std::vector<SscEvent>& events, int64_t now_ms, int64_t now_boottime_ns) {
+    void OnSamples(Stream& s, const std::vector<SscEvent>& events, int64_t now_ms, int64_t now_boottime_ns) {
         std::vector<std::pair<uint64_t, Vec3>> samples;
         for (const SscEvent& ev : events) {
             Vec3 v;
@@ -253,42 +374,44 @@ class SensorsCore {
             }
         }
         if (samples.empty()) return;
-        if (!desired_enabled_) {
+        if (!s.wanted) {
             // Still streaming long after the last close: every disable request was lost
-            if (!stream_active_ && now_ms - closed_at_ms_ >= kStrayQuietMs) stream_active_ = true;
+            if (!s.active && now_ms - s.closed_at_ms >= kStrayQuietMs) s.active = true;
             return;
         }
-        DrainFlushes();
+        DrainFlushes(s);
         for (const auto& [tick, v] : samples) {
-            cb_.emit_accel(timestamps_.Convert(tick, samples.back().first, now_boottime_ns), v);
+            cb_.emit_sample(s.spec->handle, s.timestamps.Convert(tick, samples.back().first, now_boottime_ns),
+                            {v.x - s.bias.x, v.y - s.bias.y, v.z - s.bias.z}, s.status);
+        }
+    }
+
+    void OnCalibration(const Stream& s, const std::vector<SscEvent>& events) {
+        Stream& target = streams_[s.spec->parent];
+        for (const SscEvent& ev : events) {
+            Vec3 bias;
+            int32_t status = 0;
+            if (ev.msg_id != kMsgReportCalibration || !ParseCalibration(ev.payload, &bias, &status)) continue;
+            if (!std::isfinite(bias.x) || !std::isfinite(bias.y) || !std::isfinite(bias.z)) continue;
+            if (status != target.status) {
+                char line[96];
+                std::snprintf(line, sizeof(line), "%s: accuracy %d, offset %.3f %.3f %.3f", s.spec->type,
+                              static_cast<int>(status), static_cast<double>(bias.x), static_cast<double>(bias.y),
+                              static_cast<double>(bias.z));
+                cb_.log(line);
+            }
+            target.bias = bias;
+            target.status = status;
         }
     }
 
     Callbacks cb_;
+    Stream streams_[kStreamCount];
 
-    // What the framework wants
-    bool desired_enabled_{false};
-    float desired_rate_hz_{PeriodToRateHz(kDefaultPeriodNs)};
-    uint32_t pending_flushes_{0};
-
-    // What the SLPI does
-    Link link_{Link::kWaitService};
-    Suid accel_suid_;
+    bool service_up_{false};
     int64_t lookup_since_ms_{0};
     int64_t next_lookup_ms_{0};
-    bool stream_active_{false};
-    float applied_rate_hz_{0.0f};
-    bool enable_acked_{false};
-    int enable_attempts_{0};
-    uint16_t enable_txn_{0};
-    int64_t next_enable_ms_{0};
-    bool closing_{false};
-    std::vector<uint16_t> disable_txns_;
-    int64_t next_disable_ms_{0};
-    int64_t closed_at_ms_{0};
     uint16_t next_txn_{1};
-
-    TimestampSync timestamps_;
     bool bad_indication_logged_{false};
     bool rejection_logged_{false};
 };

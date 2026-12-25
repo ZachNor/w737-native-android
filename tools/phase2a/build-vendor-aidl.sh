@@ -79,6 +79,7 @@ if [ -x "$HOST_AIDL" ] && "$HOST_AIDL" --help 2>&1 | grep -q 'ndk'; then
 	gen_pkg_host "$AIDL_GEN" android/hardware/sensors 3 b051523be857524c99057b69f253a7d0bd295400
 	gen_pkg_host "$AIDL_GEN" android/hardware/wifi/common 2 44fb0463d3472a4652918312515607dca49fce56
 	gen_pkg_host "$AIDL_GEN" android/hardware/wifi/supplicant 4 b6b6f91847316363ec67aa204f584aa141692277
+	gen_pkg_host "$AIDL_GEN" android/hardware/wifi/hostapd 3 fb2f4630a3d927bb12642fc2fc2b85307963dbc5
 	gen_pkg_host "$AIDL_GEN" android/hardware/common/fmq 1
 	gen_pkg_host "$AIDL_GEN" android/hardware/media/bufferpool2 2 c12818c51418fbfc76f1b81eba6678d75cf526c1
 	gen_pkg_host "$AIDL_GEN" android/hardware/media/c2 1 d4c3897135ef9475dee2021ac39a41ae79c7690e
@@ -147,6 +148,7 @@ else
 			gen_pkg android/hardware/media/c2 1
 			gen_pkg android/hardware/wifi/common 2
 			gen_pkg android/hardware/wifi/supplicant 4
+			gen_pkg android/hardware/wifi/hostapd 3
 			gen_pkg android/hardware/common/fmq 1
 			gen_pkg android/media/audio/common 4
 			gen_pkg android/media/audio/eraser 1

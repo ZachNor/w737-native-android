@@ -78,6 +78,60 @@ boot)
 	done
 	;;
 
+usb-ffs)
+	# FunctionFS for adbd over a cable, only if a port can be a USB device. Both are host-only today.
+	for u in /sys/class/udc/*; do
+		[ -e "$u" ] || continue
+		mkdir -p /dev/usb-ffs/adb
+		chown shell:shell /dev/usb-ffs /dev/usb-ffs/adb
+		chmod 0775 /dev/usb-ffs
+		chmod 0770 /dev/usb-ffs/adb
+		mount -t functionfs -o uid=2000,gid=2000 adb /dev/usb-ffs/adb
+		exit
+	done
+	echo "w737-boot-tune: no USB device controller, adbd uses the network only" >/dev/kmsg
+	;;
+
+suspend-test)
+	SECS="$(getprop debug.w737.suspend_test)"
+	case "$SECS" in
+	'' | 0 | *[!0-9]*) exit 0 ;;
+	esac
+	LOG=/mnt/vendor/bootlogs/suspend-test.log
+	RTC=/sys/class/rtc/rtc0/wakealarm
+	say() {
+		echo "w737-suspend-test: $1" >/dev/kmsg
+		echo "$(date '+%m-%d %H:%M:%S') $1" >>"$LOG"
+	}
+	state() {
+		say "$1: uptime $(cut -d' ' -f1 /proc/uptime) s, battery $(cat /sys/class/power_supply/sbs-7-000b/charge_now 2>/dev/null) uAh, suspends ok $(cat /sys/power/suspend_stats/success) failed $(cat /sys/power/suspend_stats/fail)"
+	}
+	if [ "${#SECS}" -gt 3 ] || [ "$SECS" -lt 10 ] || [ "$SECS" -gt 900 ]; then
+		say "refused: $SECS is not between 10 and 900"
+		exit 1
+	fi
+	if [ -n "$(cat "$RTC")" ]; then
+		say "refused: the RTC alarm is already in use"
+		exit 1
+	fi
+	state "before"
+	if ! echo "+$SECS" >"$RTC" || [ -z "$(cat "$RTC")" ]; then
+		say "refused: cannot set the RTC alarm"
+		exit 1
+	fi
+	say "suspending for up to $SECS s"
+	# The disk must hold the log if the machine does not come back
+	sync
+	# w737_no_deep_suspend stays held: it only stops the automatic suspend, not this request
+	if echo mem >/sys/power/state; then RESULT=ok; else RESULT=failed; fi
+	echo 0 >"$RTC"
+	state "after ($RESULT)"
+	say "last failure: $(cat /sys/power/suspend_stats/last_failed_dev) $(cat /sys/power/suspend_stats/last_failed_step)"
+	dmesg | grep -v 'avc:' | tail -n 200 >>"$LOG"
+	chmod 0644 "$LOG"
+	sync
+	;;
+
 udc)
 	# Bind first available UDC controller to ConfigFS USB Gadget g1 for Channel 3 early adbd
 	if [ -d /config/usb_gadget/g1 ] && [ -d /sys/class/udc ]; then

@@ -137,6 +137,7 @@ for bin64 in \
 	"$STAGE/bin/rmtfs" \
 	"$STAGE/bin/tqftpserv" \
 	"$STAGE/bin/hw/wpa_supplicant" \
+	"$STAGE/bin/hw/hostapd" \
 	"$STAGE/lib64/libhexagonrpc.so" \
 	"$STAGE/bin/hexagonrpcd"; do
 	[ -f "$bin64" ] || die "Expected AArch64 ELF missing: $bin64"
@@ -534,6 +535,21 @@ for wconf in ("wpa_supplicant.conf", "wpa_supplicant_overlay.conf"):
     assert (stage / "etc/wifi" / wconf).is_file(), f"Missing /vendor/etc/wifi/{wconf}"
 print("  [WIFI OK] wpa_supplicant ISupplicant V4 binary, configs, init service and VINTF entry agree")
 
+hapd = [
+    hal for hal in ET.parse(stage / "etc/vintf/manifest.xml").getroot().findall("hal")
+    if hal.findtext("name") == "android.hardware.wifi.hostapd"
+]
+assert len(hapd) == 1 and hapd[0].get("format") == "aidl", "manifest.xml must declare one AIDL wifi.hostapd HAL"
+assert hapd[0].findtext("version") == "3", "wifi.hostapd must be declared as V3 (the version it is compiled against)"
+assert hapd[0].findtext("fqname") == "IHostapd/default", "wifi.hostapd must declare IHostapd/default"
+assert b"fb2f4630a3d927bb12642fc2fc2b85307963dbc5" in (stage / "bin/hw/hostapd").read_bytes(), (
+    "hostapd lacks the frozen IHostapd V3 hash"
+)
+assert "interface aidl android.hardware.wifi.hostapd.IHostapd/default" in (
+    stage / "etc/init/init.w737.rc"
+).read_text(encoding="utf-8"), "init.w737.rc must register the hostapd AIDL interface"
+print("  [HOTSPOT OK] hostapd IHostapd V3 binary, init service and VINTF entry agree")
+
 bt = ET.parse(stage / "etc/vintf/manifest/w737-bluetooth.xml").getroot().findall("hal")
 assert len(bt) == 1 and bt[0].get("format") == "aidl", "w737-bluetooth.xml must declare one AIDL HAL"
 assert bt[0].findtext("name") == "android.hardware.bluetooth" and bt[0].findtext("version") == "1"
@@ -569,11 +585,12 @@ assert b"b051523be857524c99057b69f253a7d0bd295400" in (
 assert "interface aidl android.hardware.sensors.ISensors/default" in (
     stage / "etc/init/init.w737.rc"
 ).read_text(encoding="utf-8"), "init.w737.rc must register the ISensors AIDL interface"
-accel_perm = stage / "etc/permissions/android.hardware.sensor.accelerometer.xml"
-assert '<feature name="android.hardware.sensor.accelerometer" />' in accel_perm.read_text(encoding="utf-8"), (
-    "android.hardware.sensor.accelerometer.xml must declare the accelerometer"
-)
-print("  [SENSORS OK] ISensors V3 binary, init service, VINTF entry and accelerometer feature agree")
+for sensor in ("accelerometer", "gyroscope", "compass"):
+    sensor_perm = stage / f"etc/permissions/android.hardware.sensor.{sensor}.xml"
+    assert f'<feature name="android.hardware.sensor.{sensor}" />' in sensor_perm.read_text(encoding="utf-8"), (
+        f"{sensor_perm.name} must declare the feature"
+    )
+print("  [SENSORS OK] ISensors V3 binary, init service, VINTF entry and sensor features agree")
 
 wifi_perm = stage / "etc/permissions/android.hardware.wifi.xml"
 assert wifi_perm.is_file(), "Missing /vendor/etc/permissions/android.hardware.wifi.xml"

@@ -49,6 +49,12 @@
     </hal>
 
     <hal format="aidl">
+        <name>android.hardware.wifi.hostapd</name>
+        <version>3</version>
+        <fqname>IHostapd/default</fqname>
+    </hal>
+
+    <hal format="aidl">
         <name>android.hardware.wifi.supplicant</name>
         <version>4</version>
         <fqname>ISupplicant/default</fqname>

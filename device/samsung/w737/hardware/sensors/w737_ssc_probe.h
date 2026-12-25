@@ -29,7 +29,9 @@ constexpr uint64_t kSuidLookup = 0xABABABABABABABABull;
 constexpr uint32_t kMsgDisable = 10;
 constexpr uint32_t kMsgRequestSuid = 512;
 constexpr uint32_t kMsgEnableContinuous = 513;
+constexpr uint32_t kMsgEnableOnChange = 514;
 constexpr uint32_t kMsgResponseSuid = 768;
+constexpr uint32_t kMsgReportCalibration = 1022;
 constexpr uint32_t kMsgReportMeasurement = 1025;
 
 struct Suid {
@@ -113,6 +115,10 @@ inline std::vector<uint8_t> BuildEnableStreamRequest(const Suid& suid, float rat
     AppendTag(payload, 1, 5);
     AppendLe(payload, bits, 4);
     return BuildSscClientRequest(suid, kMsgEnableContinuous, payload);
+}
+
+inline std::vector<uint8_t> BuildEnableOnChangeRequest(const Suid& suid) {
+    return BuildSscClientRequest(suid, kMsgEnableOnChange, {});
 }
 
 inline std::vector<uint8_t> BuildDisableStreamRequest(const Suid& suid) {
@@ -337,6 +343,17 @@ inline bool ParseVec3(Span s, Vec3* out) {
     if (!r.ok() || v.size() < 3) return false;
     *out = {v[0], v[1], v[2]};
     return true;
+}
+
+// Calibration: repeated float 1 = offset, repeated float 2 = matrix (not used), 3 = accuracy 0 to 3
+inline bool ParseCalibration(Span s, Vec3* bias, int32_t* status) {
+    if (!ParseVec3(s, bias)) return false;
+    PbReader r(s);
+    PbField f;
+    while (r.Next(&f)) {
+        if (f.number == 3 && f.wire == 0) *status = f.value <= 3 ? static_cast<int32_t>(f.value) : 0;
+    }
+    return r.ok();
 }
 
 // SM-W737PZ convention, the same as Android's sensor axes (0 and 1 measured on the tablet):

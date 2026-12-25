@@ -323,21 +323,37 @@ struct Request {
     float rate;
 };
 
+inline constexpr Suid kGyroSuid{21, 1};
+inline constexpr Suid kMagSuid{22, 1};
+inline constexpr Suid kGyroCalSuid{23, 1};
+inline constexpr Suid kMagCalSuid{24, 1};
+
 struct Harness {
     std::vector<Request> sent;
     std::vector<int64_t> accel_ts;
     std::vector<std::string> events;  // "accel" and "flush", in order
+    struct Other {
+        int32_t handle;
+        Vec3 v;
+        int32_t status;
+    };
+    std::vector<Other> others;  // Samples of the gyroscope and the magnetometer
     int64_t now{1000};
     SensorsCore core{{.send = [this](const Bytes& p) { sent.push_back(Decode(p)); },
-                      .emit_accel =
-                              [this](int64_t ts, const Vec3&) {
-                                  accel_ts.push_back(ts);
-                                  events.push_back("accel");
+                      .emit_sample =
+                              [this](int32_t handle, int64_t ts, const Vec3& v, int32_t status) {
+                                  if (handle == kHandleAccel) {
+                                      CHECK(status == kStatusHigh);
+                                      accel_ts.push_back(ts);
+                                      events.push_back("accel");
+                                  } else {
+                                      others.push_back({handle, v, status});
+                                  }
                               },
                       .emit_flush =
                               [this](int32_t handle) {
-                                  CHECK(handle == kHandleAccel);
-                                  events.push_back("flush");
+                                  CHECK(SensorsCore::IsHandle(handle));
+                                  events.push_back(handle == kHandleAccel ? "flush" : "other flush");
                               },
                       .log = [](const std::string&) {}}};
 
@@ -377,16 +393,23 @@ struct Harness {
         for (const Request& r : sent) n += r.msg_id == msg_id;
         return n;
     }
-    // Connected, SUID known, nothing enabled
+    void FindOthers() {
+        Packet(SuidReply("gyro", {kGyroSuid}));
+        Packet(SuidReply("mag", {kMagSuid}));
+        Packet(SuidReply("gyro_cal", {kGyroCalSuid}));
+        Packet(SuidReply("mag_cal", {kMagCalSuid}));
+    }
+    // Connected, SUIDs known, nothing enabled
     void Connect() {
         core.OnServiceUp(now);
         Packet(SuidReply("accel", {kAccel}));
-        CHECK(core.accel_ready());
+        FindOthers();
+        CHECK(core.ready(kHandleAccel));
         Tick();
     }
     void Enable(int64_t period_ns = 20'000'000) {
-        core.SetPeriodNs(period_ns);
-        core.SetEnabled(true);
+        core.SetPeriodNs(kHandleAccel, period_ns);
+        core.SetEnabled(kHandleAccel, true);
         Tick();
         CHECK(sent.back().msg_id == kMsgEnableContinuous && sent.back().suid == kAccel);
         Ack();
@@ -397,17 +420,17 @@ inline void TestLookup() {
     Harness h;
     CHECK(h.Timeout() == -1);  // No service: nothing to do
     h.core.OnServiceUp(h.now);
-    CHECK(h.Count(kMsgRequestSuid) == 1 && h.Timeout() == 1000);
+    CHECK(h.Count(kMsgRequestSuid) == kStreamCount && h.Timeout() == 1000);
     h.Tick(999);
-    CHECK(h.Count(kMsgRequestSuid) == 1);
+    CHECK(h.Count(kMsgRequestSuid) == kStreamCount);
     for (int i = 0; i < 100; ++i) {  // Registry not read yet: empty lists, wrong types
         h.Packet(SuidReply("accel", {}));
-        h.Packet(SuidReply("gyro", {kAccel}));
+        h.Packet(SuidReply("light", {kAccel}));
         h.Tick(h.Timeout());
     }
-    CHECK(!h.core.accel_ready() && h.Timeout() == 5000);
+    CHECK(!h.core.ready(kHandleAccel) && h.Timeout() == 5000);
     h.Packet(SuidReply("accel", {kAccel}));
-    CHECK(h.core.accel_ready() && h.Timeout() == -1);
+    CHECK(h.core.ready(kHandleAccel) && h.Timeout() == -1);
     h.sent.clear();
     h.Tick(3600'000);
     CHECK(h.sent.empty());  // Idle
@@ -421,7 +444,8 @@ inline void TestLookupSchedule() {
     while (h.now - start < 60000) {
         const size_t before = h.sent.size();
         h.Tick(h.Timeout());
-        CHECK(h.sent.size() == before + 1);
+        // The optional sensors are given up after the fast phase, the accelerometer never is
+        CHECK(h.sent.size() == before + (h.now - start < 30000 ? kStreamCount : 1));
         at.push_back(h.now - start);
     }
     CHECK(at[0] == 1000 && at[29] == 30000 && at[30] == 35000 && at[31] == 40000);
@@ -429,13 +453,14 @@ inline void TestLookupSchedule() {
 
 inline void TestStream() {
     Harness h;
-    h.core.SetEnabled(true);  // Before the SLPI is up, and without batch()
+    h.core.SetEnabled(kHandleAccel, true);  // Before the SLPI is up, and without batch()
     h.Tick();
     CHECK(h.sent.empty());
     h.core.OnServiceUp(h.now);
     h.Packet(SuidReply("accel", {kAccel}));
     CHECK(h.sent.back().msg_id == kMsgEnableContinuous && h.sent.back().rate == 25.0f);
-    CHECK(h.Timeout() == 1000);
+    h.FindOthers();
+    CHECK(h.Count(kMsgEnableContinuous) == 1 && h.Timeout() == 1000);
     h.Packet(Response(h.sent.back().txn, 1));  // Rejected: try again
     h.Tick(1000);
     CHECK(h.Count(kMsgEnableContinuous) == 2);
@@ -444,14 +469,14 @@ inline void TestStream() {
     h.Tick(60000);
     CHECK(h.Count(kMsgEnableContinuous) == 2);
 
-    h.core.SetPeriodNs(39'500'000);  // Less than 0.5 Hz away
+    h.core.SetPeriodNs(kHandleAccel, 39'500'000);  // Less than 0.5 Hz away
     h.Tick();
     CHECK(h.Count(kMsgEnableContinuous) == 2);
-    h.core.SetPeriodNs(1);  // Clamped to 100 Hz
+    h.core.SetPeriodNs(kHandleAccel, 1);  // Clamped to 100 Hz
     h.Tick();
     CHECK(h.Count(kMsgEnableContinuous) == 3 && h.sent.back().rate == 100.0f);
     h.Ack();
-    h.core.SetPeriodNs(INT64_MAX);
+    h.core.SetPeriodNs(kHandleAccel, INT64_MAX);
     h.Tick();
     CHECK(h.Count(kMsgEnableContinuous) == 4 && h.sent.back().rate == 5.0f);
     h.Ack();
@@ -471,7 +496,7 @@ inline void TestDisable() {
     Harness h;
     h.Connect();
     h.Enable();
-    h.core.SetEnabled(false);
+    h.core.SetEnabled(kHandleAccel, false);
     h.Tick();
     CHECK(h.sent.back().msg_id == kMsgDisable && h.sent.back().suid == kAccel && h.Timeout() == 500);
     const uint16_t first = h.sent.back().txn;
@@ -487,7 +512,7 @@ inline void TestDisable() {
 
     // No answer at all: three requests, then give up until samples show it still runs
     h.Enable();
-    h.core.SetEnabled(false);
+    h.core.SetEnabled(kHandleAccel, false);
     h.Tick();
     for (int i = 0; i < 10; ++i) h.Tick(500);
     CHECK(h.Count(kMsgDisable) == 5 && h.Timeout() == -1);
@@ -502,10 +527,10 @@ inline void TestDisable() {
 
     // Enabled again while the disable request is pending: the last request must be an enable
     h.Enable();
-    h.core.SetEnabled(false);
+    h.core.SetEnabled(kHandleAccel, false);
     h.Tick();
     const uint16_t disable = h.sent.back().txn;
-    h.core.SetEnabled(true);
+    h.core.SetEnabled(kHandleAccel, true);
     h.Tick();
     CHECK(h.sent.back().msg_id == kMsgEnableContinuous);
     h.Packet(Response(disable));
@@ -520,7 +545,7 @@ inline void TestServiceRestart() {
     h.Enable();
     h.Packet(Indication(kAccel, {SampleEvent({1, 2, 3}, true, 900'000'000'000)}));
     h.core.OnServiceDown();
-    CHECK(!h.core.accel_ready() && h.core.enabled() && h.Timeout() == -1);
+    CHECK(!h.core.ready(kHandleAccel) && h.core.enabled(kHandleAccel) && h.Timeout() == -1);
     const size_t sent = h.sent.size();
     h.Packet(Sample({1, 2, 3}, true));
     h.Tick(5000);
@@ -529,6 +554,7 @@ inline void TestServiceRestart() {
     h.core.OnServiceUp(h.now);
     CHECK(h.sent.back().msg_id == kMsgRequestSuid);
     const Suid moved{42, 43};
+    h.FindOthers();
     h.Packet(SuidReply("accel", {moved}));
     CHECK(h.sent.back().msg_id == kMsgEnableContinuous && h.sent.back().suid == moved && h.sent.back().rate == 50.0f);
     h.Ack();
@@ -539,8 +565,8 @@ inline void TestServiceRestart() {
 inline void TestFlush() {
     Harness h;
     CHECK(!h.core.RequestFlush(kHandleAccel));  // Not enabled
-    h.core.SetEnabled(true);
-    CHECK(!h.core.RequestFlush(0) && !h.core.RequestFlush(2));
+    h.core.SetEnabled(kHandleAccel, true);
+    CHECK(!h.core.RequestFlush(0) && !h.core.RequestFlush(kHandleGyro) && !h.core.RequestFlush(4));
     CHECK(h.core.RequestFlush(kHandleAccel));
     h.Tick();
     CHECK(h.events == std::vector<std::string>{"flush"});  // Even without the SLPI
@@ -553,8 +579,72 @@ inline void TestFlush() {
     h.Tick();
     CHECK((h.events == std::vector<std::string>{"flush", "flush", "accel"}));
 
-    h.core.SetEnabled(false);
+    h.core.SetEnabled(kHandleAccel, false);
     CHECK(!h.core.RequestFlush(kHandleAccel));
+}
+
+inline Bytes CalEvent(const Vec3& bias, uint64_t status) {
+    Bytes p;
+    for (const float f : {bias.x, bias.y, bias.z}) {
+        uint32_t bits = 0;
+        std::memcpy(&bits, &f, sizeof(bits));
+        AppendTag(p, 1, 5);
+        AppendLe(p, bits, 4);
+    }
+    AppendTag(p, 3, 0);
+    AppendVarint(p, status);
+    return p;
+}
+
+// Gyroscope and magnetometer run next to the accelerometer, each with its calibration
+inline void TestOtherStreams() {
+    Harness h;
+    h.Connect();
+    h.Enable();
+    const auto last = [&h](size_t back) { return h.sent[h.sent.size() - 1 - back]; };
+
+    h.core.SetPeriodNs(kHandleMag, 100'000'000);
+    h.core.SetEnabled(kHandleMag, true);
+    h.Tick();
+    CHECK(last(1).msg_id == kMsgEnableContinuous && last(1).suid == kMagSuid && last(1).rate == 10.0f);
+    CHECK(last(0).msg_id == kMsgEnableOnChange && last(0).suid == kMagCalSuid);
+    h.Packet(Response(last(1).txn));
+    h.Packet(Response(last(0).txn));
+    CHECK(h.Timeout() == -1);
+
+    h.Packet(Indication(kMagSuid, {SampleEvent({10, 20, 30}, true, 1)}));
+    CHECK(h.others.size() == 1 && h.others[0].handle == kHandleMag && h.others[0].status == kStatusUnreliable);
+    CHECK(h.others[0].v.x == 10.0f);
+    h.Packet(Indication(kMagCalSuid, {{kMsgReportCalibration, 1, CalEvent({1, 2, NAN}, 3)}}));  // Ignored
+    h.Packet(Indication(kMagCalSuid, {{kMsgReportCalibration, 1, CalEvent({1, 2, 3}, 2)}}));
+    h.Packet(Indication(kMagSuid, {SampleEvent({10, 20, 30}, false, 2)}));
+    CHECK(h.others.size() == 2 && h.others[1].status == 2);
+    CHECK(h.others[1].v.x == 9.0f && h.others[1].v.y == 18.0f && h.others[1].v.z == 27.0f);
+    h.Packet(Sample({1, 2, 3}, true));
+    CHECK(h.accel_ts.size() == 1);
+    CHECK(h.core.RequestFlush(kHandleMag));
+    h.Tick();
+    CHECK(h.events.back() == "other flush");
+
+    // Only the magnetometer and its calibration stop
+    h.sent.clear();
+    h.core.SetEnabled(kHandleMag, false);
+    h.Tick();
+    CHECK(h.sent.size() == 2 && h.Count(kMsgDisable) == 2 && last(1).suid == kMagSuid && last(0).suid == kMagCalSuid);
+    h.Packet(Response(last(0).txn));  // In any order
+    h.Packet(Response(last(1).txn));
+    CHECK(h.Timeout() == -1 && h.core.enabled(kHandleAccel));
+
+    // A calibration that never answers is given up, the sensor itself is not
+    h.sent.clear();
+    h.core.SetEnabled(kHandleGyro, true);
+    h.Tick();
+    h.Packet(Response(last(1).txn));
+    for (int i = 0; i < 10; ++i) h.Tick(1000);
+    CHECK(h.Count(kMsgEnableContinuous) == 1 && h.Count(kMsgEnableOnChange) == 3 && h.Timeout() == -1);
+    h.Packet(Indication(kGyroSuid, {SampleEvent({1, 2, 3}, true, 3)}));
+    CHECK(h.others.size() == 3 && h.others[2].handle == kHandleGyro && h.others[2].status == kStatusMedium);
+    CHECK(!h.core.RequestFlush(kHandleMag) && h.core.all_ready());
 }
 
 inline void TestDisconnect() {
@@ -563,7 +653,7 @@ inline void TestDisconnect() {
     h.Enable();
     CHECK(h.core.RequestFlush(kHandleAccel));
     h.core.OnClientDisconnect(h.now);
-    CHECK(h.sent.back().msg_id == kMsgDisable && !h.core.enabled());
+    CHECK(h.sent.back().msg_id == kMsgDisable && !h.core.enabled(kHandleAccel));
     h.Ack();
     h.Tick();
     CHECK(h.events.empty() && h.Timeout() == -1);
@@ -586,6 +676,7 @@ inline int Run() {
     TestDisable();
     TestServiceRestart();
     TestFlush();
+    TestOtherStreams();
     TestDisconnect();
     std::printf("w737_sensors_selftest: PASS\n");
     return 0;

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # build-wpa-supplicant.sh - Cross-compile LineageOS 23.2 wpa_supplicant (nl80211 + AIDL
-# ISupplicant V4) as a self-contained ARM64 Bionic binary. libnl and OpenSSL are linked statically.
+# ISupplicant V4) and hostapd (AIDL IHostapd V3) from the same source tree as self-contained ARM64
+# Bionic binaries. libnl and OpenSSL are linked statically.
 #
 # Called by build-vendor-components.sh once OpenSSL and the AIDL archives have been built.
 # Usage:
@@ -49,7 +50,7 @@ extract_tar() {
 # Keep compiling after an error and fail before linking, so that one CI run reports everything.
 compile_rc=0
 
-printf '=== [wpa_supplicant 1/3] libnl 3.11.0 (static, nl + genl only) ===\n'
+printf '=== [wpa_supplicant 1/4] libnl 3.11.0 (static, nl + genl only) ===\n'
 NL_SRC="$WORK_DIR/src-libnl"
 extract_tar "$SOURCES_DIR/libnl-3.11.0.tar.gz" "$NL_SRC"
 # Bionic implements pthreads in libc and the NDK ships no libpthread, but libnl's configure
@@ -69,7 +70,7 @@ rm "$NL_SRC/include/linux-private/linux/in.h"
 make -C "$NL_SRC" -k -j"$NPROC" --output-sync=target lib/libnl-3.la lib/libnl-genl-3.la || compile_rc=1
 NL_LIB="$NL_SRC/lib/.libs"
 
-printf '=== [wpa_supplicant 2/3] Preparing sources ===\n'
+printf '=== [wpa_supplicant 2/4] Preparing sources ===\n'
 SRC="$WORK_DIR/src-wpa"
 OBJ="$WORK_DIR/obj-wpa"
 extract_tar "$SOURCES_DIR/wpa_supplicant_8-bf7826dac3.tar.gz" "$SRC"
@@ -95,7 +96,7 @@ done
 INCS+=("-I$NL_SRC/include" "-I$CROSS_PREFIX/include")
 COMMON=(-O2 -fPIE -DANDROID "@$OBJ/defines.rsp" "${INCS[@]}")
 
-printf '=== [wpa_supplicant 3/3] Compiling %d C files + AIDL control interface ===\n' "${#C_SRCS[@]}"
+printf '=== [wpa_supplicant 3/4] Compiling %d C files + AIDL control interface ===\n' "${#C_SRCS[@]}"
 (
 	cd "$WPA"
 	export CC64
@@ -138,5 +139,56 @@ OUT="$STAGE_DIR/bin/hw/wpa_supplicant"
 	-llog -ldl -lm
 "$NDK_BIN/llvm-strip" --strip-unneeded "$OUT"
 chmod 0755 "$OUT"
-rm -rf "$SRC" "$NL_SRC" "$OBJ"
 printf 'build-wpa-supplicant: OK (%s bytes)\n' "$(stat -c %s "$OUT")"
+
+HAPD="$SRC/hostapd"
+HAPD_OBJ="$WORK_DIR/obj-hostapd"
+rm -rf "$HAPD_OBJ"
+mkdir -p "$HAPD_OBJ"
+make -s -f "$SCRIPT_DIR/wpa-supplicant-vars.mk" WPA_DIR="$SRC" MODULE=hostapd print-cflags >"$HAPD_OBJ/defines.rsp"
+grep -q -- '-DCONFIG_CTRL_IFACE_AIDL' "$HAPD_OBJ/defines.rsp" || die "hostapd: AIDL control interface is not enabled"
+grep -q -- '-DCONFIG_DRIVER_NL80211' "$HAPD_OBJ/defines.rsp" || die "hostapd: nl80211 driver is not enabled"
+grep -q -- '-DCONFIG_SAE' "$HAPD_OBJ/defines.rsp" || die "hostapd: SAE (WPA3) is not enabled"
+read -r -a HAPD_SRCS < <(make -s -f "$SCRIPT_DIR/wpa-supplicant-vars.mk" WPA_DIR="$SRC" MODULE=hostapd print-sources)
+[ "${#HAPD_SRCS[@]}" -gt 60 ] || die "hostapd: unexpected source count: ${#HAPD_SRCS[@]}"
+HAPD_FLAGS=(-O2 -fPIE -DANDROID "@$HAPD_OBJ/defines.rsp" "-I$HW_DIR/wifi/compat"
+	"-I$HAPD" "-I$HAPD/src" "-I$HAPD/src/utils" "-I$NL_SRC/include" "-I$CROSS_PREFIX/include")
+
+printf '=== [wpa_supplicant 4/4] Compiling hostapd: %d C files + AIDL control interface ===\n' "${#HAPD_SRCS[@]}"
+(
+	cd "$HAPD"
+	export CC64
+	# shellcheck disable=SC2016 # expanded by the inner bash
+	printf '%s\0' "${HAPD_SRCS[@]}" |
+		xargs -0 -P "$NPROC" -I{} bash -c '
+			src="$1"
+			obj="$2/$(printf "%s" "${src%.c}" | tr "/" "_").o"
+			shift 2
+			"$CC64" "$@" -c "$src" -o "$obj"
+		' _ {} "$HAPD_OBJ" "${HAPD_FLAGS[@]}"
+) || compile_rc=1
+(
+	cd "$HAPD"
+	for src in aidl/aidl.cpp aidl/hostapd.cpp; do
+		"$CXX64" -std=c++20 "${HAPD_FLAGS[@]}" \
+			-I"$HAPD/aidl" \
+			-I"$HW_DIR/include" \
+			-I"$WORK_DIR/aospless-inc" \
+			-I"$WORK_DIR/aidl-gen/include" \
+			-c "$src" -o "$HAPD_OBJ/aidl_$(basename "$src" .cpp).o" || exit 1
+	done
+) || compile_rc=1
+[ "$compile_rc" -eq 0 ] || die "hostapd compilation failed (see errors above)"
+
+OUT="$STAGE_DIR/bin/hw/hostapd"
+"$CXX64" -pie -static-libstdc++ -o "$OUT" \
+	"$HAPD_OBJ"/*.o \
+	"$WORK_DIR/libw737_wifi_aidl.a" \
+	"$NL_LIB/libnl-genl-3.a" "$NL_LIB/libnl-3.a" \
+	"$CROSS_PREFIX/lib/libssl.a" "$CROSS_PREFIX/lib/libcrypto.a" \
+	-lbinder_ndk "$WORK_DIR/libw737_binder_shim.a" \
+	-llog -ldl -lm
+"$NDK_BIN/llvm-strip" --strip-unneeded "$OUT"
+chmod 0755 "$OUT"
+rm -rf "$SRC" "$NL_SRC" "$OBJ" "$HAPD_OBJ"
+printf 'build-wpa-supplicant: hostapd OK (%s bytes)\n' "$(stat -c %s "$OUT")"

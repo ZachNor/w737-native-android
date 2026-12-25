@@ -3,6 +3,9 @@
 
 # Stage 0: Core SoC resets, interconnects & camera clock controller
 reset-qcom-pdc
+# lmh (CONFIG_QCOM_LMH) must come before icc-osm-l3: its arrival starts the only probe of qcom-cpufreq-hw,
+# which fails for good (no CPU frequency scaling at all) while the LMh interrupt domain is missing.
+lmh
 icc-osm-l3
 icc-bwmon
 camcc-sdm845
