@@ -26,6 +26,8 @@
 #include <sys/system_properties.h>
 #include <unistd.h>
 
+#include <atomic>
+#include <cinttypes>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -73,6 +75,7 @@ std::shared_ptr<T> MakeBinder(Args&&... args) {
     return object;
 }
 
+static_assert(static_cast<int32_t>(c2::Status::OK) == kC2Ok);
 ScopedAStatus ToStatus(int32_t status) {
     return status == kC2Ok ? ScopedAStatus::ok() : ScopedAStatus::fromServiceSpecificError(status);
 }
@@ -164,14 +167,23 @@ public:
         c2::IGraphicBufferAllocator::Allocation a;
         const ScopedAStatus status = remote_->allocate(d, &a);
         if (!status.isOk()) {
-            if (status.getExceptionCode() != EX_SERVICE_SPECIFIC) return Result::kDead;
+            if (status.getExceptionCode() != EX_SERVICE_SPECIFIC) {
+                LogError("output allocator: " + status.getDescription());
+                return Result::kDead;
+            }
             const int32_t error = status.getServiceSpecificError();
-            if (error == kC2Blocking) return Result::kBlocking;
-            Log(Format("output allocator: error %d", error));
-            return error == kC2BadState ? Result::kDead : Result::kFailed;
+            const Result result = FromStatus(error);
+            if (result != Result::kBlocking) {  // BLOCKING is normal; after the others nobody asks again
+                LogError(Format("output allocator: %ux%u, usage 0x%" PRIx64 ": ", width, height, usage) +
+                         StatusText(error));
+            }
+            return result;
         }
         AHardwareBuffer* raw = a.buffer.release();
-        if (raw == nullptr) return Result::kFailed;
+        if (raw == nullptr) {
+            LogError("output allocator: no buffer");
+            return Result::kFailed;
+        }
         *buffer = std::make_shared<AndroidBuffer>(raw);
         fence->reset(a.fence.release());
         return Result::kOk;
@@ -431,7 +443,7 @@ public:
     }
     void OnError(int32_t status) override {
         c2::Status s;
-        s.status = status;
+        s.status = kC2Ok;  // like AOSP: the framework then takes the second argument
         [[maybe_unused]] const ScopedAStatus sent = remote_->onError(s, status);
     }
 
@@ -456,7 +468,7 @@ public:
     ~Component() override {
         if (cookie_ != nullptr) AIBinder_unlinkToDeath(listener_->asBinder().get(), recipient_.get(), cookie_);
         core_.Release();
-        Log(std::string(core_.interface()->codec().name) + ": destroyed");
+        Log(name() + ": destroyed");
     }
 
     // After construction, because it needs a weak reference.
@@ -468,40 +480,49 @@ public:
     ScopedAStatus createBlockPool(const BlockPoolAllocator& allocator, BlockPool* out) override {
         std::shared_ptr<BufferAllocator> igba;
         if (static_cast<uint32_t>(allocator.allocatorId) == kAllocatorIgba) {
-            if (!allocator.gbAllocator || allocator.gbAllocator->igba == nullptr) return ToStatus(kC2BadValue);
+            if (!allocator.gbAllocator || allocator.gbAllocator->igba == nullptr) {
+                return Finish("createBlockPool", kC2BadValue, "no IGraphicBufferAllocator");
+            }
             const int waitable = ::fcntl(allocator.gbAllocator->waitableFd.get(), F_DUPFD_CLOEXEC, 0);
-            if (waitable < 0) return ToStatus(kC2BadValue);
+            if (waitable < 0) return Finish("createBlockPool", kC2BadValue, "no waitable descriptor");
             igba = std::make_shared<Igba>(allocator.gbAllocator->igba, waitable);
         } else if (static_cast<uint32_t>(allocator.allocatorId) != kAllocatorGralloc) {
-            return ToStatus(kC2BadValue);
+            return Finish("createBlockPool", kC2BadValue, Format("allocator %d", allocator.allocatorId));
         }
+        const bool surface = igba != nullptr;
         const uint64_t id = core_.CreatePool(std::move(igba));
+        Log(name() + Format(": output pool %" PRIu64 ", %s", id, surface ? "surface" : "own buffers"));
         out->blockPoolId = static_cast<int64_t>(id);
         out->configurable = MakeBinder<Configurable>("C2BlockPool:" + std::to_string(id), nullptr);
         return ScopedAStatus::ok();
     }
-    ScopedAStatus destroyBlockPool(int64_t id) override { return ToStatus(core_.DestroyPool(static_cast<uint64_t>(id))); }
+    ScopedAStatus destroyBlockPool(int64_t id) override {
+        return Finish("destroyBlockPool", core_.DestroyPool(static_cast<uint64_t>(id)), Format("pool %" PRId64, id));
+    }
 
     ScopedAStatus queue(const c2::WorkBundle& bundle) override {
         std::vector<InputWork> works(bundle.works.size());
         for (size_t i = 0; i < works.size(); ++i) {
             if (!FromAidl(bundle.works[i], bundle.baseBlocks, &works[i])) {
-                LogError("a work bundle cannot be read");
-                return ToStatus(kC2Corrupted);
+                return Finish("queue", kC2Corrupted, "a work bundle cannot be read");
             }
         }
-        return ToStatus(core_.Queue(std::move(works)));
+        return Finish("queue", core_.Queue(std::move(works)));
     }
     ScopedAStatus flush(c2::WorkBundle* out) override {
         std::vector<WorkResult> works;
         const int32_t status = core_.Flush(&works);
         if (status == kC2Ok) ToAidl(works, out);
-        return ToStatus(status);
+        return Finish("flush", status);
     }
-    ScopedAStatus drain(bool /*with_eos*/) override { return ToStatus(core_.Drain()); }
-    ScopedAStatus start() override { return ToStatus(core_.Start()); }
-    ScopedAStatus stop() override { return ToStatus(core_.Stop()); }
-    ScopedAStatus reset() override { return ToStatus(core_.Reset()); }
+    ScopedAStatus drain(bool /*with_eos*/) override { return Finish("drain", core_.Drain()); }
+    ScopedAStatus start() override {
+        const int32_t status = core_.Start();
+        if (status == kC2Ok) Log(name() + ": started");
+        return Finish("start", status);
+    }
+    ScopedAStatus stop() override { return Finish("stop", core_.Stop()); }
+    ScopedAStatus reset() override { return Finish("reset", core_.Reset()); }
     ScopedAStatus release() override {
         const int32_t status = core_.Release();
         const std::lock_guard<std::mutex> lock(session_mu_);
@@ -521,6 +542,17 @@ public:
     ScopedAStatus asInputSink(std::shared_ptr<c2::IInputSink>*) override { return ToStatus(kC2Omitted); }
 
 private:
+    std::string name() const { return core_.interface()->codec().name; }
+
+    // Logs a failure of a call. The number of lines is limited, for a client that goes on calling.
+    ScopedAStatus Finish(const char* call, int32_t status, const std::string& why = std::string()) {
+        constexpr uint32_t kMaxLines = 16;
+        if (status != kC2Ok && failures_.fetch_add(1) < kMaxLines) {
+            LogError(name() + ": " + call + "() failed, " + StatusText(status) + (why.empty() ? why : ", " + why));
+        }
+        return ToStatus(status);
+    }
+
     static ComponentConfig Config(const CodecInfo& codec, const std::string& node) {
         ComponentConfig c;
         c.codec = &codec;
@@ -545,6 +577,7 @@ private:
     const std::shared_ptr<ComponentInterface> interface_;
     ndk::ScopedAIBinder_DeathRecipient recipient_;
     void* cookie_ = nullptr;
+    std::atomic<uint32_t> failures_{0};
 };
 
 // ---- Store ----

@@ -62,22 +62,85 @@ struct _C2ParamInspector {
 
 namespace w737::codec2 {
 
-// c2_status_t as it goes over Binder (android.hardware.media.c2.Status).
+// Status codes, in Status.status and as service specific errors. The framework casts the number it receives to
+// c2_status_t (GetC2Status() in hal/client/client.cpp) and sends the same numbers back (GraphicBufferAllocator.cpp), so
+// these are the values of C2.h. The constants in Status.aidl have the same names but other values: with its BAD_INDEX,
+// -75, CCodecBufferChannel::start() gives up.
 enum C2Status : int32_t {
-    kC2Ok = 0,
-    kC2BadValue = -22,
-    kC2BadIndex = -75,
-    kC2CannotDo = -2147483646,
-    kC2NotFound = -2,
-    kC2BadState = -38,
-    kC2Blocking = -9930,
-    kC2NoMemory = -12,
-    kC2Refused = -1,
-    kC2TimedOut = -110,
-    kC2Omitted = -74,
-    kC2Corrupted = INT32_MIN,
-    kC2NoInit = -19,
+    kC2Ok = C2_OK,
+    kC2BadValue = C2_BAD_VALUE,
+    kC2BadIndex = C2_BAD_INDEX,
+    kC2CannotDo = C2_CANNOT_DO,
+    kC2Duplicate = C2_DUPLICATE,
+    kC2NotFound = C2_NOT_FOUND,
+    kC2BadState = C2_BAD_STATE,
+    kC2Blocking = C2_BLOCKING,
+    kC2Canceled = C2_CANCELED,
+    kC2NoMemory = C2_NO_MEMORY,
+    kC2Refused = C2_REFUSED,
+    kC2TimedOut = C2_TIMED_OUT,
+    kC2Omitted = C2_OMITTED,
+    kC2Corrupted = C2_CORRUPTED,
+    kC2NoInit = C2_NO_INIT,
 };
+static_assert(kC2Ok == 0 && kC2BadValue == 22 && kC2BadIndex == 6);
+static_assert(kC2NotFound == 2 && kC2BadState == 1 && kC2Blocking == 11 && kC2Canceled == 4);
+static_assert(kC2NoMemory == 12 && kC2Omitted == 38 && kC2Corrupted == 14 && kC2TimedOut == 110);
+
+// For the log, e.g. "BAD_STATE (1)".
+inline std::string StatusText(int32_t status) {
+    const char* name = "unknown";
+    switch (status) {
+        case kC2Ok:
+            name = "OK";
+            break;
+        case kC2BadValue:
+            name = "BAD_VALUE";
+            break;
+        case kC2BadIndex:
+            name = "BAD_INDEX";
+            break;
+        case kC2CannotDo:
+            name = "CANNOT_DO";
+            break;
+        case kC2Duplicate:
+            name = "DUPLICATE";
+            break;
+        case kC2NotFound:
+            name = "NOT_FOUND";
+            break;
+        case kC2BadState:
+            name = "BAD_STATE";
+            break;
+        case kC2Blocking:
+            name = "BLOCKING";
+            break;
+        case kC2Canceled:
+            name = "CANCELED";
+            break;
+        case kC2NoMemory:
+            name = "NO_MEMORY";
+            break;
+        case kC2Refused:
+            name = "REFUSED";
+            break;
+        case kC2TimedOut:
+            name = "TIMED_OUT";
+            break;
+        case kC2Omitted:
+            name = "OMITTED";
+            break;
+        case kC2Corrupted:
+            name = "CORRUPTED";
+            break;
+        case kC2NoInit:
+            name = "NO_INIT";
+            break;
+        default:
+            break;
+    }
+    return std::string(name) + " (" + std::to_string(status) + ")";
+}
 
 // C2PlatformAllocatorStore ids and C2BlockPool ids.
 inline constexpr uint32_t kAllocatorIon = 16;

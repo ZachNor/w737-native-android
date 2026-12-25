@@ -86,6 +86,20 @@ public:
     virtual Result Allocate(uint32_t width, uint32_t height, uint64_t usage, std::shared_ptr<HwBuffer>* buffer,
                             UniqueFd* fence) = 0;
     virtual void Deallocate(uint64_t id) = 0;
+
+    // The error that IGraphicBufferAllocator.allocate() reports. GraphicsTracker says CANCELED when a signal
+    // interrupts it, which passes like BLOCKING, and BAD_STATE after the client has stopped it.
+    static Result FromStatus(int32_t error) {
+        switch (error) {
+            case kC2Blocking:
+            case kC2Canceled:
+                return Result::kBlocking;
+            case kC2BadState:
+                return Result::kDead;
+            default:
+                return Result::kFailed;
+        }
+    }
 };
 
 using LocalAllocateFn = std::function<std::shared_ptr<HwBuffer>(uint32_t width, uint32_t height, uint64_t usage)>;
@@ -451,7 +465,7 @@ private:
         void Fail(int32_t status, const std::string& why) {
             if (failed_) return;
             failed_ = true;
-            c_.Log("error: " + why);
+            c_.Log("error " + StatusText(status) + ": " + why);
             Deliver();
             c_.listener_->OnError(status);
         }

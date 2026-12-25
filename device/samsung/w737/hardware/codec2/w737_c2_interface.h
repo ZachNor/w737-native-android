@@ -148,7 +148,7 @@ public:
     int32_t Config(const Blob& in, Blob* out, std::vector<ConfigFailure>* failures) {
         std::vector<ParamView> request;
         if (!ParseParams(in, &request)) return kC2BadValue;
-        bool pool_changed = false;
+        bool pool_changed = false, size_set = false, crop_set = false;
         int32_t status = kC2Ok;
         std::function<void()> listener;
         {
@@ -164,7 +164,11 @@ public:
                 Set(it->second, p, failures);
                 if (failures->size() != before) status = kC2BadValue;
                 pool_changed |= p.index == C2PortBlockPoolsTuning::output::PARAM_TYPE;
+                size_set |= p.index == kSizeIndex;
+                crop_set |= p.index == kCropIndex;
             }
+            // Until the stream is known the whole picture is visible, unless the client says something else.
+            if (size_set || crop_set) UpdateCrop(crop_set);
             // After all of them, because one parameter can change another.
             for (const ParamView& p : request) {
                 const auto it = params_.find(p.index);
@@ -256,7 +260,7 @@ public:
         Put(kMaxSizeIndex, max_size);
         const uint32_t crop[4] = {f.frame.crop_width, f.frame.crop_height, static_cast<uint32_t>(f.frame.crop_left),
                                   static_cast<uint32_t>(f.frame.crop_top)};
-        Put(C2StreamCropRectInfo::output::PARAM_TYPE, crop);
+        Put(kCropIndex, crop);
         Put(kDelayIndex, std::clamp(f.min_buffers, kMinOutputDelay, kMaxOutputDelay));
         stream_color_ = ColorFromV4l2(f.frame.colorspace, f.frame.ycbcr_enc, f.frame.quantization, f.frame.xfer_func);
         UpdateColor();
@@ -271,6 +275,7 @@ public:
 private:
     static constexpr uint32_t kSizeIndex = C2StreamPictureSizeInfo::output::PARAM_TYPE;
     static constexpr uint32_t kMaxSizeIndex = C2StreamMaxPictureSizeTuning::output::PARAM_TYPE;
+    static constexpr uint32_t kCropIndex = C2StreamCropRectInfo::output::PARAM_TYPE;
     static constexpr uint32_t kDelayIndex = C2PortActualDelayTuning::output::PARAM_TYPE;
     static constexpr uint32_t kInputSizeIndex = C2StreamMaxBufferSizeInfo::input::PARAM_TYPE;
     static constexpr uint32_t kColorIndex = C2StreamColorAspectsInfo::output::PARAM_TYPE;
@@ -375,7 +380,7 @@ private:
         Add(C2_PARAMKEY_PICTURE_SIZE, kWritable, C2StreamPictureSizeInfo::output(0u, 320u, 240u), SizeFields());
         Add(C2_PARAMKEY_MAX_PICTURE_SIZE, kWritable, C2StreamMaxPictureSizeTuning::output(0u, 320u, 240u), SizeFields(),
             {kSizeIndex});
-        Add(C2_PARAMKEY_CROP_RECT, kReadOnly, C2StreamCropRectInfo::output(0u, C2Rect(320u, 240u)));
+        Add(C2_PARAMKEY_CROP_RECT, kWritable, C2StreamCropRectInfo::output(0u, C2Rect(320u, 240u)), {}, {kSizeIndex});
         // With a surface the framework asks for COLOR_FormatSurface, which arrives as IMPLEMENTATION_DEFINED. To
         // refuse it makes MediaCodec.configure() fail. The buffers are NV12 either way: we always allocate
         // YCBCR_420_888.
@@ -537,6 +542,16 @@ private:
             Put(index, Get<uint64_t>(index) | kGrallocUsageVideoDecoder);
         }
         if (index == C2PortBlockPoolsTuning::output::PARAM_TYPE) pool_chosen_ = true;
+    }
+
+    // Keeps the client's rectangle if keep is set and it lies in the picture; else takes the whole picture.
+    void UpdateCrop(bool keep) {
+        const uint64_t width = Get<uint32_t>(kSizeIndex), height = Get<uint32_t>(kSizeIndex, 4);
+        const uint64_t w = Get<uint32_t>(kCropIndex), h = Get<uint32_t>(kCropIndex, 4);
+        const uint64_t left = Get<uint32_t>(kCropIndex, 8), top = Get<uint32_t>(kCropIndex, 12);
+        if (keep && w != 0 && h != 0 && left + w <= width && top + h <= height) return;
+        const uint32_t whole[4] = {static_cast<uint32_t>(width), static_cast<uint32_t>(height), 0, 0};
+        Put(kCropIndex, whole);
     }
 
     void UpdateInputSize() {

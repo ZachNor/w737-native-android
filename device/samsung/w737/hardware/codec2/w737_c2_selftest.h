@@ -74,6 +74,41 @@ static_assert(C2PortActualDelayTuning::output::PARAM_TYPE == 0x5000080Eu);
 static_assert(C2ActualPipelineDelayTuning::PARAM_TYPE == 0x6000080Eu);
 static_assert(kRangeInfoIndex == 0xE0000000u && kRectInfoIndex == 0xE0000001u);
 
+// ---- Status codes ----
+
+inline void TestStatus() {
+    // Against the numbers in the framework's C2.h, and against the numbers that Android 16 has compiled in.
+    const struct {
+        int32_t ours, c2, number;
+    } codes[] = {
+            {kC2Ok, C2_OK, 0},
+            {kC2BadValue, C2_BAD_VALUE, 22},
+            {kC2BadIndex, C2_BAD_INDEX, 6},
+            {kC2CannotDo, C2_CANNOT_DO, 95},
+            {kC2Duplicate, C2_DUPLICATE, 17},
+            {kC2NotFound, C2_NOT_FOUND, 2},
+            {kC2BadState, C2_BAD_STATE, 1},
+            {kC2Blocking, C2_BLOCKING, 11},
+            {kC2Canceled, C2_CANCELED, 4},
+            {kC2NoMemory, C2_NO_MEMORY, 12},
+            {kC2Refused, C2_REFUSED, 13},
+            {kC2TimedOut, C2_TIMED_OUT, 110},
+            {kC2Omitted, C2_OMITTED, 38},
+            {kC2Corrupted, C2_CORRUPTED, 14},
+            {kC2NoInit, C2_NO_INIT, 19},
+    };
+    for (const auto& c : codes) CHECK(c.ours == c.c2 && c.ours == c.number);
+    CHECK(StatusText(C2_BAD_INDEX) == "BAD_INDEX (6)" && StatusText(C2_BLOCKING) == "BLOCKING (11)");
+    CHECK(StatusText(-75) == "unknown (-75)");
+
+    using Result = BufferAllocator::Result;
+    CHECK(BufferAllocator::FromStatus(C2_BLOCKING) == Result::kBlocking);
+    CHECK(BufferAllocator::FromStatus(C2_CANCELED) == Result::kBlocking);
+    CHECK(BufferAllocator::FromStatus(C2_BAD_STATE) == Result::kDead);
+    CHECK(BufferAllocator::FromStatus(C2_NO_MEMORY) == Result::kFailed);
+    CHECK(BufferAllocator::FromStatus(C2_CORRUPTED) == Result::kFailed);
+}
+
 // ---- Parameters ----
 
 inline Blob One(const C2Param& p) {
@@ -289,6 +324,65 @@ inline void TestInterface() {
     CHECK(FindCodec("c2.v4l2.vp9.decoder") == &kCodecs[2] && FindCodec("c2.v4l2.av1.decoder") == nullptr);
 }
 
+// The first thing in CCodecBufferChannel::start(). It goes on only with OK, or with BAD_INDEX if the first three are
+// there. We have no secure mode.
+inline void TestStartQuery() {
+    for (const CodecInfo& codec : kCodecs) {
+        const W737C2Interface i(codec);
+        const std::vector<uint32_t> asked = {
+                C2StreamBufferTypeSetting::input::PARAM_TYPE,       C2StreamBufferTypeSetting::output::PARAM_TYPE,
+                C2ComponentKindSetting::PARAM_TYPE,                 C2PortReorderBufferDepthTuning::output::PARAM_TYPE,
+                C2PortReorderKeySetting::output::PARAM_TYPE,        C2PortActualDelayTuning::input::PARAM_TYPE,
+                C2ActualPipelineDelayTuning::PARAM_TYPE,            C2PortActualDelayTuning::output::PARAM_TYPE,
+                C2SecureModeTuning::PARAM_TYPE};
+        Blob out;
+        CHECK(i.Query(std::vector<int32_t>(asked.begin(), asked.end()), &out) == static_cast<int32_t>(C2_BAD_INDEX));
+        std::vector<ParamView> views;
+        CHECK(ParseParams(out, &views) && views.size() == asked.size() - 1);
+        for (size_t k = 0; k < views.size(); ++k) CHECK(views[k].index == asked[k]);
+    }
+}
+
+inline void TestCrop() {
+    constexpr uint32_t kCrop = C2StreamCropRectInfo::output::PARAM_TYPE;
+    W737C2Interface i(kCodecs[0]);
+    const auto is = [&i](uint32_t width, uint32_t height, uint32_t left, uint32_t top) {
+        return QueryOne<uint32_t>(i, kCrop, 0) == width && QueryOne<uint32_t>(i, kCrop, 4) == height &&
+               QueryOne<uint32_t>(i, kCrop, 8) == left && QueryOne<uint32_t>(i, kCrop, 12) == top;
+    };
+    CHECK(is(320, 240, 0, 0));
+    CHECK(ConfigOne(i, C2StreamPictureSizeInfo::output(0u, 1280u, 720u)) == kC2Ok && is(1280, 720, 0, 0));
+
+    // The client's own rectangle, before the size in the same request.
+    Blob request;
+    AppendParam(&request, C2StreamCropRectInfo::output(0u, C2Rect(1920u, 1080u).at(0u, 4u)));
+    AppendParam(&request, C2StreamPictureSizeInfo::output(0u, 1920u, 1088u));
+    Blob out;
+    std::vector<ConfigFailure> failures;
+    CHECK(i.Config(request, &out, &failures) == kC2Ok && failures.empty() && is(1920, 1080, 0, 4));
+    // Alone. One that is empty or does not fit gives the whole picture.
+    CHECK(ConfigOne(i, C2StreamCropRectInfo::output(0u, C2Rect(640u, 360u).at(8u, 16u))) == kC2Ok);
+    CHECK(is(640, 360, 8, 16));
+    CHECK(ConfigOne(i, C2StreamFrameRateInfo::output(0u, 25.f)) == kC2Ok && is(640, 360, 8, 16));
+    CHECK(ConfigOne(i, C2StreamCropRectInfo::output(0u, C2Rect(1920u, 1080u).at(2u, 0u))) == kC2Ok);
+    CHECK(is(1920, 1088, 0, 0));
+    CHECK(ConfigOne(i, C2StreamCropRectInfo::output(0u, C2Rect(16u, 16u).at(UINT32_MAX, 0u))) == kC2Ok);
+    CHECK(is(1920, 1088, 0, 0));
+    CHECK(ConfigOne(i, C2StreamCropRectInfo::output(0u, C2Rect(0u, 0u))) == kC2Ok && is(1920, 1088, 0, 0));
+    // A new size without a rectangle.
+    CHECK(ConfigOne(i, C2StreamCropRectInfo::output(0u, C2Rect(640u, 360u))) == kC2Ok && is(640, 360, 0, 0));
+    CHECK(ConfigOne(i, C2StreamPictureSizeInfo::output(0u, 1280u, 720u)) == kC2Ok && is(1280, 720, 0, 0));
+    // The stream decides in the end.
+    CaptureFormat f;
+    f.frame.crop_width = 1916;
+    f.frame.crop_height = 1080;
+    f.frame.crop_left = 4;
+    f.frame.crop_top = 2;
+    f.min_buffers = 6;
+    i.OnStreamFormat(f);
+    CHECK(is(1916, 1080, 4, 2) && i.PictureSize() == std::make_pair(1916u, 1080u));
+}
+
 // What MediaCodec.configure() sends for a 720p stream with a surface. One refused value makes it fail.
 inline void TestSurfaceRequest() {
     for (const CodecInfo& codec : kCodecs) {
@@ -456,7 +550,8 @@ public:
     }
 
     // Configuration, before use.
-    int refuse = 0;            // answer BLOCKING this many times although the pipe is readable
+    int refuse = 0;            // answer refuse_status this many times although the pipe is readable
+    int32_t refuse_status = C2_BLOCKING;
     bool new_ids = false;      // never give the same buffer twice, like after a surface change
     int fences = 0;            // this many buffers come with a fence that signals after fence_ms
     int fence_ms = 0;          // < 0: never
@@ -469,12 +564,11 @@ public:
         if ((usage & kGrallocUsageVideoDecoder) == 0) ++errors_;
         if (refuse > 0) {
             --refuse;
-            return Result::kBlocking;
+            return FromStatus(refuse_status);
         }
         char token = 0;
         const ssize_t n = ::read(read_.get(), &token, 1);
-        if (n == 0) return Result::kDead;
-        if (n < 0) return Result::kBlocking;
+        if (n <= 0) return FromStatus(n == 0 ? C2_BAD_STATE : C2_BLOCKING);  // like GraphicsTracker
         const uint64_t size = ReferenceNv12Layout(width, height).alloc_size;
         uint64_t id = 0;
         for (const auto& [known, b] : buffers_) {
@@ -793,6 +887,7 @@ inline void TestBufferReuse() {
         Setup s(kCodecs[0], 5);
         s.igba->new_ids = new_ids;
         s.igba->refuse = 3;
+        if (new_ids) s.igba->refuse_status = C2_CANCELED;
         s.Start();
         for (int64_t i = 0; i < 40; ++i) s.Queue(i, kAvcVectors[i == 0 ? 0 : 1]);
         s.QueueEnd(40);
@@ -1116,8 +1211,11 @@ inline void TestStress(std::chrono::milliseconds duration) {
 }
 
 inline void RunCodec2(const LogFn& log) {
+    TestStatus();
     TestParams();
     TestInterface();
+    TestStartQuery();
+    TestCrop();
     TestSurfaceRequest();
     TestHints();
     TestRefusalLog();
