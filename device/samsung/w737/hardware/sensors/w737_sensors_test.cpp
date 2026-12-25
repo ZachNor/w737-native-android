@@ -1,91 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-// Host test for w737_ssc_probe.h: exact request bytes, malformed input, and the probe sequence
+// Host test: the checks shared with the HAL's --self-test, malformed input, and the probe sequence
 // against a simulated SLPI.
 
 #include <cstdio>
-#include <cstdlib>
 
-#include "w737_ssc_probe.h"
+#include "w737_sensors_selftest.h"
 
 using namespace w737::sensors;
-using Bytes = std::vector<uint8_t>;
+using namespace w737::sensors::selftest;
 
-#define CHECK(cond)                                                        \
-    do {                                                                   \
-        if (!(cond)) {                                                     \
-            std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
-            std::exit(1);                                                  \
-        }                                                                  \
-    } while (0)
-
-static const Suid kAccel{0x1122334455667788ull, 0x99AABBCCDDEEFF00ull};
 static const Suid kGyro{2, 3};
 
-static void AppendFloat(Bytes& out, float f) {
-    uint32_t bits = 0;
-    std::memcpy(&bits, &f, sizeof(bits));
-    AppendLe(out, bits, 4);
-}
-
-static Bytes Indication(const Suid& suid, uint32_t msg_id, const Bytes& payload) {
-    Bytes ev;
-    AppendTag(ev, 1, 5);
-    AppendLe(ev, msg_id, 4);
-    AppendTag(ev, 2, 1);
-    AppendLe(ev, 12345, 8);
-    AppendBytesField(ev, 3, payload);
-    Bytes pb;
-    AppendBytesField(pb, 1, EncodeSuid(suid));
-    AppendBytesField(pb, 2, ev);
-
-    Bytes tlvs{0x01, 0x08, 0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0x02};
-    AppendLe(tlvs, pb.size() + 2, 2);
-    AppendLe(tlvs, pb.size(), 2);
-    tlvs.insert(tlvs.end(), pb.begin(), pb.end());
-    Bytes pkt{kQmiIndication, 0, 0};
-    AppendLe(pkt, kQmiMsgClientIndLarge, 2);
-    AppendLe(pkt, tlvs.size(), 2);
-    pkt.insert(pkt.end(), tlvs.begin(), tlvs.end());
-    return pkt;
-}
-
-static Bytes SuidReply(const std::string& type, const std::vector<Suid>& suids) {
-    Bytes p;
-    AppendBytesField(p, 1, Bytes(type.begin(), type.end()));
-    for (const Suid& s : suids) AppendBytesField(p, 2, EncodeSuid(s));
-    return Indication({kSuidLookup, kSuidLookup}, kMsgResponseSuid, p);
-}
-
-static Bytes Sample(const Vec3& v, bool packed) {
-    Bytes p;
-    if (packed) {
-        Bytes f;
-        for (float x : {v.x, v.y, v.z}) AppendFloat(f, x);
-        AppendBytesField(p, 1, f);
-    } else {
-        for (float x : {v.x, v.y, v.z}) {
-            AppendTag(p, 1, 5);
-            AppendFloat(p, x);
-        }
-    }
-    AppendTag(p, 2, 0);
-    AppendVarint(p, 3);
-    return Indication(kAccel, kMsgReportMeasurement, p);
-}
-
-static void TestRequestBytes() {
-    // Checked against protoc --decode with the libssc schema and the libqmi SSC service definition
-    const Bytes want{
-            0x00, 0x34, 0x12, 0x20, 0x00, 0x31, 0x00,              // QMI header
-            0x01, 0x2a, 0x00, 0x28, 0x00,                          // Data TLV and inner length
-            0x0a, 0x12, 0x09, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11,
-            0x11, 0x00, 0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa, 0x99,  // SUID
-            0x15, 0x01, 0x02, 0x00, 0x00,                          // Message id 513
-            0x1a, 0x04, 0x08, 0x01, 0x10, 0x00,                    // Processor, suspend mode
-            0x22, 0x07, 0x12, 0x05, 0x0d, 0x00, 0x00, 0xc8, 0x41,  // 25.0 Hz
-            0x10, 0x01, 0x00, 0x01};                               // Report type TLV
-    Bytes got = BuildQmiPacket(0x1234, BuildEnableStreamRequest(kAccel, 25.0f));
-    CHECK(got == want);
+static void OfferToCore(const Bytes& packet) {
+    Harness h;
+    h.Connect();
+    h.Enable();
+    h.Packet(packet);
+    h.Tick();
 }
 
 static void TestMalformed() {
@@ -96,6 +27,7 @@ static void TestMalformed() {
         SscProbe p([](const Bytes&) { return true; }, ignore);
         p.Start(0);
         p.OnPacket(part.data(), part.size(), 0);
+        OfferToCore(part);
     }
     for (size_t i = 0; i < good.size(); ++i) {
         for (int bit = 0; bit < 8; ++bit) {
@@ -104,6 +36,7 @@ static void TestMalformed() {
             SscProbe p([](const Bytes&) { return true; }, ignore);
             p.Start(0);
             p.OnPacket(bad.data(), bad.size(), 0);
+            OfferToCore(bad);
         }
     }
 }
@@ -156,11 +89,7 @@ struct FakeSlpi {
             if (disables <= disables_to_ignore) return true;
             streaming = false;
         }
-        Bytes ack{kQmiResponse};
-        AppendLe(ack, m.txn, 2);
-        AppendLe(ack, kQmiMsgClientReq, 2);
-        for (uint8_t b : {7, 0, 2, 4, 0, 0, 0, 0, 0}) ack.push_back(b);
-        out.push_back(ack);
+        out.push_back(Response(m.txn));
         if (msg_id == kMsgDisable) {
             for (int i = 0; i < samples_after_ack; ++i) out.push_back(Sample({0, 0, 1}, packed));
         } else if (msg_id == kMsgRequestSuid) {
@@ -261,7 +190,7 @@ static void TestRotation() {
 }
 
 int main() {
-    TestRequestBytes();
+    if (Run() != 0) return 1;
     TestMalformed();
     TestProbe();
     TestRotation();

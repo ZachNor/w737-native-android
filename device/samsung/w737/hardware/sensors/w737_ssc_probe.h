@@ -339,8 +339,8 @@ inline bool ParseVec3(Span s, Vec3* out) {
     return true;
 }
 
-// Expected SM-W737PZ convention (v1 autorotate script, docs/V1_COMPLETE_FILE_AUDIT.md 3.1), still
-// to be confirmed by this probe: ay > 0 -> 0 (landscape), ax > 0 -> 1, ay < 0 -> 2, ax < 0 -> 3
+// SM-W737PZ convention, the same as Android's sensor axes (0 and 1 measured on the tablet):
+// ay > 0 -> 0 (landscape), ax > 0 -> 1, ay < 0 -> 2, ax < 0 -> 3
 inline int ClassifyRotationFromAccel(const Vec3& a) {
     if (std::fabs(a.y) >= std::fabs(a.x)) return (a.y >= 0.0f) ? 0 : 2;
     return (a.x >= 0.0f) ? 1 : 3;
@@ -505,7 +505,7 @@ class SscProbe {
         if (samples_ > 0) {
             const float n = static_cast<float>(samples_);
             const Vec3 mean{sum_.x / n, sum_.y / n, sum_.z / n};
-            Log("accel mean of %d: x=%+.3f y=%+.3f z=%+.3f |a|=%.3f -> rotation %d if the v1 convention holds",
+            Log("accel mean of %d: x=%+.3f y=%+.3f z=%+.3f |a|=%.3f -> rotation %d",
                 samples_, static_cast<double>(mean.x), static_cast<double>(mean.y), static_cast<double>(mean.z),
                 std::sqrt(static_cast<double>(mean.x * mean.x + mean.y * mean.y + mean.z * mean.z)),
                 ClassifyRotationFromAccel(mean));

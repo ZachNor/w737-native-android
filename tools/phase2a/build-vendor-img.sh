@@ -44,7 +44,6 @@ find_ndk
 
 printf '=== [2/8] Running host x86_64 C++17 --self-test unit suite on HAL sources ===\n'
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/light/w737_light_service.cpp" -o "$WORK/host-light-test"
-g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/sensors/w737_sensors_test.cpp" -o "$WORK/host-sensors-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/camera/w737_camera_vcm_ctl.cpp" -o "$WORK/host-vcm-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_volume_groups_test.cpp" -o "$WORK/host-volume-groups-test"
 g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/audio/w737_playback_test.cpp" -o "$WORK/host-playback-test"
@@ -54,9 +53,10 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror "$DEV_DIR/hardware/health/w737_health_t
 for sanitizer in address,undefined thread; do
 	g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize="$sanitizer" -fno-sanitize-recover=all \
 		"$DEV_DIR/hardware/bluetooth/w737_bluetooth_test.cpp" -o "$WORK/host-bluetooth-test-${sanitizer%%,*}"
+	g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize="$sanitizer" -fno-sanitize-recover=all \
+		"$DEV_DIR/hardware/sensors/w737_sensors_test.cpp" -o "$WORK/host-sensors-test-${sanitizer%%,*}"
 done
 "$WORK/host-light-test" --self-test
-"$WORK/host-sensors-test"
 "$WORK/host-vcm-test" --self-test
 "$WORK/host-volume-groups-test"
 "$WORK/host-playback-test" "$DEV_DIR/etc/mixer_paths_w737.xml"
@@ -64,8 +64,10 @@ done
 "$WORK/host-capture-test" "$DEV_DIR/etc/mixer_paths_w737.xml"
 "$WORK/host-health-test"
 "$WORK/host-bluetooth-test-address" 5
+"$WORK/host-sensors-test-address"
 # ThreadSanitizer cannot run with the address layout randomization of newer kernels.
 setarch "$(uname -m)" -R "$WORK/host-bluetooth-test-thread" 5
+setarch "$(uname -m)" -R "$WORK/host-sensors-test-thread"
 
 printf '=== [3/8] Cross-compiling W737 native ARM64/ARM32 Bionic HALs ===\n'
 make -C "$DEV_DIR/hardware" \
@@ -283,6 +285,7 @@ install -m 0755 "$DEV_DIR/bin/w737-boot-tune.sh" "$STAGE/bin/w737-boot-tune.sh"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest.xml" "$STAGE/etc/vintf/manifest.xml"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-keymint.xml" "$STAGE/etc/vintf/manifest/w737-keymint.xml"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-bluetooth.xml" "$STAGE/etc/vintf/manifest/w737-bluetooth.xml"
+install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-sensors.xml" "$STAGE/etc/vintf/manifest/w737-sensors.xml"
 install -m 0644 "$DEV_DIR/etc/media_codecs.xml" "$STAGE/etc/media_codecs.xml"
 install -m 0644 "$DEV_DIR/etc/media_codecs_v4l2_c2_video.xml" "$STAGE/etc/media_codecs_v4l2_c2_video.xml"
 install -m 0644 "$DEV_DIR/etc/mixer_paths_w737.xml" "$STAGE/etc/mixer_paths_w737.xml"
@@ -378,6 +381,7 @@ xml_files = [
     stage / "etc/vintf/manifest.xml",
     stage / "etc/vintf/manifest/w737-keymint.xml",
     stage / "etc/vintf/manifest/w737-bluetooth.xml",
+    stage / "etc/vintf/manifest/w737-sensors.xml",
     stage / "etc/vintf/manifest/hwc3-drm.xml",
     stage / "etc/media_codecs.xml",
     stage / "etc/media_codecs_v4l2_c2_video.xml",
@@ -450,6 +454,22 @@ bt_rc = (stage / "etc/init/w737-bluetooth.rc").read_text(encoding="utf-8")
 for req in ("capabilities NET_ADMIN", "mkdir /mnt/vendor/persist/bluetooth 0770 bluetooth bluetooth"):
     assert req in bt_rc, f"Missing '{req}' in w737-bluetooth.rc"
 print("  [BT OK] IBluetoothHci V1 binary, init service and VINTF entry agree")
+
+sensors = ET.parse(stage / "etc/vintf/manifest/w737-sensors.xml").getroot().findall("hal")
+assert len(sensors) == 1 and sensors[0].get("format") == "aidl", "w737-sensors.xml must declare one AIDL HAL"
+assert sensors[0].findtext("name") == "android.hardware.sensors" and sensors[0].findtext("version") == "3"
+assert sensors[0].findtext("fqname") == "ISensors/default", "sensors must declare ISensors/default"
+assert b"b051523be857524c99057b69f253a7d0bd295400" in (
+    stage / "bin/hw/android.hardware.sensors-service.w737"
+).read_bytes(), "the Sensors HAL lacks the frozen ISensors V3 hash"
+assert "interface aidl android.hardware.sensors.ISensors/default" in (
+    stage / "etc/init/init.w737.rc"
+).read_text(encoding="utf-8"), "init.w737.rc must register the ISensors AIDL interface"
+accel_perm = stage / "etc/permissions/android.hardware.sensor.accelerometer.xml"
+assert '<feature name="android.hardware.sensor.accelerometer" />' in accel_perm.read_text(encoding="utf-8"), (
+    "android.hardware.sensor.accelerometer.xml must declare the accelerometer"
+)
+print("  [SENSORS OK] ISensors V3 binary, init service, VINTF entry and accelerometer feature agree")
 
 wifi_perm = stage / "etc/permissions/android.hardware.wifi.xml"
 assert wifi_perm.is_file(), "Missing /vendor/etc/permissions/android.hardware.wifi.xml"

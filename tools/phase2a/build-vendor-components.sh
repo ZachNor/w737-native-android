@@ -111,6 +111,20 @@ normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.lights-aidl-servic
 "$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/android.hardware.bluetooth-service.w737" 2>/dev/null || true
 normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.bluetooth-service.w737"
 
+# 8b2c. Native AIDL Sensors V3 Service
+"$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
+	-I"$DEV_DIR/hardware/include" \
+	-I"$AOSPLESS_INC" \
+	-I"$AIDL_GEN/include" \
+	"$DEV_DIR/hardware/sensors/w737_sensors_service.cpp" \
+	"$WORK_DIR/libw737_sensors_aidl.a" \
+	-lbinder_ndk \
+	"$WORK_DIR/libw737_binder_shim.a" \
+	-llog -ldl \
+	-o "$STAGE_DIR/bin/hw/android.hardware.sensors-service.w737"
+"$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/android.hardware.sensors-service.w737" 2>/dev/null || true
+normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.sensors-service.w737"
+
 # 8b3. Native AIDL Audio Core V3 + Effect V3 Service, with TinyALSA linked in statically
 # (the platform's libtinyalsa.so is not visible to vendor processes). Hardware PCMs only: plugins stay
 # disabled, but pcm_close() still references snd_card_plugin.c.

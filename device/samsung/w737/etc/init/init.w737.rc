@@ -109,11 +109,6 @@ on property:sys.usb.ffs.ready=1
 on property:sys.boot_completed=1
     exec_background u:r:init:s0 root root -- /vendor/bin/w737-boot-tune.sh post-boot
 
-# Repeat the accelerometer probe in another position: adb shell setprop debug.w737.sensors_probe 1
-on property:debug.w737.sensors_probe=1
-    start vendor.w737-sensors
-    setprop debug.w737.sensors_probe 0
-
 on property:ro.persistent_properties.ready=true
     setprop persist.traced.enable 0
 
@@ -159,13 +154,14 @@ service vendor.audio-hal-aidl /vendor/bin/hw/android.hardware.audio-service.w737
     stdio_to_kmsg
     seclabel u:r:vendor_init:s0
 
-# SLPI SSC probe (AF_QIPCRTR svc 400: LSM6DSM + AK0991x), first stage of the Sensors HAL: logs the
-# SUIDs and 8 raw accelerometer samples to logcat (tag w737_sensors), then exits
+# Native C++20 AIDL Sensors HAL V3 Service (SLPI accelerometer over AF_QIPCRTR service 400)
+# For enforcing SELinux: label the binary hal_sensors_default_exec, drop the seclabel so that it runs
+# as hal_sensors_default, and allow that domain "self:qipcrtr_socket create_socket_perms_no_ioctl"
 service vendor.w737-sensors /vendor/bin/hw/android.hardware.sensors-service.w737
+    interface aidl android.hardware.sensors.ISensors/default
     class hal
     user system
     group system
-    oneshot
     seclabel u:r:vendor_init:s0
 
 # Qualcomm QRTR name server, rmtfs (read-only EFS), and TFTP server for WCN3990 Wi-Fi / MSS remoteproc
