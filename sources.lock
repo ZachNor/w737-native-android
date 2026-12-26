@@ -6,3 +6,4 @@ gb2-hw.zip 63eaec29192d5880446e2741a838dd3885d7bf959e1b6c89126e9d69fc425b66 http
 gb2_usbc.c 82a27ff208ee13cc83aca533eb4bdfd12e667650e364e7859b982740ff56a8ab https://raw.githubusercontent.com/Valadis2701/GalaxyBook2-Linux/9e2d524b402c71e507c53a270487f8328f6fdbf9/dkms/gb2-power-1.0/usbc/gb2_usbc.c
 gb2-charger.c f15956257dabebfacb1f3635031d30de22297c329a7b384057f99f5d95620e7c https://raw.githubusercontent.com/Valadis2701/GalaxyBook2-Linux/9e2d524b402c71e507c53a270487f8328f6fdbf9/dkms/gb2-power-1.0/charger/gb2-charger.c
 linux-6.12.107.tar.xz a5f8c5be3fde2d6d9ca14e9631642cf1f44487143f11059da730dcd5892e307a https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.107.tar.xz
+wireless-regdb-2026.09.03.tar.xz b22e0901227b820cd1c280abe681a15b773a5103a5e10dc442e94ebb34cbf58d https://cdn.kernel.org/pub/software/network/wireless-regdb/wireless-regdb-2026.09.03.tar.xz

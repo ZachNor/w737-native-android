@@ -2,7 +2,7 @@
 # build-android-initramfs.sh - Build blob-free Android 16 UEFI first-stage initramfs
 # for Samsung Galaxy Book2 (SM-W737PZ).
 #
-# Usage: bash tools/phase2a/build-android-initramfs.sh <MODULES_TAR_ZST> <OUT_CPIO_GZ>
+# Usage: bash tools/phase2a/build-android-initramfs.sh <MODULES_TAR_ZST> <OUT_CPIO_GZ> [WIRELESS_REGDB_TAR_XZ]
 
 set -euo pipefail
 export LC_ALL=C
@@ -12,6 +12,7 @@ REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd -P)"
 
 MODS_ZST="${1:-}"
 OUT_IMG="${2:-$REPO_ROOT/out/phase2a/initramfs-android16-w737.cpio.gz}"
+REGDB_TAR="${3:-}"
 RAMDISK_SRC="$REPO_ROOT/device/samsung/w737/ramdisk"
 
 die() {
@@ -75,6 +76,15 @@ install -m 0644 "$RAMDISK_SRC/etc/w737-modules.load" "$ROOT/etc/w737-modules.loa
 
 # Extract Phase 1 Linux 6.12.107 modules into /lib/modules/<krel>
 tar --zstd -xf "$MODS_ZST" -C "$ROOT"
+
+# cfg80211 asks for regulatory.db once, when it is loaded, and that happens in this initramfs. Open data (ISC),
+# signed; the kernel checks the signature. Without it only 2.4 GHz and passive 5 GHz work.
+if [ -n "$REGDB_TAR" ]; then
+	[ -f "$REGDB_TAR" ] || die "missing $REGDB_TAR"
+	tar -xJf "$REGDB_TAR" -C "$ROOT/lib/firmware" --strip-components=1 --no-same-owner --wildcards \
+		'*/regulatory.db' '*/regulatory.db.p7s'
+	chmod 0644 "$ROOT/lib/firmware/regulatory.db" "$ROOT/lib/firmware/regulatory.db.p7s"
+fi
 
 # Ensure depmod metadata is present for busybox modprobe
 KREL="$(find "$ROOT/lib/modules" -maxdepth 1 -mindepth 1 -type d -printf '%f\n' | sort -V | tail -n 1)"
