@@ -175,8 +175,22 @@ autosleep-test)
 	uptime_s() { cut -d. -f1 /proc/uptime; }
 	stats() { echo "suspends ok $(cat /sys/power/suspend_stats/success) failed $(cat /sys/power/suspend_stats/fail) last '$(cat /sys/power/suspend_stats/last_failed_dev) $(cat /sys/power/suspend_stats/last_failed_step)'"; }
 	END=$(($(uptime_s) + SECS))
+	# As in the suspend test: with a stage of pm_test the kernel comes back after 5 s instead of sleeping. The service
+	# waits at least 10 s before its first sleep, so this is in place by then.
+	LEVEL="$(getprop debug.w737.suspend_level)"
+	case "${LEVEL:=none}" in
+	none | freezer | devices | platform) echo "$LEVEL" >/sys/power/pm_test ;;
+	esac
+	case "$(cat /sys/power/pm_test)" in
+	*"[$LEVEL]"*) ;;
+	*)
+		say "refused: cannot set the test level $LEVEL"
+		setprop debug.w737.autosleep_s 0
+		exit 1
+		;;
+	esac
 	echo 1 >/sys/power/pm_debug_messages
-	say "start, $SECS s, $(stats)"
+	say "start, $SECS s, test level $LEVEL, $(stats)"
 	while [ "$(uptime_s)" -lt "$END" ] && [ "$(getprop debug.w737.autosleep_s)" = "$SECS" ]; do
 		# The net: an alarm that does not depend on the service. "+=" moves it without a moment without one.
 		AT="$(cat "$RTC")"
@@ -192,11 +206,47 @@ autosleep-test)
 	done
 	echo w737_no_deep_suspend >/sys/power/wake_lock
 	setprop debug.w737.autosleep_s 0
+	echo none >/sys/power/pm_test
 	echo 0 >"$RTC"
 	echo 0 >/sys/power/pm_debug_messages
 	say "end, $(stats)"
 	dmesg | grep -v 'avc:' >/mnt/vendor/bootlogs/autosleep-last.log
 	chmod 0644 "$LOG" /mnt/vendor/bootlogs/autosleep-last.log
+	sync
+	;;
+
+power-snapshot)
+	# What is powered right now: sleep counters of the SoC, power domains, bus votes, CPU idle, runtime PM. Reads no
+	# clocks: that touches registers of parts that may be off.
+	TAG="$(getprop debug.w737.power_snapshot)"
+	case "$TAG" in
+	'' | *[!a-z0-9-]*) exit 0 ;;
+	esac
+	OUT=/mnt/vendor/bootlogs/power
+	DBG=/sys/kernel/debug
+	KO=/mnt/vendor/bootlogs/qcom_stats.ko
+	mkdir -p "$OUT"
+	MOUNTED=0
+	if [ ! -d "$DBG/pm_genpd" ] && mount -t debugfs debugfs "$DBG"; then MOUNTED=1; fi
+	# The counters aosd and cxsd need a module that is not in the initramfs. It is put there by hand, from Debian, and
+	# must belong to the running kernel.
+	if [ ! -d "$DBG/qcom_stats" ] && [ -f "$KO" ]; then insmod "$KO"; fi
+	{
+		echo "== $TAG uptime $(cat /proc/uptime) bl_power $(cat /sys/class/backlight/w737_bl/bl_power)"
+		for f in "$DBG"/qcom_stats/* "$DBG"/pm_genpd/pm_genpd_summary "$DBG"/pm_genpd/*cluster*/idle_states \
+			"$DBG"/interconnect/interconnect_summary "$DBG"/regulator/regulator_summary; do
+			[ -f "$f" ] || continue
+			echo "== ${f#"$DBG"/}"
+			cat "$f"
+		done
+		echo "== cpuidle"
+		grep -H . /sys/devices/system/cpu/cpu[0-7]/cpuidle/state*/usage /sys/devices/system/cpu/cpu[0-7]/cpuidle/state*/time
+		echo "== runtime"
+		find /sys/devices -name runtime_status -exec grep -H . {} +
+	} >"$OUT/$TAG.txt" 2>&1
+	[ "$MOUNTED" = 0 ] || umount "$DBG"
+	chmod 0755 "$OUT"
+	chmod 0644 "$OUT/$TAG.txt"
 	sync
 	;;
 
