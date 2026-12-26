@@ -200,6 +200,15 @@ do
 	req_val "$sym" "m"
 done
 
+# --- 4 GB RAM and exFAT cards ---
+for sym in CONFIG_LRU_GEN CONFIG_LRU_GEN_ENABLED CONFIG_EXFAT_FS; do
+	req_val "$sym" "y"
+done
+
+# --- The regulatory database is only taken with a valid signature, and the limits of the driver stay ---
+req_val CONFIG_CFG80211_REQUIRE_SIGNED_REGDB y
+req_unset CONFIG_CFG80211_CERTIFICATION_ONUS
+
 # --- A hang in suspend or resume must end in a panic that ramoops keeps ---
 for sym in CONFIG_PM_DEBUG CONFIG_PM_SLEEP_DEBUG CONFIG_DPM_WATCHDOG; do
 	req_val "$sym" "y"
