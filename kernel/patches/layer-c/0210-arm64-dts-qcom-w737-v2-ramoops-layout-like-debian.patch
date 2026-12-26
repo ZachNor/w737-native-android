@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:00:00 +0000
+Subject: [PATCH] arm64: dts: qcom: w737-v2: give ramoops the same layout as
+ Debian
+
+The Android device tree had pmsg-size = 256 KiB, the one of Debian 0. ramoops
+puts the console after the dump records, whose space is what the other zones
+leave, so the console was at 0x40000 for Android and at 0x80000 for Debian, and
+Debian threw the log away after a crash or a hang of Android.
+
+Drop the override. Both have two dump records of 256 KiB and a console of 512 KiB
+at 0x80000 now. /dev/pmsg0 goes away; nothing in this project reads it.
+
+Origin: w737-v2-layer-c (own code; pstore check of 2026-12-26)
+---
+ arch/arm64/boot/dts/qcom/sdm850-samsung-w737-v2.dts | 11 +++--------
+ 1 file changed, 3 insertions(+), 8 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sdm850-samsung-w737-v2.dts b/arch/arm64/boot/dts/qcom/sdm850-samsung-w737-v2.dts
+index db2a040..d4d1cc3 100644
+--- a/arch/arm64/boot/dts/qcom/sdm850-samsung-w737-v2.dts
++++ b/arch/arm64/boot/dts/qcom/sdm850-samsung-w737-v2.dts
+@@ -12,8 +12,9 @@
+  *   - gpio-keys Volume Up on PM8998 GPIO 6 (1-based <0xeb 0x06 0x01>, 0-based line 5),
+  *     replacing userspace daemon gb2-volup.
+  *   - allow-set-time on PM8998 rtc@6000 (rtc-pm8xxx).
+- *   - pmsg-size = 256 KiB inside existing 1 MiB ramoops@bfe00000 for Android /dev/pmsg0
+- *     (256 KiB record + 512 KiB console + 256 KiB pmsg = 1024 KiB).
++ *   - ramoops@bfe00000 is left exactly as in the base (2 x 256 KiB records + 512 KiB console,
++ *     pmsg-size 0): Debian, which reads /sys/fs/pstore after a crash of Android, looks for
++ *     every zone at the offset that its own device tree gives.
+  *   - Delete gb2-hw placeholder local-mac-address & local-bd-address so WCN3990
+  *     Wi-Fi and Bluetooth read their own hardware OTP/NVM addresses cleanly.
+  */
+@@ -34,12 +35,6 @@
+ 		};
+ 	};
+ 
+-	reserved-memory {
+-		ramoops@bfe00000 {
+-			pmsg-size = <0x40000>;
+-		};
+-	};
+-
+ 	soc@0 {
+ 		geniqup@8c0000 {
+ 			serial@898000 {

@@ -77,7 +77,8 @@ for pat in \
 	'pins = "gpio6";' \
 	'allow-set-time;' \
 	'ramoops@bfe00000 {' \
-	'pmsg-size = <0x40000>;' \
+	'pmsg-size = <0x00>;' \
+	'console-size = <0x80000>;' \
 	'regulator-touch-vdd {' \
 	'native-bridge-1p2 {'
 do
