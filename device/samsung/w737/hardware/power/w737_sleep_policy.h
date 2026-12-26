@@ -144,6 +144,24 @@ private:
     int64_t check_until_ = 0;
 };
 
+// Automatic deep sleep for a limited time, for tests. The text is the property debug.w737.autosleep_s: 60 to 1800 s.
+class TestWindow {
+public:
+    TestWindow(const std::string& seconds, int64_t now_ms) {
+        const bool digits = !seconds.empty() && seconds.size() <= 4 &&
+                            seconds.find_first_not_of("0123456789") == std::string::npos;
+        const long value = digits ? std::strtol(seconds.c_str(), nullptr, 10) : 0;
+        if (value >= 60 && value <= 1800) end_ms_ = now_ms + value * 1000;
+    }
+    bool active() const { return end_ms_ >= 0; }
+    bool over(int64_t now_ms) const { return active() && now_ms >= end_ms_; }
+    // The next alarm (-1: none) must not be later than the end of the test.
+    int64_t limit(int64_t at_ms) const { return !active() ? at_ms : at_ms < 0 ? end_ms_ : std::min(at_ms, end_ms_); }
+
+private:
+    int64_t end_ms_ = -1;
+};
+
 // Keeps the alarm and the wake lock in the only safe order. Android suspends within a millisecond after the lock is
 // gone and may freeze this process before its next line, so the alarm that wakes the machine must be running by then.
 class SleepGate {

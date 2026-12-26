@@ -2,7 +2,8 @@
 // Holds the kernel wake lock w737_no_deep_suspend and lets go of it when w737_sleep_policy.h allows deep sleep. Android
 // then suspends by itself as soon as nobody else holds a wake lock (music, downloads, alarms do). init takes the same
 // lock at boot, so without this service the tablet never sleeps deeply. It does nothing unless
-// persist.vendor.w737.autosleep is 1.
+// persist.vendor.w737.autosleep is 1. For tests, debug.w737.autosleep_s = 60 to 1800 allows it for so many seconds; that
+// property does not survive a reboot.
 //
 // The light HAL writes bl_power, which inotify reports; chargers come as uevents of the kernel. The timer also runs, and
 // wakes the machine, during deep sleep. Log: logcat -s w737_sleep
@@ -115,7 +116,10 @@ bool drain(int fd) {
 
 int main() {
     if (!stay_awake()) return 1;
-    if (property("persist.vendor.w737.autosleep") != "1") disabled("persist.vendor.w737.autosleep is not 1");
+    const w737::TestWindow test(property("debug.w737.autosleep_s"), now_ms());
+    if (!test.active() && property("persist.vendor.w737.autosleep") != "1") {
+        disabled("persist.vendor.w737.autosleep is not 1");
+    }
 
     const int backlight = open(kBacklightPower, O_RDONLY | O_CLOEXEC);
     if (backlight < 0) disabled("no backlight");
@@ -135,12 +139,14 @@ int main() {
     w737::SleepPolicy policy(delay, check);
     LOG(INFO, "ready: deep sleep %d s after screen off on battery, charger check every %d s",
         static_cast<int>(delay / 1000), static_cast<int>(check / 1000));
+    if (test.active()) LOG(WARN, "TEST: over in %d s", static_cast<int>((test.limit(-1) - now_ms()) / 1000));
 
     LinuxKernel kernel(timer);
     w737::SleepGate gate(kernel);
     bool touched = false;
     std::string last_state;
     for (;;) {
+        if (test.over(now_ms())) disabled("the test is over");
         const bool screen_on = screen_is_on(backlight);
         const w737::Power power = w737::read_power(kPowerSupplies);
         policy.update(screen_on, power, touched, now_ms());
@@ -150,7 +156,7 @@ int main() {
         if (state != last_state) LOG(INFO, "%s", state.c_str());
         last_state = state;
         const bool allow = policy.may_sleep();
-        const int64_t at = policy.next_update();
+        const int64_t at = test.limit(policy.next_update());
         if (allow != gate.released()) {
             const char* what = allow ? "deep sleep allowed" : policy.checking() ? "awake to look for a charger" : "awake";
             LOG(INFO, "%s, alarm in %d s", what, at < 0 ? -1 : static_cast<int>((at - now_ms()) / 1000));

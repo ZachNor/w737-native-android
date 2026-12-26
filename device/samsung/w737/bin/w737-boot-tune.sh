@@ -159,6 +159,47 @@ suspend-test)
 	sync
 	;;
 
+autosleep-test)
+	# Automatic deep sleep for a limited time, see w737-sleep.rc
+	SECS="$(getprop debug.w737.autosleep_s)"
+	case "$SECS" in
+	'' | *[!0-9]* | ?????*) exit 0 ;;
+	esac
+	if [ "$SECS" -lt 60 ] || [ "$SECS" -gt 1800 ]; then exit 0; fi
+	LOG=/mnt/vendor/bootlogs/autosleep-test.log
+	RTC=/sys/class/rtc/rtc0/wakealarm
+	say() {
+		echo "w737-autosleep-test: $1" >/dev/kmsg
+		echo "$(date '+%m-%d %H:%M:%S') $1" >>"$LOG"
+	}
+	uptime_s() { cut -d. -f1 /proc/uptime; }
+	stats() { echo "suspends ok $(cat /sys/power/suspend_stats/success) failed $(cat /sys/power/suspend_stats/fail) last '$(cat /sys/power/suspend_stats/last_failed_dev) $(cat /sys/power/suspend_stats/last_failed_step)'"; }
+	END=$(($(uptime_s) + SECS))
+	echo 1 >/sys/power/pm_debug_messages
+	say "start, $SECS s, $(stats)"
+	while [ "$(uptime_s)" -lt "$END" ] && [ "$(getprop debug.w737.autosleep_s)" = "$SECS" ]; do
+		# The net: an alarm that does not depend on the service. "+=" moves it without a moment without one.
+		AT="$(cat "$RTC")"
+		if [ -z "$AT" ]; then
+			echo "+60" >"$RTC"
+		else
+			LEFT=$((AT - $(cat /sys/class/rtc/rtc0/since_epoch)))
+			[ "$LEFT" -ge 50 ] || echo "+=$((60 - LEFT))" >"$RTC"
+		fi
+		say "$(stats)"
+		sync
+		sleep 5
+	done
+	echo w737_no_deep_suspend >/sys/power/wake_lock
+	setprop debug.w737.autosleep_s 0
+	echo 0 >"$RTC"
+	echo 0 >/sys/power/pm_debug_messages
+	say "end, $(stats)"
+	dmesg | grep -v 'avc:' >/mnt/vendor/bootlogs/autosleep-last.log
+	chmod 0644 "$LOG" /mnt/vendor/bootlogs/autosleep-last.log
+	sync
+	;;
+
 udc)
 	# Bind first available UDC controller to ConfigFS USB Gadget g1 for Channel 3 early adbd
 	if [ -d /config/usb_gadget/g1 ] && [ -d /sys/class/udc ]; then

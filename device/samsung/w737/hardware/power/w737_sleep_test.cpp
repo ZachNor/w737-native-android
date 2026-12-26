@@ -344,9 +344,23 @@ void test_power() {
     check(w737::read_power(root.string()) == Power::kUnknown, "nothing there");
 }
 
+void test_window() {
+    using w737::TestWindow;
+    for (const char* text : {"", "0", "1", "59", "1801", "99999", "-60", "+60", " 60", "60 ", "6e1", "x"}) {
+        const TestWindow w(text, 1'000);
+        check(!w.active() && !w.over(INT64_MAX) && w.limit(-1) == -1 && w.limit(77) == 77, "no test without a valid time");
+    }
+    check(TestWindow("60", 0).active() && TestWindow("1800", 0).active(), "both ends of the range");
+    const TestWindow w("180", 5'000);
+    check(!w.over(184'999) && w.over(185'000), "over after 180 s");
+    check(w.limit(-1) == 185'000, "always an alarm at the end");
+    check(w.limit(20'000) == 20'000 && w.limit(600'000) == 185'000, "never later than the end");
+}
+
 }  // namespace
 
 int main() {
+    test_window();
     test_policy();
     test_gate();
     test_power();

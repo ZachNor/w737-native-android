@@ -13,6 +13,20 @@ service vendor.w737-sleep /vendor/bin/hw/w737-sleep-service
 on property:persist.vendor.w737.autosleep=* && property:sys.boot_completed=1
     restart vendor.w737-sleep
 
+# The automatic sleep for a test: setprop debug.w737.autosleep_s 180 (60 to 1800). Gone after a reboot. It ends by itself
+# in two ways: the service has an alarm at the end, and the script below takes the wake lock and clears the property.
+# The script also keeps an RTC alarm of its own at most 60 s ahead. Log: /mnt/vendor/bootlogs/autosleep-test.log
+service vendor.w737-autosleep-test /vendor/bin/w737-boot-tune.sh autosleep-test
+    user root
+    group root log system wakelock
+    disabled
+    oneshot
+    seclabel u:r:init:s0
+
+on property:debug.w737.autosleep_s=* && property:sys.boot_completed=1
+    start vendor.w737-autosleep-test
+    restart vendor.w737-sleep
+
 on property:debug.w737.sleep_delay_s=* && property:sys.boot_completed=1
     restart vendor.w737-sleep
 
