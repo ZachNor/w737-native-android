@@ -243,3 +243,9 @@ CONFIG_PM_DEBUG=y
 CONFIG_PM_SLEEP_DEBUG=y
 CONFIG_DPM_WATCHDOG=y
 CONFIG_DPM_WATCHDOG_TIMEOUT=30
+
+# Only report by themselves; the GRUB entry for remote test boots makes panics of them (softlockup_panic=1
+# hung_task_panic=1), and a panic ends in Debian.
+CONFIG_SOFTLOCKUP_DETECTOR=y
+CONFIG_DETECT_HUNG_TASK=y
+CONFIG_DEFAULT_HUNG_TASK_TIMEOUT=120
