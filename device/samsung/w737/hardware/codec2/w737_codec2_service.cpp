@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-// android.hardware.media.c2 V1 IComponentStore/default: hardware video decoders of the Qualcomm Venus core
-// (SDM850) for Android's Codec2 framework. Log: logcat -s w737_codec2
+// android.hardware.media.c2 V1 IComponentStore/default: hardware video decoders and encoders of the Qualcomm Venus
+// core (SDM850) for Android's Codec2 framework. Log: logcat -s w737_codec2
 //
 //   (no argument)  the Binder service. It always registers, because Android waits for a declared codec service;
 //                  without a usable Venus, or with persist.vendor.w737.codec2.disable=1, it offers no codecs.
+//                  persist.vendor.w737.codec2.encoder.disable=1 takes away only the encoders.
 //   --self-test    checks against models of the driver and of the client; opens no device
-//   --probe        decodes the built-in pictures on the real hardware
+//   --probe        decodes the built-in pictures on the real hardware, then encodes pictures and decodes them again
 //
-// This file only translates between parcels and C2VenusComponent.
+// This file only translates between parcels and the components.
 
 #include <aidl/android/hardware/media/bufferpool2/BnClientManager.h>
 #include <aidl/android/hardware/media/bufferpool2/ResultStatus.h>
@@ -41,10 +42,13 @@
 
 #include "../gralloc/w737_gralloc_handle.h"
 #include "w737_c2_component.h"
+#include "w737_c2_encoder.h"
 #include "w737_c2_interface.h"
 #include "w737_c2_params.h"
 #include "w737_c2_selftest.h"
 #include "w737_codec2_selftest.h"
+#include "w737_encoder_probe.h"
+#include "w737_encoder_selftest.h"
 #include "w737_venus_decoder.h"
 #include "w737_venus_probe.h"
 
@@ -59,6 +63,7 @@ using ::ndk::ScopedAStatus;
 using ::ndk::SharedRefBase;
 
 constexpr int kMaxSessions = 4;
+constexpr int kMaxEncoderSessions = 2;
 
 void Log(const std::string& line) {
     std::printf("%s\n", line.c_str());
@@ -357,8 +362,104 @@ void WaitForFence(const NativeHandle& fence) {
     }
 }
 
+// ---- Pictures for an encoder ----
+
+bool SetLayout(const w737::gralloc::W737GrallocHandle& h, ImageView* view) {
+    using Layout = ImageView::Layout;
+    for (const uint32_t modifier : h.format_modifiers) {
+        if (modifier != 0) return false;
+    }
+    int planes = 1;
+    switch (h.drm_format) {
+        case w737::gralloc::kDrmFormatAbgr8888:
+        case w737::gralloc::kDrmFormatXbgr8888:
+            view->layout = Layout::kRgba;
+            break;
+        case w737::gralloc::kDrmFormatArgb8888:
+            view->layout = Layout::kBgra;
+            break;
+        case w737::gralloc::kDrmFormatNv12:
+            view->layout = Layout::kNv12;
+            planes = 2;
+            break;
+        case w737::gralloc::kDrmFormatNv21:
+            view->layout = Layout::kNv21;
+            planes = 2;
+            break;
+        case w737::gralloc::kDrmFormatYvu420:
+            view->layout = Layout::kYv12;
+            planes = 3;
+            break;
+        default:
+            return false;
+    }
+    view->width = h.width;
+    view->height = h.height;
+    for (int i = 0; i < planes; ++i) {
+        view->strides[i] = h.strides[i];
+        view->offsets[i] = h.offsets[i];
+    }
+    return true;
+}
+
+// Takes a duplicate of the descriptor with the pixels.
+bool SetImage(const native_handle_t* handle, InputImage* out) {
+    const auto* own = w737::gralloc::from_native_handle(handle);
+    if (own == nullptr || !SetLayout(*own, &out->view)) return false;
+    out->view.size = own->meta_offset;  // end of the pixels
+    out->fd.reset(::fcntl(own->dma_fd, F_DUPFD_CLOEXEC, 0));
+    return out->fd.get() >= 0;
+}
+
+// The framework appends its own numbers to the handle of the buffer: C2HandleGralloc or C2HandleAhwb, recognized by
+// their last one ('\xc2gr\0' and '\xc2hw\0' in C2AllocatorGralloc.cpp).
+bool ImageFromHandle(const NativeHandle& handle, InputImage* out) {
+    size_t ints = handle.ints.size();
+    const uint32_t last = ints != 0 ? static_cast<uint32_t>(handle.ints[ints - 1]) : 0;
+    const size_t extra = last == 0xC2677200u ? 11 : last == 0xC2687700u ? 9 : 0;
+    if (ints < extra) return false;
+    ints -= extra;
+    if (handle.fds.size() != static_cast<size_t>(w737::gralloc::kW737HandleNumFds) ||
+        ints != static_cast<size_t>(w737::gralloc::kW737HandleNumInts)) {
+        return false;
+    }
+    int32_t fds[w737::gralloc::kW737HandleNumFds];
+    for (size_t i = 0; i < handle.fds.size(); ++i) fds[i] = handle.fds[i].get();  // they stay with the parcel
+    w737::gralloc::W737GrallocHandle own{};
+    own.base.version = static_cast<int>(sizeof(native_handle_t));
+    own.base.numFds = w737::gralloc::kW737HandleNumFds;
+    own.base.numInts = w737::gralloc::kW737HandleNumInts;
+    static_assert(sizeof(own) == sizeof(native_handle_t) + sizeof(fds) + w737::gralloc::kW737HandleNumInts * sizeof(int32_t));
+    auto* const data = reinterpret_cast<uint8_t*>(&own) + sizeof(native_handle_t);
+    std::memcpy(data, fds, sizeof(fds));
+    std::memcpy(data + sizeof(fds), handle.ints.data(), ints * sizeof(int32_t));
+    return SetImage(&own.base, out);
+}
+
+bool ImageFromAidl(const c2::Block& block, const std::vector<c2::BaseBlock>& blocks, InputWork* out) {
+    if (block.index < 0 || static_cast<size_t>(block.index) >= blocks.size()) return false;
+    const c2::BaseBlock& base = blocks[static_cast<size_t>(block.index)];
+    auto image = std::make_shared<InputImage>();
+    bool ok = false;
+    if (base.getTag() == c2::BaseBlock::nativeBlock) {
+        ok = ImageFromHandle(base.get<c2::BaseBlock::nativeBlock>(), image.get());
+    } else if (base.getTag() == c2::BaseBlock::hwbBlock) {
+        AHardwareBuffer* buffer = base.get<c2::BaseBlock::hwbBlock>().get();
+        ok = buffer != nullptr && SetImage(GetNativeHandle(buffer), image.get());
+    }
+    if (!ok) {
+        LogError(Format("encoder input: buffer type %d is not one of ours", static_cast<int>(base.getTag())));
+        return false;
+    }
+    if (!block.fence.fds.empty() && block.fence.fds[0].get() >= 0) {
+        image->fence.reset(::fcntl(block.fence.fds[0].get(), F_DUPFD_CLOEXEC, 0));
+    }
+    out->image = std::move(image);
+    return true;
+}
+
 // False if the work cannot be understood.
-bool FromAidl(const c2::Work& work, const std::vector<c2::BaseBlock>& blocks, InputWork* out) {
+bool FromAidl(const c2::Work& work, const std::vector<c2::BaseBlock>& blocks, bool encoder, InputWork* out) {
     out->ordinal.timestamp_us = work.input.ordinal.timestampUs;
     out->ordinal.frame_index = work.input.ordinal.frameIndex;
     out->ordinal.custom = work.input.ordinal.customOrdinal;
@@ -367,6 +468,7 @@ bool FromAidl(const c2::Work& work, const std::vector<c2::BaseBlock>& blocks, In
     if (work.input.buffers.empty() || work.input.buffers[0].blocks.empty()) return true;
     if (work.input.buffers.size() > 1 || work.input.buffers[0].blocks.size() > 1) return false;
     const c2::Block& block = work.input.buffers[0].blocks[0];
+    if (encoder) return ImageFromAidl(block, blocks, out);
     if (block.index < 0 || static_cast<size_t>(block.index) >= blocks.size()) return false;
     const c2::BaseBlock& base = blocks[static_cast<size_t>(block.index)];
     if (base.getTag() == c2::BaseBlock::pooledBlock) {
@@ -418,6 +520,23 @@ void ToAidl(const std::vector<WorkResult>& works, c2::WorkBundle* out) {
             buffer.blocks.push_back(std::move(block));
             worklet.output.buffers.push_back(std::move(buffer));
         }
+        if (w.packet != nullptr) {
+            // C2HandleBuf of the DMA-BUF heap allocator: size (low, high) and a magic number.
+            NativeHandle handle;
+            handle.fds.emplace_back(::fcntl(w.packet->fd, F_DUPFD_CLOEXEC, 0));
+            handle.ints = {static_cast<int32_t>(w.packet->capacity & 0xffffffffu),
+                           static_cast<int32_t>(w.packet->capacity >> 32), static_cast<int32_t>(0xC2696F00u)};
+            c2::Block block;
+            block.index = static_cast<int32_t>(out->baseBlocks.size());
+            block.meta.params = EncodeRange({0, w.packet->length});
+            out->baseBlocks.push_back(c2::BaseBlock::make<c2::BaseBlock::nativeBlock>(std::move(handle)));
+            c2::Buffer buffer;
+            if (w.packet->sync) {
+                AppendParam(&buffer.info.params, C2StreamPictureTypeMaskInfo::output(0u, C2Config::SYNC_FRAME));
+            }
+            buffer.blocks.push_back(std::move(block));
+            worklet.output.buffers.push_back(std::move(buffer));
+        }
         work.worklets.push_back(std::move(worklet));
         work.workletsProcessed = w.status == kC2Ok ? 1 : 0;
         work.result.status = w.status;
@@ -459,15 +578,16 @@ public:
               std::shared_ptr<c2::IComponentListener> listener, std::shared_ptr<void> session)
         : session_(std::move(session)),
           listener_(std::move(listener)),
-          core_(ops, Config(codec, node), std::make_shared<ListenerProxy>(listener_)),
-          interface_(MakeBinder<ComponentInterface>(core_.interface())),
+          encoder_(codec.encoder),
+          core_(MakeCore(ops, Config(codec, node), std::make_shared<ListenerProxy>(listener_))),
+          interface_(MakeBinder<ComponentInterface>(core_->interface())),
           recipient_(AIBinder_DeathRecipient_new(&OnClientDied)) {
         AIBinder_DeathRecipient_setOnUnlinked(recipient_.get(), &OnUnlinked);
         Log(std::string(codec.name) + ": created");
     }
     ~Component() override {
         if (cookie_ != nullptr) AIBinder_unlinkToDeath(listener_->asBinder().get(), recipient_.get(), cookie_);
-        core_.Release();
+        core_->Release();
         Log(name() + ": destroyed");
     }
 
@@ -490,41 +610,41 @@ public:
             return Finish("createBlockPool", kC2BadValue, Format("allocator %d", allocator.allocatorId));
         }
         const bool surface = igba != nullptr;
-        const uint64_t id = core_.CreatePool(std::move(igba));
+        const uint64_t id = core_->CreatePool(std::move(igba));
         Log(name() + Format(": output pool %" PRIu64 ", %s", id, surface ? "surface" : "own buffers"));
         out->blockPoolId = static_cast<int64_t>(id);
         out->configurable = MakeBinder<Configurable>("C2BlockPool:" + std::to_string(id), nullptr);
         return ScopedAStatus::ok();
     }
     ScopedAStatus destroyBlockPool(int64_t id) override {
-        return Finish("destroyBlockPool", core_.DestroyPool(static_cast<uint64_t>(id)), Format("pool %" PRId64, id));
+        return Finish("destroyBlockPool", core_->DestroyPool(static_cast<uint64_t>(id)), Format("pool %" PRId64, id));
     }
 
     ScopedAStatus queue(const c2::WorkBundle& bundle) override {
         std::vector<InputWork> works(bundle.works.size());
         for (size_t i = 0; i < works.size(); ++i) {
-            if (!FromAidl(bundle.works[i], bundle.baseBlocks, &works[i])) {
+            if (!FromAidl(bundle.works[i], bundle.baseBlocks, encoder_, &works[i])) {
                 return Finish("queue", kC2Corrupted, "a work bundle cannot be read");
             }
         }
-        return Finish("queue", core_.Queue(std::move(works)));
+        return Finish("queue", core_->Queue(std::move(works)));
     }
     ScopedAStatus flush(c2::WorkBundle* out) override {
         std::vector<WorkResult> works;
-        const int32_t status = core_.Flush(&works);
+        const int32_t status = core_->Flush(&works);
         if (status == kC2Ok) ToAidl(works, out);
         return Finish("flush", status);
     }
-    ScopedAStatus drain(bool /*with_eos*/) override { return Finish("drain", core_.Drain()); }
+    ScopedAStatus drain(bool /*with_eos*/) override { return Finish("drain", core_->Drain()); }
     ScopedAStatus start() override {
-        const int32_t status = core_.Start();
+        const int32_t status = core_->Start();
         if (status == kC2Ok) Log(name() + ": started");
         return Finish("start", status);
     }
-    ScopedAStatus stop() override { return Finish("stop", core_.Stop()); }
-    ScopedAStatus reset() override { return Finish("reset", core_.Reset()); }
+    ScopedAStatus stop() override { return Finish("stop", core_->Stop()); }
+    ScopedAStatus reset() override { return Finish("reset", core_->Reset()); }
     ScopedAStatus release() override {
-        const int32_t status = core_.Release();
+        const int32_t status = core_->Release();
         const std::lock_guard<std::mutex> lock(session_mu_);
         session_.reset();
         return ToStatus(status);
@@ -542,7 +662,7 @@ public:
     ScopedAStatus asInputSink(std::shared_ptr<c2::IInputSink>*) override { return ToStatus(kC2Omitted); }
 
 private:
-    std::string name() const { return core_.interface()->codec().name; }
+    std::string name() const { return core_->interface()->codec().name; }
 
     // Logs a failure of a call. The number of lines is limited, for a client that goes on calling.
     ScopedAStatus Finish(const char* call, int32_t status, const std::string& why = std::string()) {
@@ -573,7 +693,8 @@ private:
     std::mutex session_mu_;
     std::shared_ptr<void> session_;
     const std::shared_ptr<c2::IComponentListener> listener_;
-    C2VenusComponent core_;
+    const bool encoder_;
+    const std::unique_ptr<CodecCore> core_;
     const std::shared_ptr<ComponentInterface> interface_;
     ndk::ScopedAIBinder_DeathRecipient recipient_;
     void* cookie_ = nullptr;
@@ -600,13 +721,22 @@ private:
 
 class ComponentStore : public c2::BnComponentStore {
 public:
-    // No codecs if node is empty.
-    ComponentStore(V4l2Ops& ops, std::string node, const VenusCaps& caps)
+    // No decoders if node is empty, no encoders if encoder_node is.
+    ComponentStore(V4l2Ops& ops, std::string node, const VenusCaps& caps, std::string encoder_node)
         : ops_(ops),
           node_(std::move(node)),
+          encoder_node_(std::move(encoder_node)),
           configurable_(MakeBinder<Configurable>("w737.venus", nullptr)),
           pool_manager_(MakeBinder<StubClientManager>()),
-          reference_(kCodecs[0]) {
+          reference_(kCodecs[0]),
+          encoder_reference_(kEncoders[0]) {
+        if (!encoder_node_.empty()) {
+            const int fd = ops_.Open(encoder_node_.c_str());
+            for (const CodecInfo& codec : kEncoders) {
+                if (fd >= 0 && HasFormat(ops_, fd, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE, codec.fourcc)) codecs_.push_back(&codec);
+            }
+            if (fd >= 0) ops_.Close(fd);
+        }
         if (node_.empty()) return;
         for (const CodecInfo& codec : kCodecs) {
             for (const VenusCaps::Codec& c : caps.codecs) {
@@ -621,7 +751,7 @@ public:
             ComponentTraits t;
             t.name = codec->name;
             t.domain = ComponentTraits::Domain::VIDEO;
-            t.kind = ComponentTraits::Kind::DECODER;
+            t.kind = codec->encoder ? ComponentTraits::Kind::ENCODER : ComponentTraits::Kind::DECODER;
             t.rank = 100;  // the same as in media_codecs_v4l2_c2_video.xml
             t.mediaType = codec->media_type;
             out->push_back(std::move(t));
@@ -634,12 +764,14 @@ public:
         const CodecInfo* codec = Find(name);
         if (codec == nullptr) return ToStatus(kC2NotFound);
         if (listener == nullptr) return ToStatus(kC2BadValue);
-        std::shared_ptr<void> session = sessions_.TryAcquire();
+        std::shared_ptr<void> session = (codec->encoder ? encoder_sessions_ : sessions_).TryAcquire();
         if (session == nullptr) {
-            Log(Format("%s: refused, %d sessions are open", name.c_str(), kMaxSessions));
+            Log(Format("%s: refused, %d sessions are open", name.c_str(),
+                       codec->encoder ? kMaxEncoderSessions : kMaxSessions));
             return ToStatus(kC2NoMemory);
         }
-        const auto component = MakeBinder<Component>(ops_, *codec, node_, listener, std::move(session));
+        const auto component = MakeBinder<Component>(ops_, *codec, codec->encoder ? encoder_node_ : node_, listener,
+                                                     std::move(session));
         component->WatchClient();
         *out = component;
         return ScopedAStatus::ok();
@@ -656,7 +788,10 @@ public:
         int32_t status = kC2Ok;
         for (const int32_t index : indices) {
             StructInfo s;
-            if (!reference_.Describe(static_cast<uint32_t>(index), &s)) status = kC2NotFound;
+            if (!reference_.Describe(static_cast<uint32_t>(index), &s) &&
+                !encoder_reference_.Describe(static_cast<uint32_t>(index), &s)) {
+                status = kC2NotFound;
+            }
             out->push_back(ToAidl(s));
         }
         return ToStatus(status);
@@ -681,25 +816,26 @@ private:
     }
 
     V4l2Ops& ops_;
-    const std::string node_;
+    const std::string node_, encoder_node_;
     std::vector<const CodecInfo*> codecs_;
     const std::shared_ptr<Configurable> configurable_;
     const std::shared_ptr<StubClientManager> pool_manager_;
-    const W737C2Interface reference_;  // for getStructDescriptors: the types are the same for every codec
-    SessionLimiter sessions_{kMaxSessions};
+    // For getStructDescriptors: the types are the same for every decoder and for every encoder.
+    const W737C2Interface reference_, encoder_reference_;
+    SessionLimiter sessions_{kMaxSessions}, encoder_sessions_{kMaxEncoderSessions};
 };
 
-bool Disabled() {
+bool Disabled(const char* property) {
     char value[PROP_VALUE_MAX] = {};
-    __system_property_get("persist.vendor.w737.codec2.disable", value);
+    __system_property_get(property, value);
     return std::string_view(value) == "1" || std::string_view(value) == "true";
 }
 
 int RunService() {
     static PosixV4l2Ops ops;
-    std::string node;
+    std::string node, encoder_node;
     VenusCaps caps;
-    if (Disabled()) {
+    if (Disabled("persist.vendor.w737.codec2.disable")) {
         Log("disabled by persist.vendor.w737.codec2.disable, offering no codecs");
     } else {
         int error = 0;
@@ -710,11 +846,17 @@ int RunService() {
             Log(Format("%s: %s, offering no codecs", node.c_str(), std::strerror(-rc)));
             node.clear();
         }
+        if (Disabled("persist.vendor.w737.codec2.encoder.disable")) {
+            Log("encoders are disabled by persist.vendor.w737.codec2.encoder.disable");
+        } else if (!node.empty()) {
+            encoder_node = FindVenusNode(ops, VenusNode::kEncoder, &error);
+            if (encoder_node.empty()) Log(Format("no Venus encoder (%s)", std::strerror(-error)));
+        }
     }
 
     ABinderProcess_setThreadPoolMaxThreadCount(4);
     ABinderProcess_startThreadPool();
-    const auto store = MakeBinder<ComponentStore>(ops, node, caps);
+    const auto store = MakeBinder<ComponentStore>(ops, node, caps, encoder_node);
     const std::string name = std::string(c2::IComponentStore::descriptor) + "/default";
     const ndk::SpAIBinder binder = store->asBinder();
     const binder_status_t status = AServiceManager_addService(binder.get(), name.c_str());
@@ -722,8 +864,8 @@ int RunService() {
         Log(Format("cannot register %s, status %d", name.c_str(), status));
         return 1;
     }
-    Log(Format("registered %s with %zu decoders on %s", name.c_str(), store->codec_count(),
-               node.empty() ? "no device" : node.c_str()));
+    Log(Format("registered %s with %zu codecs, decoders on %s, encoders on %s", name.c_str(), store->codec_count(),
+               node.empty() ? "no device" : node.c_str(), encoder_node.empty() ? "no device" : encoder_node.c_str()));
     ABinderProcess_joinThreadPool();
     return 1;
 }
@@ -761,12 +903,14 @@ int main(int argc, char** argv) {
         if (!CheckGrallocLayout()) return 1;
         selftest::RunAll(Log);  // these exit with 1 at the first failure
         selftest::RunCodec2(Log);
+        selftest::RunEncoder(Log);
         Log("w737_codec2 self-test: PASS");
         return 0;
     }
     if (mode == "--probe") {
         PosixV4l2Ops ops;
-        return RunProbe(ops, GrallocNv12Layout, Log).failures == 0 ? 0 : 1;
+        const int failures = RunProbe(ops, GrallocNv12Layout, Log).failures;
+        return failures + RunEncoderProbe(ops, GrallocNv12Layout, Log) == 0 ? 0 : 1;
     }
     if (!mode.empty()) {
         std::fprintf(stderr, "usage: %s [--self-test | --probe]\n", argv[0]);

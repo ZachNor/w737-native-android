@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The parameters of one Venus decoder component: what IConfigurable answers. Thread-safe.
+// The parameters of one Venus component, decoder or encoder: what IConfigurable answers. Thread-safe.
 #pragma once
 
 #include <linux/videodev2.h>
@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -29,12 +30,17 @@ struct CodecInfo {
     // Output delay before the stream is known. The framework allows this many pictures, plus 7, outside its
     // queue, and Venus must get enough buffers to give the first picture.
     uint32_t initial_delay;
+    bool encoder;
 };
 
 inline constexpr CodecInfo kCodecs[] = {
-        {"c2.v4l2.avc.decoder", "video/avc", kFmtH264, 18},
-        {"c2.v4l2.hevc.decoder", "video/hevc", kFmtHevc, 8},
-        {"c2.v4l2.vp9.decoder", "video/x-vnd.on2.vp9", kFmtVp9, 12},
+        {"c2.v4l2.avc.decoder", "video/avc", kFmtH264, 18, false},
+        {"c2.v4l2.hevc.decoder", "video/hevc", kFmtHevc, 8, false},
+        {"c2.v4l2.vp9.decoder", "video/x-vnd.on2.vp9", kFmtVp9, 12, false},
+};
+inline constexpr CodecInfo kEncoders[] = {
+        {"c2.v4l2.avc.encoder", "video/avc", kFmtH264, 0, true},
+        {"c2.v4l2.hevc.encoder", "video/hevc", kFmtHevc, 0, true},
 };
 
 inline const CodecInfo* FindCodec(const std::string& name) {
@@ -118,6 +124,19 @@ inline ColorAspects ColorFromV4l2(uint32_t colorspace, uint32_t ycbcr_enc, uint3
     if (xfer_func == V4L2_XFER_FUNC_SMPTE2084) c.transfer = C2Color::TRANSFER_ST2084;
     return c;
 }
+
+// What an encoder has to know, all of it checked and complete.
+struct EncoderSettings {
+    uint32_t width = 0, height = 0;
+    float frame_rate = 30.f;
+    uint32_t bitrate = 0;
+    bool constant_bitrate = false;
+    uint32_t profile = 0, level = 0;  // C2Config values
+    int64_t sync_interval_us = 0;     // 0: every picture, < 0: only the first one
+    bool prepend_headers = false;     // in front of every sync frame
+    uint32_t min_qp = 0, max_qp = 0;  // 0: not set
+    ColorAspects color;
+};
 
 class W737C2Interface {
 public:
@@ -249,6 +268,47 @@ public:
         return {Get<uint32_t>(kSizeIndex), Get<uint32_t>(kSizeIndex, 4)};
     }
 
+    // ---- For the encoder component ----
+
+    EncoderSettings Encoder() const {
+        const std::lock_guard<std::mutex> lock(mu_);
+        EncoderSettings s;
+        s.width = Get<uint32_t>(kRawSizeIndex);
+        s.height = Get<uint32_t>(kRawSizeIndex, 4);
+        const float rate = Get<float>(kFrameRateIndex);
+        s.frame_rate = rate >= 1.f ? rate : 30.f;
+        s.bitrate = Get<uint32_t>(kBitrateIndex);
+        s.constant_bitrate = Get<uint32_t>(kBitrateModeIndex) == C2Config::BITRATE_CONST;
+        s.profile = Get<uint32_t>(kCodedProfileIndex);
+        s.level = Get<uint32_t>(kCodedProfileIndex, 4);
+        const int64_t interval = Get<int64_t>(kSyncIntervalIndex);
+        s.sync_interval_us = interval == INT64_MAX ? -1 : interval;
+        s.prepend_headers = Get<uint32_t>(C2PrependHeaderModeSetting::PARAM_TYPE) == C2Config::PREPEND_HEADER_TO_ALL_SYNC;
+        // One range for all picture types, because the driver has only one: the widest that was asked for.
+        const Blob& qp = params_.at(C2StreamPictureQuantizationTuning::output::PARAM_TYPE).value;
+        int32_t min = INT32_MAX, max = INT32_MIN;
+        for (size_t at = kParamHeaderSize; at + 12 <= qp.size(); at += 12) {  // type, min, max
+            min = std::min(min, ReadValue<int32_t>(qp.data(), at - kParamHeaderSize + 4));
+            max = std::max(max, ReadValue<int32_t>(qp.data(), at - kParamHeaderSize + 8));
+        }
+        if (min > 0 && min <= 51) s.min_qp = static_cast<uint32_t>(min);
+        if (max > 0 && max <= 51) s.max_qp = static_cast<uint32_t>(max);
+        if (s.min_qp != 0 && s.max_qp != 0 && s.min_qp > s.max_qp) s.min_qp = s.max_qp = 0;
+        s.color = Color(kColorIndex);
+        return s;
+    }
+    uint32_t Bitrate() const {
+        const std::lock_guard<std::mutex> lock(mu_);
+        return Get<uint32_t>(kBitrateIndex);
+    }
+    // True once after the client has asked for a sync frame.
+    bool TakeSyncRequest() {
+        const std::lock_guard<std::mutex> lock(mu_);
+        return std::exchange(sync_requested_, false);
+    }
+
+    // ---- For the decoder component ----
+
     // The decoder knows the stream now. Returns the parameters that the client must hear about with the next
     // picture (FrameData.configUpdate).
     Blob OnStreamFormat(const CaptureFormat& f) {
@@ -281,6 +341,14 @@ private:
     static constexpr uint32_t kColorIndex = C2StreamColorAspectsInfo::output::PARAM_TYPE;
     static constexpr uint32_t kCodedColorIndex = C2StreamColorAspectsInfo::input::PARAM_TYPE;
     static constexpr uint32_t kDefaultColorIndex = C2StreamColorAspectsTuning::output::PARAM_TYPE;
+    // Encoder. kCodedColorIndex is there the colour of the pictures that come in, kColorIndex that of the stream.
+    static constexpr uint32_t kRawSizeIndex = C2StreamPictureSizeInfo::input::PARAM_TYPE;
+    static constexpr uint32_t kFrameRateIndex = C2StreamFrameRateInfo::output::PARAM_TYPE;
+    static constexpr uint32_t kBitrateIndex = C2StreamBitrateInfo::output::PARAM_TYPE;
+    static constexpr uint32_t kBitrateModeIndex = C2StreamBitrateModeTuning::output::PARAM_TYPE;
+    static constexpr uint32_t kCodedProfileIndex = C2StreamProfileLevelInfo::output::PARAM_TYPE;
+    static constexpr uint32_t kSyncIntervalIndex = C2StreamSyncFrameIntervalTuning::output::PARAM_TYPE;
+    static constexpr uint32_t kSyncRequestIndex = C2StreamRequestSyncFrameTuning::output::PARAM_TYPE;
     static constexpr uint32_t kWritable = C2ParamDescriptor::IS_PERSISTENT;
     static constexpr uint32_t kReadOnly = kWritable | static_cast<uint32_t>(C2ParamDescriptor::IS_READ_ONLY);
     static constexpr uint32_t kConst = kWritable | static_cast<uint32_t>(C2ParamDescriptor::IS_CONST);
@@ -290,6 +358,9 @@ private:
         uint32_t size;
         FieldValues values;
         bool hint = false;  // Venus does not depend on it: a value out of range is replaced, not refused
+        // The same for encoders, where a refusal makes MediaCodec.configure() fail: the nearest value, or if there is
+        // no order the value from before.
+        bool nearest = false;
     };
     struct Entry {
         ParamInfo info;
@@ -343,11 +414,15 @@ private:
                 {20, 4, RangeOf<uint32_t>(0, C2Color::MATRIX_OTHER, 1), true}};
     }
 
+    static Field Nearest32(uint32_t offset, FieldValues v) { return {offset, 4, std::move(v), false, true}; }
+
     void Build() {
         params_.clear();
         order_.clear();
         descriptions_.clear();
-        pool_chosen_ = default_color_set_ = false;
+        pool_chosen_ = default_color_set_ = sync_requested_ = false;
+        requested_level_ = 0;
+        if (codec_.encoder) return BuildEncoder();
         requested_input_size_ = 0;
         stream_color_ = ColorAspects{};
 
@@ -404,6 +479,143 @@ private:
         Add(C2_PARAMKEY_COLOR_ASPECTS, kReadOnly, C2StreamColorAspectsInfo::output(0u), ColorFields(),
             {kDefaultColorIndex, kCodedColorIndex});
         UpdateColor();
+    }
+
+    void BuildEncoder() {
+        Add(C2_PARAMKEY_API_FEATURES, kConst, C2ApiFeaturesSetting(static_cast<C2Config::api_feature_t>(0)));
+        AddString<C2ComponentNameSetting>(C2_PARAMKEY_COMPONENT_NAME, codec_.name);
+        Add(C2_PARAMKEY_COMPONENT_KIND, kConst, C2ComponentKindSetting(C2Component::KIND_ENCODER));
+        Add(C2_PARAMKEY_COMPONENT_DOMAIN, kConst, C2ComponentDomainSetting(C2Component::DOMAIN_VIDEO));
+        Add(C2_PARAMKEY_COMPONENT_ATTRIBUTES, kConst, C2ComponentAttributesSetting(C2Component::ATTRIB_IS_TEMPORAL));
+        AddString<C2PortMediaTypeSetting::input>(C2_PARAMKEY_INPUT_MEDIA_TYPE, "video/raw");
+        AddString<C2PortMediaTypeSetting::output>(C2_PARAMKEY_OUTPUT_MEDIA_TYPE, codec_.media_type);
+        Add(C2_PARAMKEY_INPUT_STREAM_BUFFER_TYPE, kConst, C2StreamBufferTypeSetting::input(0u, C2BufferData::GRAPHIC));
+        Add(C2_PARAMKEY_OUTPUT_STREAM_BUFFER_TYPE, kConst, C2StreamBufferTypeSetting::output(0u, C2BufferData::LINEAR));
+        // Neither GRALLOC nor BLOB is in debug.stagefright.c2-poolmask, so the framework takes its basic pools: plain
+        // handles come in, and it does not ask us for an output pool. We allocate the output ourselves.
+        AddArray<C2PortAllocatorsTuning::input>(C2_PARAMKEY_INPUT_ALLOCATORS, kConst, kAllocatorGralloc);
+        AddArray<C2PortAllocatorsTuning::output>(C2_PARAMKEY_OUTPUT_ALLOCATORS, kConst, kAllocatorBlob);
+        AddArray<C2PortBlockPoolsTuning::output>(C2_PARAMKEY_OUTPUT_BLOCK_POOLS, kWritable, kPoolBasicLinear);
+        // The CPU converts the pictures to the NV12 of the driver, so they have to be linear and readable.
+        Add(C2_PARAMKEY_INPUT_STREAM_USAGE, kConst,
+            C2StreamUsageTuning::input(0u, static_cast<uint64_t>(C2MemoryUsage::CPU_READ)));
+        Add(C2_PARAMKEY_INPUT_DELAY, kConst, C2PortActualDelayTuning::input(0u));
+        Add(C2_PARAMKEY_OUTPUT_DELAY, kConst, C2PortActualDelayTuning::output(0u));
+        Add(C2_PARAMKEY_PIPELINE_DELAY, kConst, C2ActualPipelineDelayTuning(0u));
+        Add(C2_PARAMKEY_OUTPUT_REORDER_DEPTH, kConst, C2PortReorderBufferDepthTuning::output(0u));
+        Add(C2_PARAMKEY_OUTPUT_REORDER_KEY, kConst, C2PortReorderKeySetting::output(C2Config::ORDINAL));
+
+        Add(C2_PARAMKEY_PICTURE_SIZE, kWritable, C2StreamPictureSizeInfo::input(0u, 320u, 240u), SizeFields());
+        Add(C2_PARAMKEY_FRAME_RATE, kWritable, C2StreamFrameRateInfo::output(0u, 30.f),
+            {Hint32(RangeOf<float>(0.f, 240.f, 0.f))});
+        Add(C2_PARAMKEY_BITRATE_MODE, kWritable, C2StreamBitrateModeTuning::output(0u, C2Config::BITRATE_VARIABLE),
+            {Nearest32(8, ValuesOf({C2Config::BITRATE_CONST, C2Config::BITRATE_VARIABLE}))});
+        Add(C2_PARAMKEY_BITRATE, kWritable, C2StreamBitrateInfo::output(0u, 2000000u),
+            {Nearest32(8, RangeOf<uint32_t>(32000u, 100000000u, 1u))});
+        AddCodedProfiles();
+        Add(C2_PARAMKEY_REQUEST_SYNC_FRAME, kWritable, C2StreamRequestSyncFrameTuning::output(0u, C2_FALSE));
+        Add(C2_PARAMKEY_SYNC_FRAME_INTERVAL, kWritable, C2StreamSyncFrameIntervalTuning::output(0u, 1000000));
+        Add(C2_PARAMKEY_PREPEND_HEADER_MODE, kWritable, C2PrependHeaderModeSetting(C2Config::PREPEND_HEADER_TO_NONE),
+            {Nearest32(8, ValuesOf({C2Config::PREPEND_HEADER_TO_NONE, C2Config::PREPEND_HEADER_TO_ALL_SYNC}))});
+        // The framework always sends these two. B pictures are not made, whatever the first one says.
+        AddLayers<C2StreamGopTuning::output, C2GopLayerStruct>(C2_PARAMKEY_GOP);
+        AddLayers<C2StreamPictureQuantizationTuning::output, C2PictureQuantizationStruct>(
+                C2_PARAMKEY_PICTURE_QUANTIZATION);
+        Add(C2_PARAMKEY_OPERATING_RATE, kWritable, C2OperatingRateTuning(0.f),
+            {Hint32(RangeOf<float>(0.f, 1000.f, 0.f))});
+        Add(C2_PARAMKEY_PRIORITY, kWritable, C2RealTimePriorityTuning(0));
+        Add(C2_PARAMKEY_COLOR_ASPECTS, kWritable, C2StreamColorAspectsInfo::input(0u), ColorFields());
+        // Follows from the one above. Not read-only, because the framework writes it too.
+        Add(C2_PARAMKEY_VUI_COLOR_ASPECTS, kWritable, C2StreamColorAspectsInfo::output(0u), ColorFields(),
+            {kCodedColorIndex, kRawSizeIndex});
+        UpdateEncoder();
+    }
+
+    // An array of structs; the framework asks for the description of the element too.
+    template <typename T, typename Element>
+    void AddLayers(const char* name) {
+        const std::unique_ptr<T> none = T::AllocUnique(0u, 0u);
+        Add(name, kWritable, *none);
+        descriptions_[C2Param::CoreIndex(Element::CORE_INDEX).coreIndex()] = [] {
+            return C2StructDescriptor(static_cast<Element*>(nullptr));
+        };
+    }
+
+    void AddCodedProfiles() {
+        std::vector<uint32_t> profiles, levels;
+        const bool avc = codec_.fourcc == kFmtH264;
+        if (avc) {
+            profiles = {C2Config::PROFILE_AVC_HIGH, C2Config::PROFILE_AVC_CONSTRAINED_BASELINE,
+                        C2Config::PROFILE_AVC_BASELINE, C2Config::PROFILE_AVC_MAIN};
+        } else {
+            profiles = {C2Config::PROFILE_HEVC_MAIN};
+        }
+        const uint32_t first = avc ? C2Config::LEVEL_AVC_1 : C2Config::LEVEL_HEVC_MAIN_1;
+        const uint32_t last = avc ? C2Config::LEVEL_AVC_5_1 : C2Config::LEVEL_HEVC_MAIN_5_1;
+        for (uint32_t l = first; l <= last; ++l) levels.push_back(l);
+        Add(C2_PARAMKEY_PROFILE_LEVEL, kWritable,
+            C2StreamProfileLevelInfo::output(0u, static_cast<C2Config::profile_t>(profiles[0]),
+                                             static_cast<C2Config::level_t>(first)),
+            {Nearest32(8, ValuesOf(profiles)), Nearest32(12, ValuesOf(levels))}, {kRawSizeIndex, kBitrateIndex});
+    }
+
+    // The lowest level that allows this picture size, rate and bitrate (H.264 table A-1, H.265 tables A.8 and A.9).
+    static uint32_t NeededLevel(bool avc, uint32_t width, uint32_t height, float rate, uint32_t bitrate) {
+        struct Limit {
+            uint32_t level;
+            uint64_t size, per_second;
+            uint32_t bitrate;
+        };
+        static constexpr Limit kAvc[] = {
+                {C2Config::LEVEL_AVC_1, 99, 1485, 64000},          {C2Config::LEVEL_AVC_1_1, 396, 3000, 192000},
+                {C2Config::LEVEL_AVC_1_2, 396, 6000, 384000},      {C2Config::LEVEL_AVC_1_3, 396, 11880, 768000},
+                {C2Config::LEVEL_AVC_2, 396, 11880, 2000000},      {C2Config::LEVEL_AVC_2_1, 792, 19800, 4000000},
+                {C2Config::LEVEL_AVC_2_2, 1620, 20250, 4000000},   {C2Config::LEVEL_AVC_3, 1620, 40500, 10000000},
+                {C2Config::LEVEL_AVC_3_1, 3600, 108000, 14000000}, {C2Config::LEVEL_AVC_3_2, 5120, 216000, 20000000},
+                {C2Config::LEVEL_AVC_4, 8192, 245760, 20000000},   {C2Config::LEVEL_AVC_4_1, 8192, 245760, 50000000},
+                {C2Config::LEVEL_AVC_4_2, 8704, 522240, 50000000}, {C2Config::LEVEL_AVC_5, 22080, 589824, 135000000},
+                {C2Config::LEVEL_AVC_5_1, 36864, 983040, 240000000},
+        };
+        static constexpr Limit kHevc[] = {
+                {C2Config::LEVEL_HEVC_MAIN_1, 36864, 552960, 128000},
+                {C2Config::LEVEL_HEVC_MAIN_2, 122880, 3686400, 1500000},
+                {C2Config::LEVEL_HEVC_MAIN_2_1, 245760, 7372800, 3000000},
+                {C2Config::LEVEL_HEVC_MAIN_3, 552960, 16588800, 6000000},
+                {C2Config::LEVEL_HEVC_MAIN_3_1, 983040, 33177600, 10000000},
+                {C2Config::LEVEL_HEVC_MAIN_4, 2228224, 66846720, 12000000},
+                {C2Config::LEVEL_HEVC_MAIN_4_1, 2228224, 133693440, 20000000},
+                {C2Config::LEVEL_HEVC_MAIN_5, 8912896, 267386880, 25000000},
+                {C2Config::LEVEL_HEVC_MAIN_5_1, 8912896, 534773760, 40000000},
+        };
+        const uint64_t size = avc ? static_cast<uint64_t>((width + 15) / 16) * ((height + 15) / 16)
+                                  : static_cast<uint64_t>(width) * height;
+        const double per_second = static_cast<double>(size) * (rate >= 1.f ? rate : 30.f);
+        const Limit* const begin = avc ? std::begin(kAvc) : std::begin(kHevc);
+        const Limit* const end = avc ? std::end(kAvc) : std::end(kHevc);
+        for (const Limit* l = begin; l != end; ++l) {
+            if (size <= l->size && per_second <= static_cast<double>(l->per_second) && bitrate <= l->bitrate) return l->level;
+        }
+        return (end - 1)->level;
+    }
+
+    // What depends on other parameters. The framework and the muxer read it back from here.
+    void UpdateEncoder() {
+        const uint32_t width = Get<uint32_t>(kRawSizeIndex), height = Get<uint32_t>(kRawSizeIndex, 4);
+        const uint32_t needed = NeededLevel(codec_.fourcc == kFmtH264, width, height, Get<float>(kFrameRateIndex),
+                                            Get<uint32_t>(kBitrateIndex));
+        const uint32_t profile[2] = {Get<uint32_t>(kCodedProfileIndex), std::max(requested_level_, needed)};
+        Put(kCodedProfileIndex, profile);
+
+        const bool hd = width >= 1280 || height >= 720;
+        ColorAspects c = Color(kCodedColorIndex);
+        if (c.range != C2Color::RANGE_FULL) c.range = C2Color::RANGE_LIMITED;
+        if (c.primaries == 0) c.primaries = hd ? C2Color::PRIMARIES_BT709 : C2Color::PRIMARIES_BT601_525;
+        if (c.transfer == 0) c.transfer = C2Color::TRANSFER_170M;
+        // These two are what CopyToNv12() can do.
+        if (c.matrix != C2Color::MATRIX_BT601 && c.matrix != C2Color::MATRIX_BT709) {
+            c.matrix = hd ? C2Color::MATRIX_BT709 : C2Color::MATRIX_BT601;
+        }
+        Put(kColorIndex, c);
     }
 
     void AddProfiles() {
@@ -497,6 +709,16 @@ private:
         return bits;
     }
 
+    static uint32_t NearestValue(const Field& f, const uint8_t* param, const uint8_t* old) {
+        uint32_t v = 0;
+        std::memcpy(&v, param + f.offset, sizeof(v));
+        if (f.values.kind == FieldValues::Kind::kRange) {
+            return static_cast<uint32_t>(std::clamp<int64_t>(v, f.values.min, f.values.max));
+        }
+        std::memcpy(&v, old + f.offset, sizeof(v));
+        return v;
+    }
+
     void Set(Entry& e, const ParamView& p, std::vector<ConfigFailure>* failures) {
         const uint32_t index = e.info.index;
         if (!e.any_size && p.size != e.value.size()) {
@@ -523,11 +745,24 @@ private:
                 std::memcpy(value.data() + f.offset, &replacement, sizeof(replacement));
                 continue;
             }
+            if (f.nearest) {
+                const uint32_t replacement = NearestValue(f, p.data, e.value.data());
+                std::memcpy(value.data() + f.offset, &replacement, sizeof(replacement));
+                continue;
+            }
             std::memcpy(value.data() + f.offset, e.value.data() + f.offset, f.size);
             AddFailure(failures, ConfigFailure::kBadValue, index, f.offset, f.size);
             failures->back().supported.push_back(f.values);
         }
         e.value = std::move(value);
+        if (codec_.encoder) {
+            if (index == kCodedProfileIndex) requested_level_ = Get<uint32_t>(kCodedProfileIndex, 4);
+            if (index == kSyncRequestIndex && Get<uint32_t>(kSyncRequestIndex) != 0) {
+                sync_requested_ = true;
+                Put(kSyncRequestIndex, static_cast<uint32_t>(C2_FALSE));
+            }
+            return UpdateEncoder();
+        }
 
         if (index == kSizeIndex) {
             const uint32_t max_size[2] = {std::max(Get<uint32_t>(kSizeIndex), Get<uint32_t>(kMaxSizeIndex)),
@@ -595,6 +830,8 @@ private:
     bool pool_chosen_ = false;
     bool default_color_set_ = false;
     uint32_t requested_input_size_ = 0;
+    uint32_t requested_level_ = 0;  // encoder
+    bool sync_requested_ = false;   // encoder
     ColorAspects stream_color_;
 };
 

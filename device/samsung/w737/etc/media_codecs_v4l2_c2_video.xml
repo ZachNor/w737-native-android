@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Hardware video decoders of the Qualcomm Venus core (SDM850), provided by
+<!-- Hardware video decoders and encoders of the Qualcomm Venus core (SDM850), provided by
      android.hardware.media.c2-service.w737. Rank 100 puts them before the software decoders (512).
      The dynamic resolution change feature is left out until it is tested with real applications: v1 fell back to
      480p with it. -->
@@ -42,4 +42,28 @@
             <Limit name="performance-point-1920x1080" range="240-240" />
         </MediaCodec>
     </Decoders>
+    <!-- 2560x1440 at 60 pictures/s is what the CPU can convert for them; larger pictures go to the software encoders. To
+         switch only these off: setprop persist.vendor.w737.codec2.encoder.disable 1, then reboot. -->
+    <Encoders>
+        <MediaCodec name="c2.v4l2.avc.encoder" type="video/avc" rank="100">
+            <Limit name="size" min="96x96" max="2560x2560" />
+            <Limit name="alignment" value="2x2" />
+            <Limit name="block-size" value="16x16" />
+            <Limit name="block-count" range="36-14400" />
+            <Limit name="blocks-per-second" range="1-864000" />
+            <Limit name="bitrate" range="32000-100000000" />
+            <Limit name="concurrent-instances" max="2" />
+            <Feature name="bitrate-modes" value="VBR,CBR" />
+        </MediaCodec>
+        <MediaCodec name="c2.v4l2.hevc.encoder" type="video/hevc" rank="100">
+            <Limit name="size" min="96x96" max="2560x2560" />
+            <Limit name="alignment" value="2x2" />
+            <Limit name="block-size" value="16x16" />
+            <Limit name="block-count" range="36-14400" />
+            <Limit name="blocks-per-second" range="1-864000" />
+            <Limit name="bitrate" range="32000-100000000" />
+            <Limit name="concurrent-instances" max="2" />
+            <Feature name="bitrate-modes" value="VBR,CBR" />
+        </MediaCodec>
+    </Encoders>
 </Included>

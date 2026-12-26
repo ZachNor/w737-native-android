@@ -467,12 +467,15 @@ for codec in mc_root.iter("MediaCodec"):
         assert codec.get("update") == "true", f"{codec.get('name')}: without update=true Android refuses the entry"
 assert [i.get("href") for i in mc_root.iter("Include")] == ["media_codecs_v4l2_c2_video.xml"]
 venus = list(ET.fromstring(v4l2_xml.encode("utf-8")).iter("MediaCodec"))
-assert [c.get("name") for c in venus] == [f"c2.v4l2.{c}.decoder" for c in ("avc", "hevc", "vp9")], "Venus decoders"
+assert [c.get("name") for c in venus] == [f"c2.v4l2.{c}.decoder" for c in ("avc", "hevc", "vp9")] + [
+    f"c2.v4l2.{c}.encoder" for c in ("avc", "hevc")], "Venus decoders and encoders"
 for codec in venus:
     limits = {limit.get("name"): limit for limit in codec.findall("Limit")}
     assert codec.get("rank") == "100", f"{codec.get('name')} must come before the software decoders"
-    assert limits["concurrent-instances"].get("max") == "4", f"{codec.get('name')} must allow 4 instances"
-    assert (limits["size"].get("min"), limits["size"].get("max")) == ("96x96", "4096x4096")
+    # The same numbers as kMaxSessions and kMaxEncoderSessions in w737_codec2_service.cpp
+    instances, largest = ("2", "2560x2560") if codec.get("name").endswith(".encoder") else ("4", "4096x4096")
+    assert limits["concurrent-instances"].get("max") == instances, f"{codec.get('name')}: concurrent instances"
+    assert (limits["size"].get("min"), limits["size"].get("max")) == ("96x96", largest)
 
 # The declaration, the init service and the binary belong together: Android waits for a declared codec service.
 codec2 = ET.parse(stage / "etc/vintf/manifest/w737-codec2.xml").getroot().findall("hal")
