@@ -28,9 +28,11 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <algorithm>
 #include <cinttypes>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -64,6 +66,13 @@ using ::ndk::SharedRefBase;
 
 constexpr int kMaxSessions = 4;
 constexpr int kMaxEncoderSessions = 2;
+
+// For tests on the tablet: setprop debug.w737.venc_capture_kb <size of the encoder's output buffers>
+uint32_t DebugCaptureSize() {
+    char value[PROP_VALUE_MAX] = {};
+    __system_property_get("debug.w737.venc_capture_kb", value);
+    return static_cast<uint32_t>(std::clamp(std::atoi(value), 0, 65536)) * 1024;
+}
 
 void Log(const std::string& line) {
     std::printf("%s\n", line.c_str());
@@ -680,6 +689,7 @@ private:
         c.layout = GrallocNv12Layout;
         c.local_allocate = AllocateLocal;
         c.log = Log;
+        c.encoder_capture_size = DebugCaptureSize();
         return c;
     }
     static void OnClientDied(void* cookie) {
@@ -910,7 +920,7 @@ int main(int argc, char** argv) {
     if (mode == "--probe") {
         PosixV4l2Ops ops;
         const int failures = RunProbe(ops, GrallocNv12Layout, Log).failures;
-        return failures + RunEncoderProbe(ops, GrallocNv12Layout, Log) == 0 ? 0 : 1;
+        return failures + RunEncoderProbe(ops, GrallocNv12Layout, Log, DebugCaptureSize()) == 0 ? 0 : 1;
     }
     if (!mode.empty()) {
         std::fprintf(stderr, "usage: %s [--self-test | --probe]\n", argv[0]);

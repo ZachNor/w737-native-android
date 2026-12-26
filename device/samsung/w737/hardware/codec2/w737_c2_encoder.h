@@ -186,7 +186,9 @@ private:
 
         int Open() {
             settings_ = c_.interface_->Encoder();
-            const int rc = encoder_.Open(c_.config_.node, ToEncoderConfig(c_.config_.codec->fourcc, settings_));
+            EncoderConfig config = ToEncoderConfig(c_.config_.codec->fourcc, settings_);
+            config.capture_size = c_.config_.encoder_capture_size;
+            const int rc = encoder_.Open(c_.config_.node, config);
             if (rc == 0 && !logged_) {
                 logged_ = true;
                 c_.Log(Format("encoding %ux%u, %.1f pictures/s, %u bit/s %s, profile 0x%x level 0x%x", settings_.width,

@@ -11,6 +11,10 @@
 //  - Controls are sent to the firmware without waking it up. After 2 s without work the core is switched off, so a
 //    control is only written while the encoder works: within kAwakeMs after a sign of life, else after the next
 //    picture has been queued, and then it counts for the picture after that one.
+//  - The same is true for ENC_CMD_STOP and STREAMOFF: without power they are lost and the firmware crashes. Only QBUF
+//    switches the core on, so one capture buffer is kept back and queued before them (Wake()).
+//  - Its own size of the capture buffers is width * height * 3 / 4 from 1280x720 on, too small for the firmware, which
+//    then never returns a packet. For smaller pictures it is 8 times that. S_FMT takes a larger size.
 #pragma once
 
 #include <algorithm>
@@ -200,7 +204,8 @@ struct EncoderConfig {
     uint32_t min_qp = 0, max_qp = 0;  // 0: the driver's
     RgbToYuv matrix = kBt709Limited;
     uint32_t input_buffers = 6;
-    uint32_t capture_buffers = 10;
+    uint32_t capture_buffers = 10;  // one of them is kept back
+    uint32_t capture_size = 0;      // bytes; 0: a raw picture
     int drain_timeout_ms = 3000;
 };
 
@@ -243,6 +248,7 @@ public:
         queued_any_ = false;
         key_frame_wanted_ = false;
         bitrate_wanted_ = 0;
+        reserve_ = -1;
         const int fd = ops_.Open(path.c_str());
         if (fd < 0) return Fail(fd, "open");
         fd_ = fd;
@@ -260,6 +266,7 @@ public:
     void Close() {
         if (fd_ < 0) return;
         if (streaming_) {
+            if (!failed_) Wake();
             for (const uint32_t type : {kOutput, kCapture}) {
                 int t = static_cast<int>(type);
                 ops_.Ioctl(fd_, VIDIOC_STREAMOFF, &t);
@@ -330,6 +337,7 @@ public:
             client_.OnEndOfStream(0);
             return 0;
         }
+        if (const int e = Wake(); e < 0) return e;
         struct v4l2_encoder_cmd c {};
         c.cmd = V4L2_ENC_CMD_STOP;
         const int rc = ops_.Ioctl(fd_, VIDIOC_ENCODER_CMD, &c);
@@ -379,6 +387,13 @@ private:
         return rc < 0 ? Fail(rc, name) : 0;
     }
 
+    // Before a command to an encoder that has been idle.
+    int Wake() {
+        if (reserve_ < 0 || ops_.NowMs() - last_sign_ms_ < kAwakeMs) return 0;
+        last_sign_ms_ = ops_.NowMs();
+        return QueueCapture(static_cast<uint32_t>(std::exchange(reserve_, -1)));
+    }
+
     int SetUp() {
         const bool hevc = config_.codec == kFmtHevc;
         // The capture format first: S_FMT(OUTPUT) keeps it.
@@ -388,6 +403,8 @@ private:
         cap.fmt.pix_mp.width = config_.width;
         cap.fmt.pix_mp.height = config_.height;
         cap.fmt.pix_mp.num_planes = 1;
+        const uint64_t raw = ((config_.width + 127ull) & ~127ull) * ((config_.height + 31ull) & ~31ull) * 3 / 2;
+        cap.fmt.pix_mp.plane_fmt[0].sizeimage = config_.capture_size != 0 ? config_.capture_size : static_cast<uint32_t>(raw);
         int rc = ops_.Ioctl(fd_, VIDIOC_S_FMT, &cap);
         if (rc < 0) return Fail(rc, "S_FMT(CAPTURE)");
         if (cap.fmt.pix_mp.pixelformat != config_.codec) return Fail(-EOPNOTSUPP, "S_FMT(CAPTURE): codec replaced");
@@ -471,9 +488,10 @@ private:
 
         if (rc = SetUpQueue(kOutput, config_.input_buffers, &inputs_, "OUTPUT"); rc < 0) return rc;
         if (rc = SetUpQueue(kCapture, config_.capture_buffers, &captures_, "CAPTURE"); rc < 0) return rc;
-        for (uint32_t i = 0; i < captures_.size(); ++i) {
+        for (uint32_t i = 0; i + 1 < captures_.size(); ++i) {
             if (rc = QueueCapture(i); rc < 0) return rc;
         }
+        reserve_ = static_cast<int>(captures_.size()) - 1;
         for (const uint32_t type : {kOutput, kCapture}) {
             int t = static_cast<int>(type);
             rc = ops_.Ioctl(fd_, VIDIOC_STREAMON, &t);
@@ -592,10 +610,15 @@ private:
                 client_.OnPacket(packet);
             }
             if ((b.flags & V4L2_BUF_FLAG_LAST) != 0) {
+                if (reserve_ < 0) reserve_ = static_cast<int>(b.index);
                 Finish(0);
                 return 0;
             }
-            if (const int e = QueueCapture(b.index); e < 0) return e;
+            if (reserve_ < 0) {
+                reserve_ = static_cast<int>(b.index);
+            } else if (const int e = QueueCapture(b.index); e < 0) {
+                return e;
+            }
         }
         return 0;
     }
@@ -616,6 +639,7 @@ private:
     uint32_t stride_ = 0, uv_offset_ = 0, input_size_ = 0;
     int64_t last_sign_ms_ = 0, drain_deadline_ms_ = 0;
     std::vector<Buffer> inputs_, captures_;
+    int reserve_ = -1;  // index of the capture buffer that is kept back
     std::vector<uint8_t> scratch_;
     std::string error_text_;
 };

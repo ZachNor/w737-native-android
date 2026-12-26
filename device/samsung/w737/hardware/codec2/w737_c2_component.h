@@ -200,6 +200,7 @@ struct ComponentConfig {
     Nv12Layout (*layout)(uint32_t width, uint32_t height) = ReferenceNv12Layout;
     LocalAllocateFn local_allocate;
     std::function<void(const std::string&)> log;
+    uint32_t encoder_capture_size = 0;  // tests only, see EncoderConfig
 };
 
 class C2VenusComponent {

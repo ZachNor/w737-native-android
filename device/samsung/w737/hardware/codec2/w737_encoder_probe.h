@@ -123,7 +123,7 @@ private:
 };
 
 // Number of failures.
-inline int RunEncoderProbe(V4l2Ops& ops, Nv12Layout (*layout)(uint32_t, uint32_t), const LogFn& log) {
+inline int RunEncoderProbe(V4l2Ops& ops, Nv12Layout (*layout)(uint32_t, uint32_t), const LogFn& log, uint32_t capture_size = 0) {
     int error = 0;
     const std::string decoder_path = FindVenusNode(ops, VenusNode::kDecoder, &error);
     const std::string path = FindVenusNode(ops, VenusNode::kEncoder, &error);
@@ -140,6 +140,7 @@ inline int RunEncoderProbe(V4l2Ops& ops, Nv12Layout (*layout)(uint32_t, uint32_t
     } cases[] = {
             {kFmtH264, 640, 480, 2'000'000, false, V4L2_MPEG_VIDEO_H264_PROFILE_CONSTRAINED_BASELINE,
              V4L2_MPEG_VIDEO_H264_LEVEL_3_0},
+            {kFmtH264, 1280, 720, 6'000'000, false, V4L2_MPEG_VIDEO_H264_PROFILE_HIGH, V4L2_MPEG_VIDEO_H264_LEVEL_3_1},
             {kFmtH264, 1920, 1080, 12'000'000, false, V4L2_MPEG_VIDEO_H264_PROFILE_HIGH, V4L2_MPEG_VIDEO_H264_LEVEL_4_0},
             {kFmtH264, 2160, 1440, 20'000'000, true, V4L2_MPEG_VIDEO_H264_PROFILE_HIGH, V4L2_MPEG_VIDEO_H264_LEVEL_5_0},
             {kFmtHevc, 1920, 1080, 8'000'000, false, V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN, V4L2_MPEG_VIDEO_HEVC_LEVEL_4},
@@ -161,6 +162,7 @@ inline int RunEncoderProbe(V4l2Ops& ops, Nv12Layout (*layout)(uint32_t, uint32_t
             config.constant_bitrate = c.constant;
             config.profile = c.profile;
             config.level = c.level;
+            config.capture_size = capture_size;
             TestPicture picture(c.width, c.height);
             if (encoder.Open(path, config) < 0) why = encoder.error_text();
             start = ops.NowMs();

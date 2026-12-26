@@ -131,7 +131,9 @@ public:
                 if (f.type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
                     if (p.pixelformat != kFmtH264 && p.pixelformat != kFmtHevc) p.pixelformat = kFmtH264;
                     s.codec = p.pixelformat;
-                    p.plane_fmt[0].sizeimage = 65536;
+                    const uint32_t own = width * height * 3 / 4 * (width < 1280 || height < 720 ? 8 : 1);
+                    p.plane_fmt[0].sizeimage = std::max(p.plane_fmt[0].sizeimage, own);
+                    s.capture_size = p.plane_fmt[0].sizeimage;
                 } else {
                     p.pixelformat = kFmtNv12;
                     p.plane_fmt[0].bytesperline = width;
@@ -174,6 +176,7 @@ public:
             case VIDIOC_STREAMON:
             case VIDIOC_STREAMOFF: {
                 const bool on = request == VIDIOC_STREAMON;
+                if (!on && s.output_on && s.capture_on) NeedPower();
                 (*static_cast<int*>(arg) == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE ? s.output_on : s.capture_on) = on;
                 Touch();
                 return 0;
@@ -185,6 +188,7 @@ public:
             case VIDIOC_ENCODER_CMD: {
                 if (static_cast<struct v4l2_encoder_cmd*>(arg)->cmd != V4L2_ENC_CMD_STOP) return -EINVAL;
                 if (s.pictures == 0 || s.draining) ++violations;  // the firmware refuses address 0
+                NeedPower();
                 ++stops;
                 s.draining = true;
                 Work();
@@ -213,7 +217,7 @@ private:
         struct timeval timestamp {};
     };
     struct State {
-        uint32_t codec = kFmtH264, aligned_width = 0, aligned_height = 0, input_size = 0;
+        uint32_t codec = kFmtH264, aligned_width = 0, aligned_height = 0, input_size = 0, capture_size = 0;
         std::vector<Buffer> output, capture;
         bool output_on = false, capture_on = false, draining = false, stopped = false, key_wanted = false;
         int pictures = 0, mapped = 0;
@@ -223,11 +227,15 @@ private:
     };
 
     void Touch() { last_work_ms_ = NowMs(); }
+    // A command to a core that has switched itself off is lost.
+    void NeedPower() {
+        if (NowMs() - last_work_ms_ >= 2000) ++violations;
+    }
 
     int Control(const struct v4l2_control& c) {
         const auto value = static_cast<uint32_t>(c.value);
         const bool live = state_.output_on && state_.capture_on;
-        if (live && NowMs() - last_work_ms_ >= 2000) ++violations;  // a register write to a core without power
+        if (live) NeedPower();
         switch (c.id) {
             case V4L2_CID_MPEG_VIDEO_FORCE_KEY_FRAME:
                 if (!live) return 0;  // the driver forgets it
@@ -300,6 +308,7 @@ private:
     void Work() {
         State& s = state_;
         if (!s.output_on || !s.capture_on) return;
+        if (s.capture_size < s.aligned_width * s.aligned_height * 3 / 2) return;  // never returns a packet
         const bool hevc = s.codec == kFmtHevc;
         while (s.jobs.size() > (s.draining ? 0 : delay) && s.free_captures.size() >= 2) {
             const Job j = s.jobs.front();
@@ -656,6 +665,31 @@ inline void TestEncoderDriver() {
             CHECK(log.ends == 1 && log.status == 0 && e.ended() && e.QueuePicture(a.view, 10 * 33333) == -EINVAL);
         }
         CHECK(fake.violations == 0 && fake.open_buffers == 0 && fake.stops == 1);
+    }
+    for (const bool drain : {false, true}) {  // Stopped after a pause, and closed after another one
+        FakeEncoder fake;
+        PacketLog log;
+        VenusEncoder e(fake, log);
+        GreyPicture a(322, 182, 0);
+        CHECK(e.Open("/dev/video1", SmallConfig()) == 0);
+        for (int64_t i = 1; i <= 30; ++i) CHECK(e.QueuePicture(a.view, i * 33333) == 0 && e.Process(0) == 0);
+        fake.clock_ms += 5000;
+        if (drain) {
+            CHECK(e.Drain() == 0 && e.Process(0) == 0 && log.ends == 1 && log.status == 0);
+            fake.clock_ms += 5000;
+        }
+        e.Close();
+        CHECK(log.keys.size() == 30 && fake.violations == 0 && fake.open_buffers == 0);
+    }
+    {  // From 1280x720 on the driver's own capture buffers are too small.
+        FakeEncoder fake;
+        PacketLog log;
+        VenusEncoder e(fake, log);
+        GreyPicture a(1280, 720, 0);
+        EncoderConfig c = SmallConfig();
+        c.width = 1280;
+        c.height = 720;
+        CHECK(e.Open("/dev/video1", c) == 0 && e.QueuePicture(a.view, 1) == 0 && e.Process(0) == 0 && log.keys.size() == 1);
     }
     {  // Nothing was queued: the firmware must not be asked.
         FakeEncoder fake;
