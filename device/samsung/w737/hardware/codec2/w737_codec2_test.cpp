@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Host test of the Venus decoder core and the Codec2 component, run by build-vendor-img.sh under ASan+UBSan
-// and TSan. The checks are in the two selftest headers, which the service also runs on the tablet (--self-test).
+// Host test of the Venus decoder and encoder cores and their Codec2 components, run by build-vendor-img.sh under
+// ASan+UBSan and TSan. The checks are in the selftest headers, which the service also runs on the tablet (--self-test).
 
 #include <cstdio>
 #include <string>
@@ -9,6 +9,8 @@
 
 #include "w737_c2_selftest.h"
 #include "w737_codec2_selftest.h"
+#include "w737_encoder_probe.h"
+#include "w737_encoder_selftest.h"
 
 int main() {
     const auto print = [](const std::string& line) {
@@ -25,6 +27,7 @@ int main() {
     for (std::thread& t : threads) t.join();
 
     w737::codec2::selftest::RunCodec2(print);
+    w737::codec2::selftest::RunEncoder(print);
     std::puts("w737_codec2_test: PASS");
     return 0;
 }

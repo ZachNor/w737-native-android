@@ -40,6 +40,7 @@
 #include "w737_c2_interface.h"
 #include "w737_c2_params.h"
 #include "w737_venus_decoder.h"
+#include "w737_venus_encoder.h"
 #include "w737_vp9_parser.h"
 
 namespace w737::codec2 {
@@ -115,14 +116,37 @@ struct Ordinal {
     int64_t custom = 0;
 };
 
+// A picture for an encoder. view.data is set only while the picture is mapped.
+struct InputImage {
+    UniqueFd fd;
+    UniqueFd fence;  // may be empty
+    ImageView view;
+};
+
 struct InputWork {
     Ordinal ordinal;
     uint32_t flags = 0;
+    std::shared_ptr<const InputImage> image;  // encoder; the linear buffer below is then empty
     // Linear buffer; empty for a work without data.
     UniqueFd fd;
     uint64_t capacity = 0;
     uint32_t offset = 0;
     uint32_t length = 0;
+};
+
+// The output of an encoder: a DMA-BUF that nobody else has.
+struct LinearPacket {
+    LinearPacket() = default;
+    LinearPacket(const LinearPacket&) = delete;
+    LinearPacket& operator=(const LinearPacket&) = delete;
+    ~LinearPacket() {
+        if (fd >= 0 && close) close(fd);
+    }
+    int fd = -1;
+    std::function<void(int)> close;
+    uint64_t capacity = 0;
+    uint32_t length = 0;
+    bool sync = false;
 };
 
 struct WorkResult {
@@ -132,6 +156,7 @@ struct WorkResult {
     int32_t status = kC2Ok;
     std::shared_ptr<HwBuffer> picture;
     RectInfo crop;
+    std::shared_ptr<const LinearPacket> packet;  // encoder
     Blob config_update;
 };
 
