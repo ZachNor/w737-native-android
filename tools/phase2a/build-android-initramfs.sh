@@ -81,9 +81,11 @@ tar --zstd -xf "$MODS_ZST" -C "$ROOT"
 # signed; the kernel checks the signature. Without it only 2.4 GHz and passive 5 GHz work.
 if [ -n "$REGDB_TAR" ]; then
 	[ -f "$REGDB_TAR" ] || die "missing $REGDB_TAR"
-	tar -xJf "$REGDB_TAR" -C "$ROOT/lib/firmware" --strip-components=1 --no-same-owner --wildcards \
+	# Not in lib/firmware: /init mounts the firmware folder of W737_A16 over that before the modules are loaded
+	mkdir -p "$ROOT/lib/w737-firmware"
+	tar -xJf "$REGDB_TAR" -C "$ROOT/lib/w737-firmware" --strip-components=1 --no-same-owner --wildcards \
 		'*/regulatory.db' '*/regulatory.db.p7s'
-	chmod 0644 "$ROOT/lib/firmware/regulatory.db" "$ROOT/lib/firmware/regulatory.db.p7s"
+	chmod 0644 "$ROOT/lib/w737-firmware/regulatory.db" "$ROOT/lib/w737-firmware/regulatory.db.p7s"
 fi
 
 # Ensure depmod metadata is present for busybox modprobe

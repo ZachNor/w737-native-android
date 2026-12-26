@@ -75,6 +75,7 @@ log "Booting W737 Android 16 UEFI first-stage initramfs"
 log "Kernel: $(uname -r) | Cmdline: $CMDLINE"
 
 STORE_DEV=""
+NET_GUARD=""
 SMOKE_MODE=0
 case " $CMDLINE " in
 *" w737.smoke=1 "*) SMOKE_MODE=1 ;;
@@ -85,6 +86,7 @@ esac
 for tok in $CMDLINE; do
 	case "$tok" in
 	w737.store=*) STORE_DEV="${tok#w737.store=}" ;;
+	w737.net_guard=*) NET_GUARD="${tok#w737.net_guard=}" ;;
 	esac
 done
 
@@ -304,7 +306,8 @@ if [ -d "$FW_DIR" ]; then
 		mount --bind "$FW_DIR" /sysroot/vendor/firmware 2>/dev/null || true
 	fi
 	if [ -w /sys/module/firmware_class/parameters/path ]; then
-		printf '/lib/firmware' >/sys/module/firmware_class/parameters/path 2>/dev/null || true
+		# Searched before /lib/firmware, which is the folder on W737_A16 now. regulatory.db comes with the initramfs.
+		printf '/lib/w737-firmware' >/sys/module/firmware_class/parameters/path 2>/dev/null || true
 	fi
 	log "Mounted on-device firmware directory ($FW_DIR) onto /lib/firmware before module load"
 else
@@ -500,6 +503,22 @@ if [ -d "$FW_DIR" ] && [ -w /sys/module/firmware_class/parameters/path ]; then
 	# After switch_root, /lib/firmware is detached; point firmware_class to /vendor/firmware
 	printf '/vendor/firmware' >/sys/module/firmware_class/parameters/path 2>/dev/null || true
 fi
+
+# Second line behind /vendor/bin/w737-net-guard.sh, for an Android that does not even start its services. The shell
+# lives on after switch_root and needs no file any more: the working directory is the /dev of Android, where the guard
+# leaves its mark, and the only program is the sleep that runs already.
+case "$NET_GUARD" in
+'' | *[!0-9]*) ;;
+*)
+	(
+		cd /sysroot/dev || exit 0
+		exec 3>/proc/sysrq-trigger <&- >&- 2>&-
+		sleep $((NET_GUARD + 60))
+		[ -e w737-net-guard-ok ] || echo b >&3
+	) &
+	log "Network guard: reboot in $((NET_GUARD + 60)) s without a sign of life"
+	;;
+esac
 
 log "Switching root to Android 16 ($INIT_BIN selinux_setup, INIT_STARTED_AT=$INIT_STARTED_AT, selinuxfs=$SELINUX_OK)..."
 sync
