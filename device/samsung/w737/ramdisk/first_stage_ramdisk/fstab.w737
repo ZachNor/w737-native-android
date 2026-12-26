@@ -8,7 +8,7 @@
 
 #<src>                                         <mnt_point>           <type>  <mnt_flags and options>                                            <fs_mgr_flags>
 # vold matches the first column against the uevent DEVPATH of the disk (fnmatch), so it must be the real
-# sysfs path. The kernel has no exFAT driver: removable media must be FAT32.
+# sysfs path. Removable media: FAT32 or exFAT. No NTFS: vold would write to it.
 /dev/block/zram0                               none                  swap    defaults                                                           zramsize=55%,max_comp_streams=4,zram_backingdev_size=0
 /devices/platform/soc@0/a6f8800.usb/a600000.usb/* auto                  auto    defaults                                                           voldmanaged=usb0:auto
 /devices/platform/soc@0/a8f8800.usb/a800000.usb/* auto                  auto    defaults                                                           voldmanaged=usb1:auto
