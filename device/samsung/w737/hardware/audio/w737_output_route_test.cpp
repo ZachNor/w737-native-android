@@ -228,6 +228,11 @@ void test_connected_ports() {
     check(!ports.is_connected(6) && !ports.is_connected(0), "a template is not a connected port");
     check(ports.disconnect(20) && !ports.is_connected(20) && !ports.disconnect(20), "disconnect once");
     check(ports.connect(6, 22), "connect again");
+    ports.add_shared_template(7);
+    check(ports.connect(7, 30) && ports.connect(7, 31) && ports.can_connect(7), "several devices of a shared template");
+    check(ports.is_connected(30) && ports.is_connected(31) && !ports.is_connected(7), "both are connected");
+    check(ports.disconnect(30) && !ports.disconnect(30) && ports.is_connected(31) && ports.is_connected(22),
+          "one of them leaves, the others stay");
 }
 
 void test_volume_curves() {

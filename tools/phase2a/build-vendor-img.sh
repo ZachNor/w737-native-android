@@ -64,6 +64,8 @@ for sanitizer in address,undefined thread; do
 		"$DEV_DIR/hardware/bluetooth/w737_bluetooth_test.cpp" -o "$WORK/host-bluetooth-test-${sanitizer%%,*}"
 	g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize="$sanitizer" -fno-sanitize-recover=all \
 		"$DEV_DIR/hardware/audio/w737_bt_session_test.cpp" -o "$WORK/host-bt-session-test-${sanitizer%%,*}"
+	g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize="$sanitizer" -fno-sanitize-recover=all \
+		"$DEV_DIR/hardware/audio/w737_submix_test.cpp" -o "$WORK/host-submix-test-${sanitizer%%,*}"
 	g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize="$sanitizer" -fno-sanitize-recover=all \
 		"$DEV_DIR/hardware/sensors/w737_sensors_test.cpp" -o "$WORK/host-sensors-test-${sanitizer%%,*}"
 	"$HOST_CLANG" -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread \
@@ -83,12 +85,14 @@ done
 "$WORK/host-sleep-test"
 "$WORK/host-bluetooth-test-address" 5
 "$WORK/host-bt-session-test-address"
+"$WORK/host-submix-test-address"
 "$WORK/host-sensors-test-address"
 python3 "$SCRIPT_DIR/gen-venus-vectors.py" --check
 "$WORK/host-codec2-test-address"
 # ThreadSanitizer cannot run with the address layout randomization of newer kernels.
 setarch "$(uname -m)" -R "$WORK/host-bluetooth-test-thread" 5
 setarch "$(uname -m)" -R "$WORK/host-bt-session-test-thread"
+setarch "$(uname -m)" -R "$WORK/host-submix-test-thread"
 setarch "$(uname -m)" -R "$WORK/host-sensors-test-thread"
 setarch "$(uname -m)" -R "$WORK/host-codec2-test-thread"
 
@@ -607,9 +611,9 @@ declared = {
     for hal in ET.parse(stage / "etc/vintf/manifest.xml").getroot().findall("hal")
 }
 assert declared.get(("android.hardware.bluetooth.audio", "5")) == ["IBluetoothAudioProviderFactory/default"]
-assert "IModule/bluetooth" in declared[("android.hardware.audio.core", "3")]
+assert declared[("android.hardware.audio.core", "3")] == ["IConfig/default", "IModule/default", "IModule/bluetooth", "IModule/r_submix"]
 audio_bin = (stage / "bin/hw/android.hardware.audio-service.w737").read_bytes()
-for req in (b"3ac4a1539dc76abf25f2ade699ee17ba036d7729", b"IBluetoothAudioProviderFactory/default", b"IModule/bluetooth"):
+for req in (b"3ac4a1539dc76abf25f2ade699ee17ba036d7729", b"IBluetoothAudioProviderFactory/default", b"IModule/bluetooth", b"IModule/r_submix"):
     assert req in audio_bin, f"the audio HAL lacks {req.decode()}"
 assert "persist.bluetooth.system_audio_hal.enabled=false" in (stage / "build.prop").read_text(encoding="utf-8")
 assert "setprop persist.bluetooth.system_audio_hal.enabled false" in bt_rc

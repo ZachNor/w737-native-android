@@ -22,6 +22,7 @@
         <fqname>IConfig/default</fqname>
         <fqname>IModule/default</fqname>
         <fqname>IModule/bluetooth</fqname>
+        <fqname>IModule/r_submix</fqname>
     </hal>
 
     <!-- A2DP. Served by the audio HAL, because the PCM goes from one interface to the other in memory. -->

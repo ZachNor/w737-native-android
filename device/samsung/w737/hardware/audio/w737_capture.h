@@ -508,16 +508,26 @@ private:
     std::thread thread_;  // last: starts after everything above is initialized
 };
 
-// One input stream, used by its stream thread only.
-class MicStream {
+// Where the frames of an input stream come from. Used by its stream thread only.
+class InputCapture {
+public:
+    virtual ~InputCapture() = default;
+    virtual void on_command(StreamCommand command) = 0;
+    virtual int read(void* out, int frames, const std::atomic<bool>& stop) = 0;  // frames, silence included
+    virtual int take_lost_frames() = 0;
+    virtual void close() = 0;
+};
+
+// One input stream of the microphones.
+class MicStream final : public InputCapture {
 public:
     explicit MicStream(std::shared_ptr<MicCapture> mic) : mic_(std::move(mic)) {}
-    ~MicStream() { close(); }
+    ~MicStream() override { close(); }
 
     MicStream(const MicStream&) = delete;
     MicStream& operator=(const MicStream&) = delete;
 
-    void on_command(StreamCommand command) {
+    void on_command(StreamCommand command) override {
         switch (command) {
             case StreamCommand::kStart:
                 if (token_ == 0) token_ = mic_->start();
@@ -535,13 +545,13 @@ public:
         }
     }
 
-    int read(void* out, int frames, const std::atomic<bool>& stop) {
+    int read(void* out, int frames, const std::atomic<bool>& stop) override {
         return mic_->read(token_, out, frames, stop);
     }
 
-    int take_lost_frames() { return token_ != 0 ? mic_->take_lost_frames() : 0; }
+    int take_lost_frames() override { return token_ != 0 ? mic_->take_lost_frames() : 0; }
 
-    void close() {
+    void close() override {
         if (token_ != 0) mic_->stop(std::exchange(token_, 0));
     }
 

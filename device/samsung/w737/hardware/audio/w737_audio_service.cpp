@@ -3,13 +3,15 @@
 // Registers android.hardware.audio.core.IConfig/default, IModule/default, and
 // android.hardware.audio.effect.IFactory/default with memfd-backed FMQ streams so
 // audioserver, AudioFlinger, and AudioService start cleanly without HIDL. IModule/bluetooth and
-// android.hardware.bluetooth.audio.IBluetoothAudioProviderFactory/default carry A2DP.
+// android.hardware.bluetooth.audio.IBluetoothAudioProviderFactory/default carry A2DP. IModule/r_submix lets apps
+// record what the tablet plays.
 
 #include "w737_bt_provider.h"
 #include "w737_bt_session.h"
 #include "w737_capture.h"
 #include "w737_fmq.h"
 #include "w737_playback.h"
+#include "w737_submix.h"
 #include "w737_tinyalsa_mic.h"
 #include "w737_tinyalsa_speaker.h"
 #include "w737_volume_groups.h"
@@ -92,6 +94,7 @@
 #include <cstring>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -337,16 +340,15 @@ public:
                      int64_t buffer_frames, int32_t port_config_id,
                      std::function<void(int32_t)> on_close,
                      std::unique_ptr<w737::OutputPlayback> playback,
-                     std::shared_ptr<w737::MicCapture> mic)
+                     std::unique_ptr<w737::InputCapture> capture)
         : is_input_(is_input),
           sample_rate_(sample_rate > 0 ? sample_rate : 48000),
           frame_size_bytes_(frame_size_bytes > 0 ? frame_size_bytes : 4),
           buffer_frames_(buffer_frames > 0 ? buffer_frames : 960),
           port_config_id_(port_config_id),
           on_close_(std::move(on_close)),
-          playback_(std::move(playback)) {
-        if (mic) mic_ = std::make_unique<w737::MicStream>(std::move(mic));
-    }
+          playback_(std::move(playback)),
+          capture_(std::move(capture)) {}
 
     ~W737StreamWorker() { shutdown(); }
 
@@ -377,7 +379,7 @@ public:
         worker_ = std::thread([this] {
             loop();
             if (playback_) playback_->close();
-            if (mic_) mic_->close();
+            if (capture_) capture_->close();
         });
         return true;
     }
@@ -409,13 +411,13 @@ private:
         reply->hardware.frames = presented_frames_;
         reply->hardware.timeNs = now_ns;
         reply->latencyMs = playback_ && playback_->is_open() ? playback_->latency_ms() : 20;
-        reply->xrunFrames = mic_ ? mic_->take_lost_frames() : 0;
+        reply->xrunFrames = capture_ ? capture_->take_lost_frames() : 0;
         reply->state = aidl_state();
     }
 
     void apply(w737::StreamCommand command) {
         if (playback_) playback_->on_command(command);
-        if (mic_) mic_->on_command(command);
+        if (capture_) capture_->on_command(command);
         state_ = w737::next_stream_state(is_input_, state_, command);
     }
 
@@ -480,8 +482,8 @@ private:
                             if (scratch.size() < to_write) {
                                 scratch.resize(to_write);
                             }
-                            // Paced by the microphone, or by a timer if it has no data.
-                            const int64_t frames = mic_->read(
+                            // Paced by the source, or by a timer if it has no data.
+                            const int64_t frames = capture_->read(
                                     scratch.data(),
                                     static_cast<int>(to_write / static_cast<size_t>(frame_size_bytes_)),
                                     stop_);
@@ -580,7 +582,7 @@ private:
     int64_t total_frames_ = 0;
     int64_t presented_frames_ = 0;
     std::unique_ptr<w737::OutputPlayback> playback_;
-    std::unique_ptr<w737::MicStream> mic_;  // set for input streams
+    std::unique_ptr<w737::InputCapture> capture_;  // set for input streams
 };
 
 int64_t monotonic_now_ms() { return monotonic_now_ns() / 1'000'000; }
@@ -839,8 +841,12 @@ public:
         onConnectedLocked(&port);
         ports_.push_back(port);
         std::vector<AudioRoute> added;
-        for (const AudioRoute& route : routes_) {
-            if (route.sinkPortId != template_id) continue;
+        for (AudioRoute& route : routes_) {
+            if (route.sinkPortId != template_id) {  // an input device is a source
+                std::vector<int32_t>& sources = route.sourcePortIds;
+                if (std::find(sources.begin(), sources.end(), template_id) != sources.end()) sources.push_back(port.id);
+                continue;
+            }
             added.push_back(route);
             added.back().sinkPortId = port.id;
         }
@@ -861,10 +867,10 @@ public:
         for (const AudioPortConfig& c : port_configs_) {
             if (c.portId == in_portId) configs.push_back(c.id);
         }
+        const auto is_config = [&](int32_t id) { return std::find(configs.begin(), configs.end(), id) != configs.end(); };
         const auto uses_port = [&](const AudioPatch& p) {
-            return std::any_of(p.sinkPortConfigIds.begin(), p.sinkPortConfigIds.end(), [&](int32_t id) {
-                return std::find(configs.begin(), configs.end(), id) != configs.end();
-            });
+            return std::any_of(p.sinkPortConfigIds.begin(), p.sinkPortConfigIds.end(), is_config) ||
+                   std::any_of(p.sourcePortConfigIds.begin(), p.sourcePortConfigIds.end(), is_config);
         };
         patches_.erase(std::remove_if(patches_.begin(), patches_.end(), uses_port), patches_.end());
         port_configs_.erase(std::remove_if(port_configs_.begin(), port_configs_.end(),
@@ -873,6 +879,10 @@ public:
         routes_.erase(std::remove_if(routes_.begin(), routes_.end(),
                                      [&](const AudioRoute& r) { return r.sinkPortId == in_portId; }),
                       routes_.end());
+        for (AudioRoute& r : routes_) {
+            r.sourcePortIds.erase(std::remove(r.sourcePortIds.begin(), r.sourcePortIds.end(), in_portId),
+                                  r.sourcePortIds.end());
+        }
         ports_.erase(std::remove_if(ports_.begin(), ports_.end(),
                                     [&](const AudioPort& p) { return p.id == in_portId; }),
                      ports_.end());
@@ -959,12 +969,13 @@ public:
         }
 
         const StreamFormat wanted = streamFormatLocked();
+        const std::vector<int32_t> rates = ratesLocked(*port_it);
         AudioPortConfig base{};
         if (existing != port_configs_.end()) {
             base = *existing;
         } else {
             base.portId = port_it->id;
-            base.sampleRate = Int{.value = wanted.rate};
+            base.sampleRate = Int{.value = rates.front()};
             base.channelMask = AudioChannelLayout::make<AudioChannelLayout::Tag::layoutMask>(
                     AudioChannelLayout::LAYOUT_STEREO);
             base.format = wanted.format;
@@ -1001,7 +1012,7 @@ public:
         }
         if (in_requested.sampleRate.has_value()) {
             static_assert(w737::kPlaybackRate == w737::kCaptureRate);
-            if (in_requested.sampleRate->value == wanted.rate) {
+            if (std::find(rates.begin(), rates.end(), in_requested.sampleRate->value) != rates.end()) {
                 base.sampleRate = in_requested.sampleRate;
             } else {
                 valid = false;
@@ -1058,6 +1069,10 @@ public:
         if (in_requested.sourcePortConfigIds.empty() || in_requested.sinkPortConfigIds.empty()) {
             return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
         }
+        if (!patchAllowedLocked(in_requested)) {
+            return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+        }
+        const StreamFormat format = patchFormatLocked(in_requested);
         AudioPatch patch = in_requested;
         if (patch.id != 0) {
             auto it = std::find_if(patches_.begin(), patches_.end(),
@@ -1066,10 +1081,10 @@ public:
                 return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
             }
             if (patch.minimumStreamBufferSizeFrames <= 0) {
-                patch.minimumStreamBufferSizeFrames = streamFormatLocked().period_frames;
+                patch.minimumStreamBufferSizeFrames = format.period_frames;
             }
             if (patch.latenciesMs.empty()) {
-                patch.latenciesMs.assign(patch.sinkPortConfigIds.size(), streamFormatLocked().latency_ms);
+                patch.latenciesMs.assign(patch.sinkPortConfigIds.size(), format.latency_ms);
             }
             *it = patch;
             selectOutputLocked(patch);
@@ -1078,10 +1093,10 @@ public:
         }
         patch.id = next_id_++;
         if (patch.minimumStreamBufferSizeFrames <= 0) {
-            patch.minimumStreamBufferSizeFrames = streamFormatLocked().period_frames;
+            patch.minimumStreamBufferSizeFrames = format.period_frames;
         }
         if (patch.latenciesMs.empty()) {
-            patch.latenciesMs.assign(patch.sinkPortConfigIds.size(), streamFormatLocked().latency_ms);
+            patch.latenciesMs.assign(patch.sinkPortConfigIds.size(), format.latency_ms);
         }
         patches_.push_back(patch);
         selectOutputLocked(patch);
@@ -1111,27 +1126,7 @@ public:
         if (sr != w737::kCaptureRate || frame_bytes != w737::kCaptureFrameBytes) {
             return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
         }
-        std::weak_ptr<StreamRegistry> weak_reg = stream_registry_;
-        auto worker = std::make_shared<W737StreamWorker>(
-                true, sr, frame_bytes, in_args.bufferSizeFrames, in_args.portConfigId,
-                [weak_reg](int32_t pcid) {
-                    if (auto reg = weak_reg.lock()) {
-                        std::lock_guard<std::mutex> lk(reg->mu);
-                        reg->streams.erase(pcid);
-                    }
-                },
-                nullptr, mic_);
-        if (!worker->start(&_aidl_return->desc)) {
-            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
-        }
-        auto common = ndk::SharedRefBase::make<W737StreamCommon>([worker]() { worker->shutdown(); });
-        auto stream = ndk::SharedRefBase::make<W737StreamIn>(worker, common);
-        {
-            std::lock_guard<std::mutex> lk(stream_registry_->mu);
-            stream_registry_->streams[in_args.portConfigId] = worker;
-        }
-        _aidl_return->stream = std::move(stream);
-        return ndk::ScopedAStatus::ok();
+        return startInput(in_args, sr, frame_bytes, std::make_unique<w737::MicStream>(mic_), _aidl_return);
     }
 
     ndk::ScopedAStatus openOutputStream(const IModule::OpenOutputStreamArguments& in_args,
@@ -1284,6 +1279,11 @@ protected:
         int32_t latency_ms = 20;
     };
     virtual StreamFormat streamFormatLocked() const { return {}; }
+    // The sample rates that a port takes; the first one is the default.
+    virtual std::vector<int32_t> ratesLocked(const AudioPort&) const { return {streamFormatLocked().rate}; }
+    virtual bool patchAllowedLocked(const AudioPatch&) const { return true; }
+    // Period and delay of the streams of a patch
+    virtual StreamFormat patchFormatLocked(const AudioPatch&) const { return streamFormatLocked(); }
     // The new port of a connected device, before anybody sees it
     virtual void onConnectedLocked(AudioPort*) {}
     virtual void onDisconnectedLocked() {}
@@ -1307,6 +1307,33 @@ protected:
         }
         auto common = ndk::SharedRefBase::make<W737StreamCommon>([worker]() { worker->shutdown(); });
         auto stream = ndk::SharedRefBase::make<W737StreamOut>(worker, common);
+        {
+            std::lock_guard<std::mutex> lk(stream_registry_->mu);
+            stream_registry_->streams[in_args.portConfigId] = worker;
+        }
+        _aidl_return->stream = std::move(stream);
+        return ndk::ScopedAStatus::ok();
+    }
+
+    // The same for an input stream
+    ndk::ScopedAStatus startInput(const IModule::OpenInputStreamArguments& in_args, int32_t rate, int32_t frame_bytes,
+                                  std::unique_ptr<w737::InputCapture> capture,
+                                  IModule::OpenInputStreamReturn* _aidl_return) {
+        std::weak_ptr<StreamRegistry> weak_reg = stream_registry_;
+        auto worker = std::make_shared<W737StreamWorker>(
+                true, rate, frame_bytes, in_args.bufferSizeFrames, in_args.portConfigId,
+                [weak_reg](int32_t pcid) {
+                    if (auto reg = weak_reg.lock()) {
+                        std::lock_guard<std::mutex> lk(reg->mu);
+                        reg->streams.erase(pcid);
+                    }
+                },
+                nullptr, std::move(capture));
+        if (!worker->start(&_aidl_return->desc)) {
+            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
+        }
+        auto common = ndk::SharedRefBase::make<W737StreamCommon>([worker]() { worker->shutdown(); });
+        auto stream = ndk::SharedRefBase::make<W737StreamIn>(worker, common);
         {
             std::lock_guard<std::mutex> lk(stream_registry_->mu);
             stream_registry_->streams[in_args.portConfigId] = worker;
@@ -1495,6 +1522,34 @@ protected:
     std::shared_ptr<StreamRegistry> stream_registry_ = std::make_shared<StreamRegistry>();
 };
 
+// What the modules without the sound card have in common
+class W737SoftwareModule : public W737Module {
+public:
+    // The mixer of audioserver does these.
+    ndk::ScopedAStatus getMasterMute(bool*) override { return unsupported(); }
+    ndk::ScopedAStatus setMasterMute(bool) override { return unsupported(); }
+    ndk::ScopedAStatus getMasterVolume(float*) override { return unsupported(); }
+    ndk::ScopedAStatus setMasterVolume(float) override { return unsupported(); }
+    ndk::ScopedAStatus getMicMute(bool*) override { return unsupported(); }
+    ndk::ScopedAStatus setMicMute(bool) override { return unsupported(); }
+    ndk::ScopedAStatus getMicrophones(std::vector<MicrophoneInfo>* _aidl_return) override {
+        _aidl_return->clear();
+        return ndk::ScopedAStatus::ok();
+    }
+    ndk::ScopedAStatus getMmapPolicyInfos(AudioMMapPolicyType,
+                                          std::vector<AudioMMapPolicyInfo>* _aidl_return) override {
+        _aidl_return->clear();
+        return ndk::ScopedAStatus::ok();
+    }
+
+protected:
+    W737SoftwareModule() : W737Module(NoCard{}) {}
+
+    static ndk::ScopedAStatus unsupported() {
+        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+    }
+};
+
 // The framework turns A2DP off while a call uses the headphones.
 class W737BluetoothA2dp final : public BnBluetoothA2dp {
 public:
@@ -1522,10 +1577,10 @@ private:
 
 // The module "bluetooth": headphones and speakers over A2DP. The ports follow the AOSP example HAL. The format of a
 // stream is the one that the Bluetooth stack chose for the codec, so it is known only while a device is connected.
-class W737BluetoothModule final : public W737Module {
+class W737BluetoothModule final : public W737SoftwareModule {
 public:
     explicit W737BluetoothModule(std::shared_ptr<w737::BtSession> session)
-        : W737Module(NoCard{}), session_(std::move(session)),
+        : session_(std::move(session)),
           a2dp_(ndk::SharedRefBase::make<W737BluetoothA2dp>(session_)) {
         AIBinder_markVintfStability(a2dp_->asBinder().get());
 
@@ -1609,29 +1664,8 @@ public:
                            _aidl_return);
     }
 
-    // The mixer of audioserver does these.
-    ndk::ScopedAStatus getMasterMute(bool*) override { return unsupported(); }
-    ndk::ScopedAStatus setMasterMute(bool) override { return unsupported(); }
-    ndk::ScopedAStatus getMasterVolume(float*) override { return unsupported(); }
-    ndk::ScopedAStatus setMasterVolume(float) override { return unsupported(); }
-    ndk::ScopedAStatus getMicMute(bool*) override { return unsupported(); }
-    ndk::ScopedAStatus setMicMute(bool) override { return unsupported(); }
-    ndk::ScopedAStatus getMicrophones(std::vector<MicrophoneInfo>* _aidl_return) override {
-        _aidl_return->clear();
-        return ndk::ScopedAStatus::ok();
-    }
-    ndk::ScopedAStatus getMmapPolicyInfos(AudioMMapPolicyType,
-                                          std::vector<AudioMMapPolicyInfo>* _aidl_return) override {
-        _aidl_return->clear();
-        return ndk::ScopedAStatus::ok();
-    }
-
 private:
     static constexpr int kSessionWaitMs = 500;  // audioserver holds a lock meanwhile
-
-    static ndk::ScopedAStatus unsupported() {
-        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
-    }
 
     StreamFormat streamFormatLocked() const override {
         const w737::BtPcmConfig config = session_->config().value_or(last_config_);
@@ -1666,6 +1700,185 @@ private:
     const std::shared_ptr<W737BluetoothA2dp> a2dp_;
     int32_t mix_port_id_ = 0;
     w737::BtPcmConfig last_config_{44100, 2, 16};
+};
+
+// The module "r_submix": see w737_submix.h. The framework connects a pair of devices for every address, for example one
+// for every app that records the sound of others.
+class W737SubmixModule final : public W737SoftwareModule {
+public:
+    W737SubmixModule() {
+        for (const bool input : {false, true}) {
+            const AudioIoFlags flags = input ? AudioIoFlags::make<AudioIoFlags::Tag::input>(0)
+                                             : AudioIoFlags::make<AudioIoFlags::Tag::output>(0);
+            AudioPort device{};
+            device.id = next_id_++;
+            device.name = input ? "Remote Submix In" : "Remote Submix Out";
+            device.flags = flags;
+            AudioPortDeviceExt device_ext{};
+            device_ext.device.type.type = input ? AudioDeviceType::IN_SUBMIX : AudioDeviceType::OUT_SUBMIX;
+            device_ext.device.type.connection = AudioDeviceDescription::CONNECTION_VIRTUAL;
+            device.ext.set<AudioPortExt::Tag::device>(device_ext);
+            connected_ports_.add_shared_template(device.id);
+            ports_.push_back(device);  // without profiles until it is connected
+
+            AudioPort mix{};
+            mix.id = next_id_++;
+            mix.name = input ? "r_submix input" : "r_submix output";
+            mix.flags = flags;
+            mix.profiles = {make_profile({std::begin(w737::kSubmixRates), std::end(w737::kSubmixRates)})};
+            AudioPortMixExt mix_ext{};
+            mix_ext.usecase.set<AudioPortMixExtUseCase::Tag::unspecified>(false);
+            mix_ext.maxOpenStreamCount = kMaxStreams;
+            mix_ext.maxActiveStreamCount = kMaxStreams;
+            mix.ext.set<AudioPortExt::Tag::mix>(mix_ext);
+            ports_.push_back(mix);
+
+            AudioRoute route{};
+            route.sourcePortIds = {input ? device.id : mix.id};
+            route.sinkPortId = input ? mix.id : device.id;
+            routes_.push_back(route);
+        }
+    }
+
+    ndk::ScopedAStatus connectExternalDevice(const AudioPort& in_templateIdAndAdditionalData,
+                                             AudioPort* _aidl_return) override {
+        {
+            const std::lock_guard<std::mutex> lk(mu_);
+            const std::string address = addressOf(in_templateIdAndAdditionalData);
+            for (const AudioPort& port : ports_) {
+                if (connected_ports_.is_connected(port.id) && port.flags == in_templateIdAndAdditionalData.flags &&
+                    addressOf(port) == address) {
+                    return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
+                }
+            }
+        }
+        return W737Module::connectExternalDevice(in_templateIdAndAdditionalData, _aidl_return);
+    }
+
+    ndk::ScopedAStatus openInputStream(const IModule::OpenInputStreamArguments& in_args,
+                                       IModule::OpenInputStreamReturn* _aidl_return) override {
+        int32_t rate = 0;
+        const auto binding = bind(in_args.portConfigId, &rate);
+        if (binding == nullptr) return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+        return startInput(in_args, rate, w737::kSubmixFrameBytes,
+                          std::make_unique<w737::SubmixCapture>(binding, rate, w737::log_audio), _aidl_return);
+    }
+
+    ndk::ScopedAStatus openOutputStream(const IModule::OpenOutputStreamArguments& in_args,
+                                        IModule::OpenOutputStreamReturn* _aidl_return) override {
+        int32_t rate = 0;
+        const auto binding = bind(in_args.portConfigId, &rate);
+        if (binding == nullptr) return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+        return startOutput(in_args, rate, w737::kSubmixFrameBytes,
+                           std::make_unique<w737::SubmixPlayback>(binding, rate, w737::log_audio), _aidl_return);
+    }
+
+private:
+    static constexpr int kMaxStreams = 10;
+
+    static AudioProfile make_profile(std::vector<int32_t> rates) {
+        AudioProfile profile = make_pcm_profile();
+        profile.sampleRates = std::move(rates);
+        return profile;
+    }
+
+    // The address that a device port got when it was connected, empty for a template or a mix port
+    static std::string addressOf(const AudioPort& port) {
+        if (port.ext.getTag() != AudioPortExt::Tag::device) return {};
+        const AudioDeviceAddress& address = port.ext.get<AudioPortExt::Tag::device>().device.address;
+        return address == AudioDeviceAddress{} ? std::string() : address.toString();
+    }
+
+    std::vector<int32_t> ratesLocked(const AudioPort& port) const override {
+        const std::string address = addressOf(port);
+        if (const int rate = address.empty() ? 0 : pipes_.rate(address); rate != 0) return {rate};
+        return {std::begin(w737::kSubmixRates), std::end(w737::kSubmixRates)};
+    }
+
+    void onConnectedLocked(AudioPort* port) override { port->profiles = {make_profile(ratesLocked(*port))}; }
+
+    int32_t rateLocked(int32_t config_id) const {
+        AudioPortConfig config{};
+        return findConfigLocked(config_id, &config) && config.sampleRate.has_value() ? config.sampleRate->value : 0;
+    }
+
+    // Nothing here converts sample rates.
+    bool patchAllowedLocked(const AudioPatch& patch) const override {
+        const int32_t rate = rateLocked(patch.sourcePortConfigIds.front());
+        const auto same = [&](int32_t id) { return rateLocked(id) == rate; };
+        return rate > 0 && std::all_of(patch.sourcePortConfigIds.begin(), patch.sourcePortConfigIds.end(), same) &&
+               std::all_of(patch.sinkPortConfigIds.begin(), patch.sinkPortConfigIds.end(), same);
+    }
+
+    StreamFormat patchFormatLocked(const AudioPatch& patch) const override {
+        StreamFormat out;
+        out.rate = rateLocked(patch.sourcePortConfigIds.front());
+        out.period_frames = w737::submix_period_frames(out.rate);
+        out.latency_ms = w737::kSubmixLatencyMs;
+        return out;
+    }
+
+    // The address of the device in a patch
+    std::string patchAddressLocked(const AudioPatch& patch) const {
+        for (const auto* ids : {&patch.sourcePortConfigIds, &patch.sinkPortConfigIds}) {
+            for (const int32_t id : *ids) {
+                AudioPortConfig config{};
+                if (!findConfigLocked(id, &config)) continue;
+                for (const AudioPort& port : ports_) {
+                    if (port.id != config.portId) continue;
+                    if (std::string address = addressOf(port); !address.empty()) return address;
+                }
+            }
+        }
+        return {};
+    }
+
+    // For a stream that opens. The framework makes the patch first. nullptr if the stream cannot be opened.
+    std::shared_ptr<w737::SubmixBinding> bind(int32_t config_id, int32_t* rate) {
+        const std::lock_guard<std::mutex> lk(mu_);
+        *rate = rateLocked(config_id);
+        if (*rate <= 0) return nullptr;
+        std::shared_ptr<w737::SubmixPipe> pipe;
+        for (const AudioPatch& patch : patches_) {
+            if (!contains(patch, config_id)) continue;
+            const std::string address = patchAddressLocked(patch);
+            if (address.empty()) continue;
+            pipe = pipes_.get(address, *rate);
+            if (pipe == nullptr) {
+                w737::log_audio("submix stream refused: the other end does not run at " + std::to_string(*rate));
+                return nullptr;
+            }
+        }
+        auto binding = std::make_shared<w737::SubmixBinding>(std::move(pipe));
+        bindings_[config_id] = binding;
+        return binding;
+    }
+
+    static bool contains(const AudioPatch& patch, int32_t config_id) {
+        const auto in = [&](const std::vector<int32_t>& ids) {
+            return std::find(ids.begin(), ids.end(), config_id) != ids.end();
+        };
+        return in(patch.sourcePortConfigIds) || in(patch.sinkPortConfigIds);
+    }
+
+    // A patch of an open stream leads it to another device.
+    void selectOutputLocked(const AudioPatch& patch) override {
+        const std::string address = patchAddressLocked(patch);
+        for (auto it = bindings_.begin(); it != bindings_.end();) {
+            const auto binding = it->second.lock();
+            if (binding == nullptr) {
+                it = bindings_.erase(it);
+                continue;
+            }
+            if (!address.empty() && contains(patch, it->first)) {
+                if (auto pipe = pipes_.get(address, rateLocked(it->first))) binding->set(std::move(pipe));
+            }
+            ++it;
+        }
+    }
+
+    w737::SubmixPipes pipes_;
+    std::unordered_map<int32_t, std::weak_ptr<w737::SubmixBinding>> bindings_;  // by the config of the mix port
 };
 
 template <typename T>
@@ -1706,6 +1919,12 @@ int main() {
         !register_vintf_service(bt_factory,
                                 "android.hardware.bluetooth.audio.IBluetoothAudioProviderFactory/default")) {
         w737::log_audio("Bluetooth audio is not available: registration failed");
+    }
+
+    // The same goes for recording the sound of the device.
+    auto submix_module = ndk::SharedRefBase::make<W737SubmixModule>();
+    if (!register_vintf_service(submix_module, "android.hardware.audio.core.IModule/r_submix")) {
+        w737::log_audio("the sound of the device cannot be recorded: registration failed");
     }
 
     ABinderProcess_joinThreadPool();

@@ -6,6 +6,7 @@
 #include "w737_mixer_paths.h"
 
 #include <map>
+#include <set>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -132,23 +133,32 @@ private:
 class ConnectedPorts {
 public:
     void add_template(int port_id) { templates_[port_id] = 0; }
+    // For devices that differ only in their address: any number of them at the same time
+    void add_shared_template(int port_id) { shared_templates_.insert(port_id); }
 
     bool can_connect(int template_id) const {
+        if (shared_templates_.count(template_id) != 0) return true;
         const auto it = templates_.find(template_id);
         return it != templates_.end() && it->second == 0;
     }
     bool connect(int template_id, int connected_id) {
         if (!can_connect(template_id)) return false;
-        templates_[template_id] = connected_id;
+        if (shared_templates_.count(template_id) != 0) {
+            shared_.insert(connected_id);
+        } else {
+            templates_[template_id] = connected_id;
+        }
         return true;
     }
     bool is_connected(int connected_id) const {
+        if (shared_.count(connected_id) != 0) return true;
         for (const auto& [id, connected] : templates_) {
             if (connected == connected_id && connected != 0) return true;
         }
         return false;
     }
     bool disconnect(int connected_id) {
+        if (shared_.erase(connected_id) != 0) return true;
         for (auto& [id, connected] : templates_) {
             if (connected == connected_id && connected != 0) {
                 connected = 0;
@@ -160,6 +170,8 @@ public:
 
 private:
     std::map<int, int> templates_;  // template port ID -> connected port ID, 0 = nothing plugged in
+    std::set<int> shared_templates_;
+    std::set<int> shared_;  // connected port IDs of the shared templates
 };
 
 }  // namespace w737
