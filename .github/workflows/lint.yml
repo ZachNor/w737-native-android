@@ -39,7 +39,7 @@ jobs:
       - name: ShellCheck shell scripts
         run: |
           shellcheck -x -P SCRIPTDIR -s bash tools/ci/*.sh tools/phase05/*.sh tools/kernel/*.sh tools/rescue/*.sh tools/phase2a/*.sh tools/install/*.sh tools/*.sh
-          shellcheck -s sh initramfs/init initramfs/w737-smoke device/samsung/w737/ramdisk/init device/samsung/w737/bin/w737-boot-tune.sh
+          shellcheck -s sh initramfs/init initramfs/w737-smoke device/samsung/w737/ramdisk/init device/samsung/w737/bin/w737-boot-tune.sh device/samsung/w737/bin/w737-net-guard.sh
 
       - name: Verify kernel patch series manifest
         run: |
@@ -62,3 +62,6 @@ jobs:
 
       - name: Run vendor artifact tests (checks, lock file, workflow rules)
         run: pytest -v tests/test_vendor_artifact.py
+
+      - name: Run the boot network guard against a fake Android
+        run: pytest -v tests/test_net_guard.py

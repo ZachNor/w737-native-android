@@ -12,6 +12,8 @@ on early-init
     write /sys/module/usbcore/parameters/autosuspend -1
     # Phase 2A Dev Alpha: start event-driven persistent kernel/init kmsg capture to /mnt/vendor/bootlogs
     start vendor.w737-kmsg-log
+    # Ends at once unless the kernel command line asks for it
+    start vendor.w737-net-guard
 
 on init
     # Expose UFS by-name symlinks at /dev/block/by-name alongside Android boot_devices path
@@ -125,6 +127,15 @@ service vendor.w737-kmsg-log /vendor/bin/w737-boot-tune.sh kmsg-log
     seclabel u:r:init:s0
 
 service vendor.w737-logcat-log /vendor/bin/w737-boot-tune.sh logcat-log
+    user root
+    group root log
+    disabled
+    oneshot
+    seclabel u:r:init:s0
+
+# Test boots without anybody at the tablet: reboots into Debian if Android does not get onto the network. Only with
+# w737.net_guard=<s> on the kernel command line, i.e. from the GRUB entry "Android 16 (Remote Test Watchdog)".
+service vendor.w737-net-guard /vendor/bin/w737-net-guard.sh
     user root
     group root log
     disabled
