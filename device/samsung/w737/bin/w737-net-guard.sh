@@ -17,7 +17,8 @@ STEP=5
 
 LIMIT=""
 SELFTEST=""
-for arg in $(cat "$ROOT/proc/cmdline"); do
+CMDLINE="$(cat "$ROOT/proc/cmdline")"
+for arg in $CMDLINE; do
 	case "$arg" in
 	w737.net_guard=*) LIMIT="${arg#*=}" ;;
 	w737.net_guard_selftest=*) SELFTEST="${arg#*=}" ;;
