@@ -94,6 +94,9 @@ do
 	fi
 done
 
+MAPS="$(grep -cE 'cooling-device = <0x(19|1d) ' "$TMP_DIR/v2.dts" || true)"
+[ "$MAPS" -eq 8 ] || die "expected 8 CPU cooling maps in v2.dtb, got $MAPS"
+
 printf 'dt-compare: [4/4] Verifying unsorted regulators-0 child order (smps3/smps5 before always-on LDOs)...\n'
 check_regulators_order() {
 	local dtb="$1"
