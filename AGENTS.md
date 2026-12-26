@@ -55,7 +55,8 @@
 ### 5.1 Quyền thường trực: đọc driver/firmware Windows (người dùng, 2026-12-26; áp dụng cho mọi phiên)
 - Khi cần firmware, file hiệu chuẩn (Wi-Fi, camera, GPS, âm thanh, modem...) hay tài nguyên tham khảo từ Windows, agent được tự lấy, **không cần xin phép lại**:
   1. Tìm trước trong bản sao trên PC: `C:\Users\ASUS\w737-artifacts\win-driver-backup\` (có `SHA256SUMS`).
-  2. Chưa có thì mount phân vùng Windows từ Debian ở chế độ **CHỈ ĐỌC TUYỆT ĐỐI** (`mount -o ro` hoặc `ntfs-3g -o ro,norecover`, nên đi qua `losetup -r`), chép đúng file cần, rồi umount ngay.
+  2. Nguồn chính: repo GitHub `https://github.com/ljhholer/Samsung-Galaxy-Book-2-Hardware-Drivers`; chỉ tải file/thư mục cần (hoặc clone nông) về thư mục trên.
+  3. Dự phòng, CHỈ KHI file không có, không lấy được hoặc không khớp SM-W737PZ ở nguồn trên: mount phân vùng Windows từ Debian ở chế độ **CHỈ ĐỌC TUYỆT ĐỐI** (`mount -o ro` hoặc `ntfs-3g -o ro,norecover`, đi qua `losetup -r`), chép đúng file cần, rồi umount ngay. Không sao lưu toàn bộ DriverStore.
 - Vẫn khóa cứng: KHÔNG ghi/sửa bất cứ gì trên phân vùng Windows (không `ntfsfix`, không `remove_hiberfile`), không đụng partition 1–6 hay GPT, KHÔNG commit blob bản quyền vào repo.
 
 ## 6. Luật giao tiếp TL;DR
