@@ -145,7 +145,8 @@ service vendor.w737-net-guard /vendor/bin/w737-net-guard.sh
 # One controlled suspend for tests: "setprop debug.w737.suspend_test 30" suspends the machine and the RTC
 # wakes it 30 s later (10 to 900). Never runs by itself. Log: /mnt/vendor/bootlogs/suspend-test.log, the kernel log of
 # the last one in suspend-last.log. With "setprop debug.w737.suspend_level freezer", devices or platform the kernel only
-# goes to that stage and comes back after 5 s.
+# goes to that stage and comes back after 5 s. With "setprop debug.w737.suspend_trace 1" ramoops keeps the name of every
+# device, also through a hang; a sample of it goes to ramoops-live.txt.
 service vendor.w737-suspend-test /vendor/bin/w737-boot-tune.sh suspend-test
     user root
     group root log system

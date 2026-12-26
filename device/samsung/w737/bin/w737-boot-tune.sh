@@ -6,6 +6,40 @@ set -u
 
 MODE="${1:-boot}"
 
+# debug.w737.suspend_trace=1, for both suspend tests: the kernel names every device before and after its callback, and
+# the console stays on during the suspend, so that ramoops keeps the last device before a hang. It slows a suspend down.
+TRACE=0
+[ "$(getprop debug.w737.suspend_trace)" != 1 ] || TRACE=1
+trace_on() {
+	echo 1 >/sys/power/pm_debug_messages
+	[ "$TRACE" = 1 ] || return 0
+	echo N >/sys/module/printk/parameters/console_suspend
+	echo 1 >/sys/power/pm_print_times
+	[ "$(cat /sys/module/printk/parameters/console_suspend)$(cat /sys/power/pm_print_times)" = N1 ]
+}
+trace_off() {
+	echo 0 >/sys/power/pm_print_times
+	echo Y >/sys/module/printk/parameters/console_suspend
+	echo 0 >/sys/power/pm_debug_messages
+}
+
+# The kernel console in ramoops, straight from memory: /sys/fs/pstore only shows the boot before this one.
+# Layout: fs/pstore/ram_core.c, signature, position of the next byte, length (4 bytes each), then the text as a ring.
+ramoops_param() { cat "/sys/module/ramoops/parameters/$1"; }
+# ramoops_words <offset in the console zone> <end offset> <4 or 8 bytes>. awk makes the addresses, because this shell
+# counts with 32 bits. devmem answers in hex only to an address in hex.
+ramoops_words() {
+	echo "$(ramoops_param mem_address) $(ramoops_param mem_size) $(ramoops_param console_size) $(ramoops_param ftrace_size) $(ramoops_param pmsg_size) $1 $2 $3" |
+		awk '{ for (i = $6; i < $7; i += $8) printf "0x%x %d\n", $1 + $2 - $3 - $4 - $5 + i, $8 }' | xargs -n 2 devmem
+}
+ramoops_position() { echo $(($(ramoops_words 4 8 4))); }
+# ramoops_text <first position> <end position>
+ramoops_text() {
+	[ "$(($(ramoops_words 0 4 4)))" -eq $((0x43474244)) ] || return 1
+	ramoops_words $(((12 + $1) / 8 * 8)) $((12 + $2)) 8 |
+		sed 's/^0x//; s/^\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)$/\8\7\6\5\4\3\2\1/' | xxd -r -p
+}
+
 case "$MODE" in
 kmsg-log)
 	# Event-driven blocking stream of /proc/kmsg onto persistent W737_A16 bootlogs dir
@@ -138,23 +172,43 @@ suspend-test)
 		exit 1
 		;;
 	esac
-	echo 1 >/sys/power/pm_debug_messages
-	# Two lines for every callback of a device: more than the 128 KB of the kernel log hold, so only on request
-	[ "$(getprop debug.w737.suspend_trace)" != 1 ] || echo 1 >/sys/power/pm_print_times
-	say "suspending for up to $SECS s, test level $LEVEL"
+	if ! trace_on; then
+		trace_off
+		echo none >/sys/power/pm_test
+		echo 0 >"$RTC"
+		say "refused: cannot switch the trace on"
+		exit 1
+	fi
+	say "suspending for up to $SECS s, test level $LEVEL, trace $TRACE"
+	[ "$TRACE" = 0 ] || FROM="$(ramoops_position)"
 	# The disk must hold the log if the machine does not come back
 	sync
 	# w737_no_deep_suspend stays held: it only stops the automatic suspend, not this request
 	if echo mem >/sys/power/state; then RESULT=ok; else RESULT=failed; fi
+	[ "$TRACE" = 0 ] || TO="$(ramoops_position)"
 	echo 0 >"$RTC"
 	echo none >/sys/power/pm_test
-	echo 0 >/sys/power/pm_print_times
-	echo 0 >/sys/power/pm_debug_messages
+	trace_off
 	state "after ($RESULT, test level $LEVEL)"
 	say "last failure: $(cat /sys/power/suspend_stats/last_failed_dev) $(cat /sys/power/suspend_stats/last_failed_step)"
 	dmesg | grep -v 'avc:' | tail -n 3000 >/mnt/vendor/bootlogs/suspend-last.log
 	chmod 0644 /mnt/vendor/bootlogs/suspend-last.log
 	tail -n 60 /mnt/vendor/bootlogs/suspend-last.log >>"$LOG"
+	if [ "$TRACE" = 1 ]; then
+		# Did the names of the devices reach ramoops? The first and the last 4 KB of this suspend
+		say "ramoops console: from $FROM to $TO of $(ramoops_param console_size)"
+		LIVE=/mnt/vendor/bootlogs/ramoops-live.txt
+		ramoops_text $((TO > 4096 ? TO - 4096 : 0)) "$TO" >"$LIVE.end" &
+		ramoops_text "$FROM" $((FROM + 4096)) >"$LIVE"
+		wait
+		{
+			printf '\n===== end of the suspend =====\n'
+			cat "$LIVE.end"
+		} >>"$LIVE"
+		rm -f "$LIVE.end"
+		chmod 0644 "$LIVE"
+		say "ramoops holds $(grep -ac 'calling .* parent: ' "$LIVE") 'calling' and $(grep -ac ' returned .* usecs' "$LIVE") 'returned' lines in these samples"
+	fi
 	chmod 0644 "$LOG"
 	sync
 	;;
@@ -189,16 +243,24 @@ autosleep-test)
 		exit 1
 		;;
 	esac
-	echo 1 >/sys/power/pm_debug_messages
-	say "start, $SECS s, test level $LEVEL, $(stats)"
+	if ! trace_on; then
+		trace_off
+		say "refused: cannot switch the trace on"
+		setprop debug.w737.autosleep_s 0
+		exit 1
+	fi
+	# A traced suspend takes much longer. The alarm must not end it half way.
+	NET=60
+	[ "$TRACE" = 0 ] || NET=120
+	say "start, $SECS s, test level $LEVEL, trace $TRACE, $(stats)"
 	while [ "$(uptime_s)" -lt "$END" ] && [ "$(getprop debug.w737.autosleep_s)" = "$SECS" ]; do
 		# The net: an alarm that does not depend on the service. "+=" moves it without a moment without one.
 		AT="$(cat "$RTC")"
 		if [ -z "$AT" ]; then
-			echo "+60" >"$RTC"
+			echo "+$NET" >"$RTC"
 		else
 			LEFT=$((AT - $(cat /sys/class/rtc/rtc0/since_epoch)))
-			[ "$LEFT" -ge 50 ] || echo "+=$((60 - LEFT))" >"$RTC"
+			[ "$LEFT" -ge $((NET - 10)) ] || echo "+=$((NET - LEFT))" >"$RTC"
 		fi
 		say "$(stats)"
 		sync
@@ -208,7 +270,7 @@ autosleep-test)
 	setprop debug.w737.autosleep_s 0
 	echo none >/sys/power/pm_test
 	echo 0 >"$RTC"
-	echo 0 >/sys/power/pm_debug_messages
+	trace_off
 	say "end, $(stats)"
 	dmesg | grep -v 'avc:' >/mnt/vendor/bootlogs/autosleep-last.log
 	chmod 0644 "$LOG" /mnt/vendor/bootlogs/autosleep-last.log
