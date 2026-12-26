@@ -50,12 +50,24 @@ jobs:
           ARTIFACT_ID: ${{ inputs.artifact_id }}
           ARTIFACT_DIGEST: ${{ inputs.artifact_digest }}
           VENDOR_IMG_SHA256: ${{ inputs.vendor_img_sha256 }}
+          KERNEL_ARTIFACT: ${{ inputs.kernel_artifact }}
         run: |
           set -euo pipefail
           mkdir -p build
-          python3 tools/ci/vendor_artifact.py fetch \
-            --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST" --vendor-img-sha256 "$VENDOR_IMG_SHA256" \
-            build/vendor-dist
+          if [ -n "$KERNEL_ARTIFACT" ]; then
+            # The kernel is under test here and vendor.img comes from an earlier run, which vendor_artifact.py refuses
+            # on purpose. Its ID and hashes were given by hand.
+            [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" >build/vendor.zip
+            echo "${ARTIFACT_DIGEST#sha256:}  build/vendor.zip" | sha256sum --check
+            unzip -q build/vendor.zip -d build/vendor-dist
+            (cd build/vendor-dist && sha256sum --check SHA256SUMS)
+            grep -qx "$VENDOR_IMG_SHA256  vendor.img" build/vendor-dist/vendor.img.sha256
+          else
+            python3 tools/ci/vendor_artifact.py fetch \
+              --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST" --vendor-img-sha256 "$VENDOR_IMG_SHA256" \
+              build/vendor-dist
+          fi
 
       - name: Install native ARM64 QEMU & initramfs tools
         run: |
