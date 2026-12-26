@@ -1,0 +1,129 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:00:00 +0000
+Subject: [PATCH] wifi: ath10k: htt: survive a cut off A-MSDU
+
+Under load WCN3990 sends in-order rx indications that end before the last MSDU
+of an A-MSDU. The driver answered with rx_confused, which drops every received
+data frame until the interface is stopped: Wi-Fi stays associated without any
+traffic and each new connection ends in 4WAY_HANDSHAKE_TIMEOUT. On the tablet a
+push of 40 MB over 5 GHz was enough, twice out of two.
+
+The buffers of such an indication have all been taken off the rx ring by then,
+so drop this A-MSDU only, and its rest if that comes with the next indication.
+After 64 in a row without a good A-MSDU in between, restart the device instead
+of staying deaf.
+
+Origin: w737-native-android (log of 2026-12-26)
+---
+ drivers/net/wireless/ath/ath10k/htt.h    |  9 ++++++
+ drivers/net/wireless/ath/ath10k/htt_rx.c | 55 +++++++++++++++++++++++++++++++-
+ 2 files changed, 63 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/net/wireless/ath/ath10k/htt.h b/drivers/net/wireless/ath/ath10k/htt.h
+index 603f6de..2f9097a 100644
+--- a/drivers/net/wireless/ath/ath10k/htt.h
++++ b/drivers/net/wireless/ath/ath10k/htt.h
+@@ -1881,6 +1881,15 @@ struct ath10k_htt {
+ 	 * used to avoid further failures
+ 	 */
+ 	bool rx_confused;
++
++	/* In-order rx indications in a row that ended inside an A-MSDU */
++	unsigned int rx_cut_count;
++	/* The rest of such an A-MSDU is dropped if it comes with the next
++	 * indication for the same peer and TID.
++	 */
++	bool rx_cut_pending;
++	u16 rx_cut_peer_id;
++	u8 rx_cut_tid;
+ 	atomic_t num_mpdus_ready;
+ 
+ 	/* This is used to group tx/rx completions separately and process them
+diff --git a/drivers/net/wireless/ath/ath10k/htt_rx.c b/drivers/net/wireless/ath/ath10k/htt_rx.c
+index 42b7596..521314d 100644
+--- a/drivers/net/wireless/ath/ath10k/htt_rx.c
++++ b/drivers/net/wireless/ath/ath10k/htt_rx.c
+@@ -792,6 +792,8 @@ int ath10k_htt_rx_alloc(struct ath10k_htt *htt)
+ 		return 0;
+ 
+ 	htt->rx_confused = false;
++	htt->rx_cut_count = 0;
++	htt->rx_cut_pending = false;
+ 
+ 	/* XXX: The fill level could be changed during runtime in response to
+ 	 * the host processing latency. Is this really worth it?
+@@ -3258,6 +3260,25 @@ static void ath10k_htt_rx_h_rx_offload(struct ath10k *ar,
+ 	}
+ }
+ 
++/* So many cut off A-MSDUs without a good one in between mean that host and
++ * firmware really are out of step.
++ */
++#define ATH10K_HTT_RX_MAX_CUT_AMSDUS 64
++
++static bool ath10k_htt_rx_starts_amsdu(struct ath10k *ar,
++				       struct sk_buff_head *amsdu)
++{
++	struct ath10k_hw_params *hw = &ar->hw_params;
++	struct sk_buff *msdu = skb_peek(amsdu);
++	struct htt_rx_desc *rxd;
++
++	rxd = HTT_RX_BUF_TO_RX_DESC(hw, (void *)msdu->data -
++				    hw->rx_desc_ops->rx_desc_size);
++
++	return !!(ath10k_htt_rx_desc_get_msdu_end(hw, rxd)->info0 &
++		  __cpu_to_le32(RX_MSDU_END_INFO0_FIRST_MSDU));
++}
++
+ static int ath10k_htt_rx_in_ord_ind(struct ath10k *ar, struct sk_buff *skb)
+ {
+ 	struct ath10k_htt *htt = &ar->htt;
+@@ -3326,6 +3347,17 @@ static int ath10k_htt_rx_in_ord_ind(struct ath10k *ar, struct sk_buff *skb)
+ 		ret = ath10k_htt_rx_extract_amsdu(&ar->hw_params, &list, &amsdu);
+ 		switch (ret) {
+ 		case 0:
++			if (htt->rx_cut_pending &&
++			    htt->rx_cut_peer_id == peer_id &&
++			    htt->rx_cut_tid == tid) {
++				htt->rx_cut_pending = false;
++				if (!ath10k_htt_rx_starts_amsdu(ar, &amsdu)) {
++					__skb_queue_purge(&amsdu);
++					break;
++				}
++			}
++			htt->rx_cut_count = 0;
++
+ 			/* Note: The in-order indication may report interleaved
+ 			 * frames from different PPDUs meaning reported rx rate
+ 			 * to mac80211 isn't accurate/reliable. It's still
+@@ -3339,7 +3371,28 @@ static int ath10k_htt_rx_in_ord_ind(struct ath10k *ar, struct sk_buff *skb)
+ 			ath10k_htt_rx_h_enqueue(ar, &amsdu, status);
+ 			break;
+ 		case -EAGAIN:
+-			fallthrough;
++			/* WCN3990 does this under load: the indication ends
++			 * before the last MSDU of an A-MSDU. All its buffers
++			 * have been taken off the rx ring already, so the ring
++			 * is still in step. Drop only this A-MSDU; the caller
++			 * replenishes the ring as usual.
++			 */
++			__skb_queue_purge(&list);
++			htt->rx_cut_pending = true;
++			htt->rx_cut_peer_id = peer_id;
++			htt->rx_cut_tid = tid;
++
++			if (++htt->rx_cut_count < ATH10K_HTT_RX_MAX_CUT_AMSDUS) {
++				/* rate limited by ath10k_warn() */
++				ath10k_warn(ar, "dropped a cut off amsdu\n");
++				return 0;
++			}
++
++			ath10k_warn(ar, "%u cut off amsdus in a row, restarting\n",
++				    htt->rx_cut_count);
++			htt->rx_confused = true;
++			ath10k_core_start_recovery(ar);
++			return -EIO;
+ 		default:
+ 			/* Should not happen. */
+ 			ath10k_warn(ar, "failed to extract amsdu: %d\n", ret);

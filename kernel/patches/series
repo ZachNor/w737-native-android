@@ -33,3 +33,4 @@ layer-c/0208-power-supply-gb2-charger-stop-work-during-system-sleep.patch
 layer-c/0209-media-dw9807-vcm-do-not-switch-supplies-off-twice.patch
 layer-c/0210-arm64-dts-qcom-w737-v2-ramoops-layout-like-debian.patch
 layer-c/0211-arm64-dts-qcom-w737-v2-cpu-cooling-maps.patch
+layer-c/0212-wifi-ath10k-htt-survive-a-cut-off-amsdu.patch

@@ -59,5 +59,10 @@
   3. Dự phòng, CHỈ KHI file không có, không lấy được hoặc không khớp SM-W737PZ ở nguồn trên: mount phân vùng Windows từ Debian ở chế độ **CHỈ ĐỌC TUYỆT ĐỐI** (`mount -o ro` hoặc `ntfs-3g -o ro,norecover`, đi qua `losetup -r`), chép đúng file cần, rồi umount ngay. Không sao lưu toàn bộ DriverStore.
 - Vẫn khóa cứng: KHÔNG ghi/sửa bất cứ gì trên phân vùng Windows (không `ntfsfix`, không `remove_hiberfile`), không đụng partition 1–6 hay GPT, KHÔNG commit blob bản quyền vào repo.
 
+### 5.2 Giữ màn hình sáng khi debug trên Android (người dùng, 2026-12-26; áp dụng cho mọi phiên)
+- Trừ khi đang chủ đích test sleep / deep sleep / B2: suốt đợt debug giữ màn hình luôn bật và không để hạ xuống mức sáng thấp.
+- Máy có lúc chạy pin nên không chỉ dùng `svc power stayon true` (chỉ có tác dụng khi cắm sạc). Lưu giá trị cũ rồi đặt tạm: `settings put system screen_off_timeout 1800000`, `settings put system screen_brightness_mode 0`, `settings put system screen_brightness 120`.
+- Xong đợt debug phải khôi phục đúng các giá trị ban đầu.
+
 ## 6. Luật giao tiếp TL;DR
 - Ở đầu **MỌI** câu trả lời gửi người dùng, luôn mở đầu bằng mục `### TL;DR` (tối đa 3–4 gạch đầu dòng bằng ngôn ngữ đời thường, dễ hiểu, giải thích gọn vừa đổi/làm cái gì và tại sao) trước khi đi vào chi tiết kỹ thuật.
