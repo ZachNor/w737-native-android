@@ -18,6 +18,11 @@ on:
         description: SHA-256 of the uncompressed vendor.img
         required: true
         type: string
+      kernel_artifact:
+        description: Name of a kernel artifact of this run to boot instead of the build in kernel-dist.lock
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -71,10 +76,18 @@ jobs:
           shellcheck -x -P SCRIPTDIR -s bash tools/phase2a/*.sh
           shellcheck -s sh device/samsung/w737/ramdisk/init
 
-      - name: Fetch the kernel build pinned in kernel-dist.lock
+      - name: Fetch the kernel build (kernel-dist.lock, or the one of this run)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KERNEL_ARTIFACT: ${{ inputs.kernel_artifact }}
         run: |
           set -euo pipefail
-          bash tools/fetch-kernel-dist.sh build/kdist
+          if [ -n "$KERNEL_ARTIFACT" ]; then
+            gh run download "$GITHUB_RUN_ID" --name "$KERNEL_ARTIFACT" --dir build/kdist
+            (cd build/kdist && sha256sum --check SHA256SUMS)
+          else
+            bash tools/fetch-kernel-dist.sh build/kdist
+          fi
           cat build/kdist/SOURCE.txt
 
       - name: Build Android 16 UEFI first-stage initramfs (ARM64)

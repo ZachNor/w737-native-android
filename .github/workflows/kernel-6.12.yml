@@ -21,9 +21,26 @@ on:
       - 'sources.lock'
       - '.github/workflows/kernel-6.12.yml'
   workflow_dispatch:
+    inputs:
+      vendor_artifact_id:
+        description: ID of a vendor.img artifact; boots it in QEMU on the new kernel
+        required: false
+        default: ''
+        type: string
+      vendor_artifact_digest:
+        description: SHA-256 of that artifact ZIP
+        required: false
+        default: ''
+        type: string
+      vendor_img_sha256:
+        description: SHA-256 of its uncompressed vendor.img
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build-kernel-arm64:
@@ -115,3 +132,14 @@ jobs:
           path: out/kernel-dist/
           if-no-files-found: error
           retention-days: 14
+
+  qemu:
+    name: QEMU on the new kernel
+    needs: build-kernel-arm64
+    if: inputs.vendor_artifact_id != ''
+    uses: ./.github/workflows/qemu-phase2a-smoke.yml
+    with:
+      artifact_id: ${{ inputs.vendor_artifact_id }}
+      artifact_digest: ${{ inputs.vendor_artifact_digest }}
+      vendor_img_sha256: ${{ inputs.vendor_img_sha256 }}
+      kernel_artifact: w737-kernel-6.12.107-${{ github.sha }}

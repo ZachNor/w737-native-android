@@ -161,7 +161,8 @@ def test_vendor_workflow_paths():
 
 def test_qemu_can_only_be_called():
     assert set(triggers(QEMU)) == {"workflow_call"}
-    assert all(i["required"] for i in triggers(QEMU)["workflow_call"]["inputs"].values())
+    inputs = triggers(QEMU)["workflow_call"]["inputs"]
+    assert [n for n, i in inputs.items() if not i["required"]] == ["kernel_artifact"]
     uploads = [s["with"]["path"] for s in steps(QEMU) if "upload-artifact" in s.get("uses", "")]
     assert uploads == ["out/qemu-smoke/*.log\nout/qemu-smoke/qemu-result.json\n"]
     assert not [s for s in steps(QEMU) if "download-artifact" in s.get("uses", "")]
