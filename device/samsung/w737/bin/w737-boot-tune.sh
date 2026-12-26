@@ -110,6 +110,16 @@ suspend-test)
 		say "refused: $SECS is not between 10 and 900"
 		exit 1
 	fi
+	# With debug.w737.suspend_level the kernel stops at that stage, waits 5 s and comes back (CONFIG_PM_DEBUG). It must
+	# not be "processors" or "core": s2idle, the only sleep of this machine, never gets there and would really sleep.
+	LEVEL="$(getprop debug.w737.suspend_level)"
+	case "${LEVEL:=none}" in
+	none | freezer | devices | platform) ;;
+	*)
+		say "refused: $LEVEL is not a stage of s2idle"
+		exit 1
+		;;
+	esac
 	if [ -n "$(cat "$RTC")" ]; then
 		say "refused: the RTC alarm is already in use"
 		exit 1
@@ -119,15 +129,32 @@ suspend-test)
 		say "refused: cannot set the RTC alarm"
 		exit 1
 	fi
-	say "suspending for up to $SECS s"
+	echo "$LEVEL" >/sys/power/pm_test
+	case "$(cat /sys/power/pm_test)" in
+	*"[$LEVEL]"*) ;;
+	*)
+		echo 0 >"$RTC"
+		say "refused: cannot set the test level $LEVEL"
+		exit 1
+		;;
+	esac
+	echo 1 >/sys/power/pm_debug_messages
+	# Two lines for every callback of a device: more than the 128 KB of the kernel log hold, so only on request
+	[ "$(getprop debug.w737.suspend_trace)" != 1 ] || echo 1 >/sys/power/pm_print_times
+	say "suspending for up to $SECS s, test level $LEVEL"
 	# The disk must hold the log if the machine does not come back
 	sync
 	# w737_no_deep_suspend stays held: it only stops the automatic suspend, not this request
 	if echo mem >/sys/power/state; then RESULT=ok; else RESULT=failed; fi
 	echo 0 >"$RTC"
-	state "after ($RESULT)"
+	echo none >/sys/power/pm_test
+	echo 0 >/sys/power/pm_print_times
+	echo 0 >/sys/power/pm_debug_messages
+	state "after ($RESULT, test level $LEVEL)"
 	say "last failure: $(cat /sys/power/suspend_stats/last_failed_dev) $(cat /sys/power/suspend_stats/last_failed_step)"
-	dmesg | grep -v 'avc:' | tail -n 200 >>"$LOG"
+	dmesg | grep -v 'avc:' | tail -n 3000 >/mnt/vendor/bootlogs/suspend-last.log
+	chmod 0644 /mnt/vendor/bootlogs/suspend-last.log
+	tail -n 60 /mnt/vendor/bootlogs/suspend-last.log >>"$LOG"
 	chmod 0644 "$LOG"
 	sync
 	;;
