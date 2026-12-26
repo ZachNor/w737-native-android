@@ -52,5 +52,11 @@
   3. **Kênh 3 (Early USB-C Gadget ADB + Wi-Fi ADB cho bản Dev Android):** Ở các bản build dev Phase 1/2 (khóa lại ở Phase 3 `release-keys`), cấu hình sẵn USB gadget `ffs` (`adbd`) chạy từ `init` sớm nhất kèm `ro.adb.secure=0` (hoặc nạp `~/.android/adbkey.pub` cục bộ lúc cài bản dev) và ADB TCP/IP nội bộ để agent tự thu `adb logcat -b all -d`, `adb shell dmesg`, `/data/tombstones` từ PC.
 - **Ranh giới an toàn bắt buộc:** Agent được tự động chạy các lệnh **chỉ-đọc / thu thập chẩn đoán** qua `ssh w737` và `adb`; riêng các lệnh **chia phân vùng, sửa/ghi đè bootloader, ghi sysfs/NVRAM hoặc flash image** LUÔN PHẢI dừng lại xin phép người dùng rõ ràng trước khi chạy.
 
+### 5.1 Quyền thường trực: đọc driver/firmware Windows (người dùng, 2026-12-26; áp dụng cho mọi phiên)
+- Khi cần firmware, file hiệu chuẩn (Wi-Fi, camera, GPS, âm thanh, modem...) hay tài nguyên tham khảo từ Windows, agent được tự lấy, **không cần xin phép lại**:
+  1. Tìm trước trong bản sao trên PC: `C:\Users\ASUS\w737-artifacts\win-driver-backup\` (có `SHA256SUMS`).
+  2. Chưa có thì mount phân vùng Windows từ Debian ở chế độ **CHỈ ĐỌC TUYỆT ĐỐI** (`mount -o ro` hoặc `ntfs-3g -o ro,norecover`, nên đi qua `losetup -r`), chép đúng file cần, rồi umount ngay.
+- Vẫn khóa cứng: KHÔNG ghi/sửa bất cứ gì trên phân vùng Windows (không `ntfsfix`, không `remove_hiberfile`), không đụng partition 1–6 hay GPT, KHÔNG commit blob bản quyền vào repo.
+
 ## 6. Luật giao tiếp TL;DR
 - Ở đầu **MỌI** câu trả lời gửi người dùng, luôn mở đầu bằng mục `### TL;DR` (tối đa 3–4 gạch đầu dòng bằng ngôn ngữ đời thường, dễ hiểu, giải thích gọn vừa đổi/làm cái gì và tại sao) trước khi đi vào chi tiết kỹ thuật.
