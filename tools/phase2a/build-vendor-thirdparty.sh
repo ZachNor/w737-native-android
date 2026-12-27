@@ -332,6 +332,8 @@ printf '=== [components 3/6] Building drm_hwcomposer HWC3 (Android 16 aospless A
 SRC="$WORK_DIR/src-drmhwc"
 OUT="$WORK_DIR/out-drmhwc"
 extract_tar "$SOURCES_DIR/drm-hwcomposer-3fc5c3d4bd.tar.gz" "$SRC"
+patch -d "$SRC" -p1 --forward --fuzz=0 <"$SCRIPT_DIR/patches/drm-hwcomposer-w737-flicker-guard.patch"
+install -m 0644 "$DEV_DIR/hardware/composer/w737_flicker_guard.h" "$SRC/utils/w737_flicker_guard.h"
 mkdir -p "$OUT"
 HOST_UID="$(id -u)"
 HOST_GID="$(id -g)"

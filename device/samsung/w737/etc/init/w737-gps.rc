@@ -12,3 +12,17 @@ service vendor.w737-gps /vendor/bin/hw/w737-gps-probe
 
 on property:vendor.w737.gps_test=1 && property:sys.boot_completed=1
     start vendor.w737-gps
+
+# Puts the lock of the location engine back if the test could not do it. Does nothing if there is nothing to put back.
+service vendor.w737-gps-relock /vendor/bin/hw/w737-gps-probe relock
+    user system
+    group system
+    disabled
+    oneshot
+    seclabel u:r:w737_script:s0
+
+on property:init.svc.vendor.w737-gps=stopped && property:sys.boot_completed=1
+    start vendor.w737-gps-relock
+
+on property:sys.boot_completed=1
+    start vendor.w737-gps-relock

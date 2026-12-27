@@ -5,7 +5,8 @@
 // git, only read over adb.
 //
 // The modem comes with its location engine locked (type 4, all sessions). The lock is taken off for the test and put back
-// at the end.
+// at the end. The old value goes into a file before that, so that "w737-gps-probe relock" can put it back when this program
+// died or the tablet was switched off in the middle (etc/init/w737-gps.rc). Nothing else in the modem is changed.
 #include <android/log.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -29,6 +30,7 @@ namespace {
 constexpr uint32_t kService = 16;
 constexpr int kSeconds = 600;
 constexpr uint32_t kLockNone = 1;
+constexpr const char* kOldLock = "/data/vendor/w737-gps/engine-lock";
 
 std::FILE* file;
 volatile std::sig_atomic_t ended = 0;
@@ -61,6 +63,9 @@ bool wanted() {
 
 class Modem {
 public:
+    ~Modem() {
+        if (fd_ >= 0) ::close(fd_);
+    }
     bool open() {
         fd_ = ::socket(AF_QIPCRTR, SOCK_DGRAM | SOCK_CLOEXEC, 0);
         sockaddr_qrtr me{};
@@ -119,6 +124,45 @@ uint32_t read_lock(Modem& modem) {
     return 0;
 }
 
+bool keep_lock(uint32_t lock) {
+    std::FILE* const f = std::fopen(kOldLock, "we");
+    if (f == nullptr) return false;
+    const bool ok = std::fprintf(f, "%u\n", lock) > 0 && std::fflush(f) == 0 && ::fsync(::fileno(f)) == 0;
+    return std::fclose(f) == 0 && ok;
+}
+
+// Puts the lock back that keep_lock() has written down. True: done, or there was nothing to do.
+bool restore_lock(Modem& modem) {
+    std::FILE* const f = std::fopen(kOldLock, "re");
+    if (f == nullptr) return true;
+    unsigned lock = 0;
+    const bool readable = std::fscanf(f, "%u", &lock) == 1 && lock > kLockNone && lock <= 4;
+    std::fclose(f);
+    if (!readable) lock = 4;  // cut off while it was written: all sessions, as the modem came
+    for (int i = 0; i < 3; ++i) {
+        modem.send(modem.message(0x3A).tlv(0x01, uint32_t{lock}));
+        if (read_lock(modem) == lock) {
+            ::unlink(kOldLock);
+            note("# engine lock is %u again", lock);
+            __android_log_print(ANDROID_LOG_INFO, "w737_gps", "engine lock is %u again", lock);
+            return true;
+        }
+    }
+    note("# engine lock NOT restored");
+    __android_log_print(ANDROID_LOG_ERROR, "w737_gps", "engine lock not restored to %u", lock);
+    return false;
+}
+
+int relock() {
+    if (::access(kOldLock, F_OK) != 0) return 0;
+    for (int i = 0; i < 20; ++i) {  // after a start of the tablet the modem needs a while
+        Modem modem;
+        if (modem.open() && restore_lock(modem)) return 0;
+        ::sleep(3);
+    }
+    return 1;
+}
+
 void dump(const w737::QmiReply& r) {
     std::string text;
     char piece[8];
@@ -135,7 +179,8 @@ void dump(const w737::QmiReply& r) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 2 && std::strcmp(argv[1], "relock") == 0) return relock();
     std::signal(SIGTERM, [](int) { ended = 1; });
     status("start|0");
     ::umask(022);
@@ -158,6 +203,11 @@ int main() {
     }
     const uint32_t lock = read_lock(modem);
     note("# engine lock was %u", lock);
+    if (lock == 0 || (lock > kLockNone && !keep_lock(lock))) {
+        note("# cannot read or keep the lock, not touching it");
+        status("error|cannot read the lock of the modem");
+        return 1;
+    }
     if (lock > kLockNone) modem.send(modem.message(0x3A).tlv(0x01, kLockNone));
     // position, satellites, NMEA, engine state, session state
     modem.send(modem.message(0x21).tlv(0x01, uint64_t{0x1 | 0x2 | 0x4 | 0x80 | 0x100}));
@@ -202,11 +252,7 @@ int main() {
         if (seconds % 10 == 0) std::fflush(file);
     }
     modem.send(modem.message(0x23).tlv(0x01, uint8_t{1}));
-    if (lock > kLockNone) {
-        modem.send(modem.message(0x3A).tlv(0x01, lock));
-        const uint32_t now = read_lock(modem);
-        note("# engine lock is %u again", now);
-    }
+    restore_lock(modem);
     char text[PROP_VALUE_MAX];
     std::snprintf(text, sizeof(text), "done|%d|%d|%d|%.0f", static_cast<int>((now_ms() - begin) / 1000), most_heard, first_fix,
                   static_cast<double>(accuracy));

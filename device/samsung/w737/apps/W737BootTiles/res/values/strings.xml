@@ -24,4 +24,9 @@
     <string name="gps_done_fix">Finished. Satellites heard: %1$d. Position after %2$d s, accurate to %3$d m. The file is saved.</string>
     <string name="gps_done_none">Finished. Satellites heard: %1$d. No position. The file is saved.</string>
     <string name="gps_error">Error: %1$s</string>
+    <string name="flicker">Anti-flicker</string>
+    <string name="flicker_on">On</string>
+    <string name="flicker_off">Off</string>
+    <string name="flicker_floor">Lowest backlight: %1$d %% (step %2$d of %3$d)</string>
+    <string name="flicker_hint">Below this the backlight stays and the picture gets darker instead. To find your value: set the brightness of the tablet low, then lower the floor until it flickers, then go 5 % up.</string>
 </resources>

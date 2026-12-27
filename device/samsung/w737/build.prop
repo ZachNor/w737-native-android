@@ -35,6 +35,11 @@ ro.opengles.version=196610
 
 # Native Android 16 S Pen Stylus UX (paired with Vendor_06cb_Product_5810 & Vendor_2d1f_Product_005d IDCs)
 # The framework of this GSI has config_enableStylusPointerIcon on already, no debug switch is needed.
+# The panel flickers at a low backlight: below this percentage of its 400 steps the picture gets darker instead (colour
+# matrix of the display controller, hardware/composer/w737_flicker_guard.h). App "Anti-flicker", tile of the same name.
+persist.vendor.w737.anti_flicker=1
+persist.vendor.w737.flicker_floor=60
+
 # Side button of the pen: 1 = erases while it is held, 0 = as the app wants. Quick settings tile "Pen button".
 persist.vendor.w737.pen_eraser=1
 

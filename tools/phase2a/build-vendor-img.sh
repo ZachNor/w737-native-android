@@ -60,6 +60,8 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sa
 	"$DEV_DIR/hardware/input/w737_pen_eraser_test.cpp" -o "$WORK/host-pen-eraser-test"
 g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
 	"$DEV_DIR/hardware/gnss/w737_gps_test.cpp" -o "$WORK/host-gps-test"
+g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+	"$DEV_DIR/hardware/composer/w737_flicker_guard_test.cpp" -o "$WORK/host-flicker-guard-test"
 # The AOSP Codec2 headers need Clang. They take addresses of members of null objects, which null and object-size report.
 HOST_CLANG="$(command -v clang++-18 || command -v clang++ || true)"
 [ -n "$HOST_CLANG" ] || die "clang++ not found (needed for the Codec2 host test)"
@@ -89,6 +91,7 @@ done
 "$WORK/host-double-tap-test"
 "$WORK/host-pen-eraser-test"
 "$WORK/host-gps-test"
+"$WORK/host-flicker-guard-test"
 "$WORK/host-wifi-test"
 "$WORK/host-sleep-test"
 "$WORK/host-bluetooth-test-address" 5

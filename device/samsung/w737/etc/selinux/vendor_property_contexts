@@ -3,5 +3,7 @@ vendor.w737.                u:object_r:w737_prop:s0
 persist.vendor.w737.        u:object_r:w737_prop:s0
 vendor.w737.boot_choice     u:object_r:w737_boot_prop:s0 exact string
 vendor.w737.gps_test        u:object_r:w737_switch_prop:s0 exact string
+persist.vendor.w737.anti_flicker   u:object_r:w737_switch_prop:s0 exact string
+persist.vendor.w737.flicker_floor  u:object_r:w737_switch_prop:s0 exact string
 persist.vendor.w737.pen_eraser  u:object_r:w737_switch_prop:s0 exact string
 persist.vendor.w737.autosleep   u:object_r:w737_switch_prop:s0 exact string

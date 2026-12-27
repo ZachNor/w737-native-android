@@ -22,4 +22,9 @@
     <string name="gps_done_fix">Xong. Nghe được %1$d vệ tinh. Có vị trí sau %2$d giây, sai số %3$d m. Đã lưu file.</string>
     <string name="gps_done_none">Xong. Nghe được %1$d vệ tinh. Không có vị trí. Đã lưu file.</string>
     <string name="gps_error">Lỗi: %1$s</string>
+    <string name="flicker">Chống nháy</string>
+    <string name="flicker_on">Bật</string>
+    <string name="flicker_off">Tắt</string>
+    <string name="flicker_floor">Đèn nền thấp nhất: %1$d %% (mức %2$d trên %3$d)</string>
+    <string name="flicker_hint">Dưới mức này đèn nền giữ nguyên, hình tự tối đi. Cách dò: kéo độ sáng máy xuống thấp, hạ dần sàn tới khi thấy nháy, rồi nâng lên lại 5 %.</string>
 </resources>
