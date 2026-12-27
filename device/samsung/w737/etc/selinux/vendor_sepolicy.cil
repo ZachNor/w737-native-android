@@ -330,6 +330,8 @@
 (allow priv_app w737_boot_prop (property_service (set)))
 (allow shell w737_boot_prop (property_service (set)))
 (allow shell w737_prop (property_service (set)))
+; For the diagnosis over adb
+(allow shell kernel (system (syslog_read)))
 (allow vendor_init w737_prop (property_service (set)))
 (allow w737_sleep property_socket (sock_file (write)))
 (allow w737_sleep init (unix_stream_socket (connectto)))
@@ -478,6 +480,8 @@
 (allow w737_composer gpu_device (dir (read getattr open search)))
 (allow w737_composer w737_allocator (binder (call transfer)))
 (allow w737_allocator gpu_device (chr_file (ioctl read write getattr map open)))
+; They map picture buffers of the allocator
+(typeattributeset hal_graphics_allocator_client (w737_codec2 w737_camera w737_composer))
 (allow w737_codec2 video_device (chr_file (ioctl read write getattr map open)))
 (allow w737_camera video_device (chr_file (ioctl read write getattr map open lock)))
 (allow w737_camera device (dir (read getattr open search)))

@@ -35,3 +35,11 @@
 - **Chưa ổn:** lấy nét hơi lâu.
 - **Đang thử:** nút Windows, tắt rồi bật.
 - **Đã build, chưa nạp:** 0df7eb0 (chỉnh màu).
+
+## Đêm 27 rạng 28/12 (tự chạy, im lặng hoàn toàn)
+- **Đạt: camera sau hết bị cắt khung.** Xem trước, ảnh và video cùng một góc nhìn đầy đủ. Vẫn 30 khung/giây, CPU khoảng 55°C (bản cũ 85°C sau 22 giây). Không cần dùng GPU.
+- **Đạt: lấy nét nhanh hơn.** Từ mở app tới nét khoảng 1,4 giây (trước 2,0 giây), giới hạn an toàn của mô-tơ giữ nguyên.
+- **Đạt: ảnh 16:9 dùng hết bề ngang cảm biến**, 3264x1836 thay vì 1920x1080.
+- **Giữ: chỉnh màu mới.** Màu đậm và thật hơn; đổi lại nhiễu tăng chút và góc ảnh hơi ám nhẹ khi phòng tối. Số liệu là ước lượng, chưa có bảng màu để đo.
+- **Mic tai nghe Bluetooth: đã viết, chưa thử, đang tắt.** Cần tai nghe của bạn.
+- **USB-C xuất hình, GPS, LTE: có kế hoạch** ở `docs/PLAN-USBC-GPS-LTE.md`.
