@@ -207,7 +207,10 @@ private:
                 if (config_.sco && type == PacketType::kEvent) config_.sco->on_event(packet);
                 if (std::vector<uint8_t> reply;
                     config_.sco && type == PacketType::kSco && config_.sco->on_packet(packet, &reply)) {
+                    const Clock::time_point begin = Clock::now();
                     send_now(PacketType::kSco, reply);
+                    config_.sco->on_sent(
+                            std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - begin).count());
                     continue;
                 }
                 client_->packet_received(type, packet);

@@ -91,6 +91,20 @@ static void test_call() {
     tap.on_event({0x05, 4, 0, 0x81, 0x01, 0x13});
     CHECK(tap.rate() == 0 && rates == (std::vector<int>{16000, 0}));
     tap.on_event({0x2C});  // damaged
+
+    // The numbers of a call and the kept sound
+    ScoNumbers numbers;
+    int16_t last = 0;
+    const int16_t loud[5] = {32767, -32768, 32767, 0, 100};
+    numbers.sound(loud, 5, &last);
+    CHECK(numbers.top == 3 && numbers.jumps == 2 && numbers.peak == 32768 && last == 100);
+    std::vector<int16_t> kept;
+    tap.keep([&](const std::vector<int16_t>& s) { kept = s; });
+    tap.on_event(opened(0x181));
+    tap.on_packet({0x81, 0x11, 4, 1, 0, 2, 0}, &reply);
+    tap.on_sent(5000);
+    tap.on_event({0x05, 4, 0, 0x81, 0x01, 0x13});
+    CHECK(kept == (std::vector<int16_t>{1, 2}));
     CHECK(!tap.on_packet({}, &reply));
 }
 

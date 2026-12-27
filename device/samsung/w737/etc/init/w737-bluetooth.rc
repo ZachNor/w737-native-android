@@ -22,6 +22,10 @@ on post-fs-data
 on property:ro.persistent_properties.ready=true && property:persist.vendor.w737.bt_call=1
     setprop bluetooth.profile.hfp.ag.enabled true
 
+# persist.vendor.w737.bt_call_keep=1 keeps the sound of the last call at two places in here (tests only)
+on post-fs-data
+    mkdir /data/vendor/w737-sco 0777 bluetooth bluetooth
+
 service vendor.w737-bluetooth /vendor/bin/hw/android.hardware.bluetooth-service.w737
     interface aidl android.hardware.bluetooth.IBluetoothHci/default
     class hal

@@ -798,7 +798,8 @@ public:
         // Calls through a Bluetooth headset: a test, off by default (common/w737_sco.h)
         char value[PROP_VALUE_MAX] = {};
         if (__system_property_get("persist.vendor.w737.bt_call", value) > 0 && value[0] == '1') {
-            sco_ = std::make_shared<w737::ScoRoute>(w737::log_audio);
+            const bool keep = __system_property_get("persist.vendor.w737.bt_call_keep", value) > 0 && value[0] == '1';
+            sco_ = std::make_shared<w737::ScoRoute>(w737::log_audio, keep);
         }
         initTopology();
     }

@@ -107,7 +107,7 @@ private:
 class ScoClient {
 public:
     using Log = std::function<void(const std::string&)>;
-    explicit ScoClient(Log log) : log_(std::move(log)) {}
+    explicit ScoClient(Log log, bool keep = false) : log_(std::move(log)), keep_(keep) {}
     ~ScoClient() {
         users_ = 1;
         release();
@@ -139,7 +139,7 @@ public:
         std::vector<int16_t> low;
         down_->down(stereo, frames, &low);
         const auto message = sco_message(kScoData, low.data(), low.size() * 2);
-        static_cast<void>(::send(fd_, message.data(), message.size(), MSG_DONTWAIT | MSG_NOSIGNAL));
+        refused_ += ::send(fd_, message.data(), message.size(), MSG_DONTWAIT | MSG_NOSIGNAL) < 0;
     }
 
     // 48 kHz stereo from the headset: always `frames`, filled with silence. Takes about as long as the sound lasts.
@@ -151,9 +151,17 @@ public:
             arrived_.wait_for(lock, std::chrono::milliseconds(5));
         }
         const size_t n = std::min(heard_.size(), frames * 2);
+        reads_ += 1;
+        if (n < frames * 2) {
+            short_reads_ += 1;
+            missing_ += static_cast<int64_t>(frames - n / 2);
+        }
         std::copy_n(heard_.begin(), n, stereo);
         std::fill(stereo + n, stereo + frames * 2, int16_t{0});
         heard_.erase(heard_.begin(), heard_.begin() + static_cast<std::ptrdiff_t>(n));
+        if (keep_ && kept_.size() < kKeep) {
+            for (size_t i = 0; i < frames; ++i) kept_.push_back(stereo[2 * i]);
+        }
     }
 
 private:
@@ -197,13 +205,24 @@ private:
                 up_->up(low.data(), low.size(), &high);
                 heard_.insert(heard_.end(), high.begin(), high.end());
                 constexpr size_t kLimit = 48000 * 2 * 120 / 1000;  // 120 ms: old sound is dropped, the delay stays
-                if (heard_.size() > kLimit) heard_.erase(heard_.begin(), heard_.end() - kLimit);
+                if (heard_.size() > kLimit) {
+                    dropped_ += static_cast<int64_t>(heard_.size() - kLimit) / 2;
+                    heard_.erase(heard_.begin(), heard_.end() - kLimit);
+                }
                 arrived_.notify_all();
             }
         }
     }
     void set_rate(int hz) {  // with mu_
         if (hz == rate_) return;
+        if (rate_ != 0) {
+            log_("headset call: " + std::to_string(reads_) + " reads, " + std::to_string(short_reads_) + " short by " +
+                 std::to_string(missing_) + " frames, " + std::to_string(dropped_) + " frames dropped, " +
+                 std::to_string(refused_) + " messages to the headset refused");
+            if (keep_ && !kept_.empty()) sco_save("/data/vendor/w737-sco/2-48k.pcm", kept_);
+        }
+        reads_ = short_reads_ = missing_ = dropped_ = refused_ = 0;
+        kept_.clear();
         rate_ = hz;
         heard_.clear();
         if (hz != 0) {
@@ -214,6 +233,8 @@ private:
     }
 
     const Log log_;
+    const bool keep_;
+    static constexpr size_t kKeep = 48000 * 90;
     std::mutex control_;
     int users_{0};
     std::thread thread_;
@@ -226,6 +247,8 @@ private:
     int rate_{0};
     std::deque<int16_t> heard_;
     std::unique_ptr<RateStep> down_, up_;
+    int64_t reads_{0}, short_reads_{0}, missing_{0}, dropped_{0}, refused_{0};
+    std::vector<int16_t> kept_;
 };
 
 }  // namespace w737

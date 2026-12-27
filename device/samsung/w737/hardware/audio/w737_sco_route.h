@@ -14,7 +14,7 @@
 namespace w737 {
 
 struct ScoRoute {
-    explicit ScoRoute(ScoClient::Log log) : client(std::move(log)) {}
+    ScoRoute(ScoClient::Log log, bool keep) : client(std::move(log), keep) {}
     std::atomic<bool> output{false}, input{false};  // the headset is the sink or the source of a patch
     ScoClient client;
 };
