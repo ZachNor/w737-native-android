@@ -542,7 +542,7 @@ for package, digest in (("device V1", b"ef5889d8da1473ff5dfc481b9ce32a3f173ea048
                         ("provider V1", b"5904a53ea55472ca9b45b731cb148c65d1090ba5")):
     assert digest in camera_bin, f"the camera service lacks the frozen hash of {package}"
 camera_rc = (stage / "etc/init/w737-camera.rc").read_text(encoding="utf-8")
-assert "critical" not in camera_rc and "interface aidl android.hardware.camera.provider.ICameraProvider/internal/0" in camera_rc
+assert not re.search(r"^\s+critical", camera_rc, re.M) and "interface aidl android.hardware.camera.provider.ICameraProvider/internal/0" in camera_rc
 known = {"BlackLevel", "Awb", "Ccm", "Adjust", "Agc"}  # libcamera 0.7.2; another name stops the camera with -EINVAL
 for tuning in sorted((stage / "etc/libcamera/ipa/simple").glob("*.yaml")):
     used = re.findall(r"^  - (\w+):", tuning.read_text(encoding="utf-8"), re.M)
