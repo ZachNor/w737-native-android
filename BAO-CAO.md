@@ -1,4 +1,4 @@
-**Tablet đang ở bản nào:** vendor 95ffc7b. Dùng được ngay: có. Mọi thứ tối nay đều nằm trong bản này và đã qua hồi quy.
+**Tablet đang ở bản nào:** vendor 8df65d4. Dùng được ngay: có. Mọi thứ tối nay đều nằm trong bản này và đã qua hồi quy.
 
 # Báo cáo (mới nhất ở dưới)
 
@@ -73,7 +73,6 @@
 ## Đêm 27 rạng 28/12, đợt hai (từ 22:17)
 
 ### Đã đạt
-- **Xuất hình qua cổng 2 (DisplayPort).** Hub và màn hình PC lên 2560x1440, 60 Hz. Android hỏi "Mirror to external display?", bấm Mirror là có hình. Đang là kernel thử, **chờ bạn duyệt mới cài hẳn**.
 - **Chấm khi bút lơ lửng.** Chấm nhỏ viền trắng ở đầu bút; ngón tay không hiện gì.
 - **Nút bút = tẩy.** Giữ nút là tẩy, đã xóa được nét trong Markup. Bật sẵn; tắt bằng ô "Pen button" trong cài đặt nhanh.
 - **Mic tai nghe, chiều phát.** Giả lập 10 phút, 12 kiểu, không thủng tiếng; cách cũ thủng ở cùng bài. Còn chờ bạn thử tai nghe thật.
@@ -86,6 +85,12 @@
 ### Tìm ra nguyên nhân
 - **Pin:** cắm sạc mà vẫn xả là do máy dừng sạc ở 96 % và chờ tụt xuống 94 %. Số nhảy 93 lên 100 là do chip đo pin tự báo đầy.
 - **Camera phải thử lại trên kernel thử:** DisplayPort làm số bus đổi, quyền ghi sai chỗ. Đã sửa, 0 lỗi trong 10 lần.
+
+### Chưa được
+- **Xuất hình qua cổng 2 (DisplayPort): CHƯA ra hình.** Màn ngoài báo No Signal ở 1440p, 1080p, 720p và 640x480, cả hai chiều cắm. Báo cáo "đạt" trước đó của tôi là sai, vì chỉ dựa vào EDID và trạng thái của Android.
+  - Đã tốt: hub nhận chế độ DP, đọc được EDID, đường truyền khóa đủ 2 làn, hub báo đã đồng bộ, cả hai chiều.
+  - Đã sửa một lỗi thật (wide bus của chip đời mới) nhưng vẫn chưa có hình.
+  - Bước kế: tối thứ Hai gỡ lỗi từ Debian, và bạn thử Windows với đúng hub, dây, màn này.
 
 ### Bỏ hoặc chưa làm
 - **Nới /data: bỏ.** Đã ở mức tối đa 11,25 GB từ 26/12.

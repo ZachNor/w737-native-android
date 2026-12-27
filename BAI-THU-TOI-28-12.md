@@ -25,9 +25,9 @@ Không phải gõ lệnh nào. Nhắn "bắt đầu", tôi bật ghi rồi dẫn
 2. Đổi trước sau 5 lần.
 3. Cầm dọc rồi chụp: **ảnh có đúng chiều không?**
 
-## 5. Màn ngoài, 3 phút (nếu bạn duyệt cài kernel mới)
-1. Cắm hub vào cổng 2, bấm **Mirror display**: có hình không, có giật không?
-2. Rút ra, lật đầu, cắm lại.
+## 5. Màn ngoài, 10 phút
+1. Mở **Windows** trên tablet với đúng hub, dây và màn này, 2 phút: **có hình không, độ phân giải bao nhiêu?**
+2. Sau đó tôi gỡ lỗi từ Debian, bạn chỉ nhìn màn và trả lời có hình hay không.
 
 ## 6. GPS, 10 phút ngoài trời, không cần Wi-Fi
 1. Mở ứng dụng **GPS test**, bấm **Start**, đặt máy nằm yên chỗ thoáng, thấy trời.
