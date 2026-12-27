@@ -41,3 +41,5 @@ layer-c/0216-arm64-dts-qcom-w737-add-v2-dp-dts.patch
 layer-c/0217-drm-bridge-w737-send-the-first-brightness-early.patch
 layer-c/0218-drm-bridge-ti-sn65dsi86-w737-restart-a-failed-panel.patch
 layer-c/0219-drm-msm-dpu-w737-dither-to-8-bits.patch
+layer-c/0220-drm-msm-dp-no-wide-bus-on-sdm845.patch
+layer-c/0221-drm-msm-dp-w737-log-the-link.patch

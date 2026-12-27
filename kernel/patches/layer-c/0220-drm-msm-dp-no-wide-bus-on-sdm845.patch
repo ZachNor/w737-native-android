@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/msm/dp: no wide bus on SDM845
+
+"qcom,sdm845-dp" used the description of SC7180, which switches the wide bus on:
+two pixels per clock between the DPU and the DP controller. The DPU of SDM845 is
+4.0 and cannot do that, it came with 5.0. Link training and EDID were fine, but
+the screen said "no signal" at 1440p, 1080p and 720p.
+
+Give SDM845 a description of its own, as newer kernels do.
+
+Origin: w737-v2-layer-c (own code, same change as msm_dp_desc_sdm845 in Linux 6.16)
+---
+ drivers/gpu/drm/msm/dp/dp_display.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index b64e553..d03d79d 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -118,6 +118,12 @@ struct msm_dp_desc {
+ 	bool wide_bus_supported;
+ };
+ 
++/* The DPU of SDM845 (4.0) has no wide bus, unlike the ones of all others here (5.0 and newer) */
++static const struct msm_dp_desc sdm845_dp_descs[] = {
++	{ .io_start = 0x0ae90000, .id = MSM_DP_CONTROLLER_0 },
++	{}
++};
++
+ static const struct msm_dp_desc sc7180_dp_descs[] = {
+ 	{ .io_start = 0x0ae90000, .id = MSM_DP_CONTROLLER_0, .wide_bus_supported = true },
+ 	{}
+@@ -169,7 +175,7 @@ static const struct of_device_id dp_dt_match[] = {
+ 	{ .compatible = "qcom,sc8180x-edp", .data = &sc8180x_dp_descs },
+ 	{ .compatible = "qcom,sc8280xp-dp", .data = &sc8280xp_dp_descs },
+ 	{ .compatible = "qcom,sc8280xp-edp", .data = &sc8280xp_dp_descs },
+-	{ .compatible = "qcom,sdm845-dp", .data = &sc7180_dp_descs },
++	{ .compatible = "qcom,sdm845-dp", .data = &sdm845_dp_descs },
+ 	{ .compatible = "qcom,sm8350-dp", .data = &sc7180_dp_descs },
+ 	{ .compatible = "qcom,sm8650-dp", .data = &sm8650_dp_descs },
+ 	{ .compatible = "qcom,x1e80100-dp", .data = &x1e80100_dp_descs },
+-- 
+2.56.1.windows.1
+
