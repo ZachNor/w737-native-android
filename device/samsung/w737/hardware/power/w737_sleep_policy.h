@@ -144,14 +144,16 @@ private:
     int64_t check_until_ = 0;
 };
 
-// Automatic deep sleep for a limited time, for tests. The text is the property debug.w737.autosleep_s: 60 to 1800 s.
+// Automatic deep sleep for a limited time, for tests. The text is the property debug.w737.autosleep_s: 60 to 7200 s.
 class TestWindow {
 public:
+    static constexpr long kMaxSeconds = 7200;
+
     TestWindow(const std::string& seconds, int64_t now_ms) {
         const bool digits = !seconds.empty() && seconds.size() <= 4 &&
                             seconds.find_first_not_of("0123456789") == std::string::npos;
         const long value = digits ? std::strtol(seconds.c_str(), nullptr, 10) : 0;
-        if (value >= 60 && value <= 1800) end_ms_ = now_ms + value * 1000;
+        if (value >= 60 && value <= kMaxSeconds) end_ms_ = now_ms + value * 1000;
     }
     bool active() const { return end_ms_ >= 0; }
     bool over(int64_t now_ms) const { return active() && now_ms >= end_ms_; }

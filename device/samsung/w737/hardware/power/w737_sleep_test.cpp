@@ -346,11 +346,11 @@ void test_power() {
 
 void test_window() {
     using w737::TestWindow;
-    for (const char* text : {"", "0", "1", "59", "1801", "99999", "-60", "+60", " 60", "60 ", "6e1", "x"}) {
+    for (const char* text : {"", "0", "1", "59", "7201", "99999", "-60", "+60", " 60", "60 ", "6e1", "x"}) {
         const TestWindow w(text, 1'000);
         check(!w.active() && !w.over(INT64_MAX) && w.limit(-1) == -1 && w.limit(77) == 77, "no test without a valid time");
     }
-    check(TestWindow("60", 0).active() && TestWindow("1800", 0).active(), "both ends of the range");
+    check(TestWindow("60", 0).active() && TestWindow("7200", 0).active(), "both ends of the range");
     const TestWindow w("180", 5'000);
     check(!w.over(184'999) && w.over(185'000), "over after 180 s");
     check(w.limit(-1) == 185'000, "always an alarm at the end");

@@ -553,6 +553,9 @@ assert "interface aidl android.hardware.wifi.supplicant.ISupplicant/default" in 
 ).read_text(encoding="utf-8"), "init.w737.rc must register the wpa_supplicant AIDL interface"
 for wconf in ("wpa_supplicant.conf", "wpa_supplicant_overlay.conf"):
     assert (stage / "etc/wifi" / wconf).is_file(), f"Missing /vendor/etc/wifi/{wconf}"
+assert "wowlan_triggers=disconnect magic_pkt" in (
+    stage / "etc/wifi/wpa_supplicant_overlay.conf"
+).read_text(encoding="utf-8").splitlines(), "without WoWLAN the kernel leaves the network before every deep sleep"
 print("  [WIFI OK] wpa_supplicant ISupplicant V4 binary, configs, init service and VINTF entry agree")
 
 hapd = [

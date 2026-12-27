@@ -219,7 +219,7 @@ autosleep-test)
 	case "$SECS" in
 	'' | *[!0-9]* | ?????*) exit 0 ;;
 	esac
-	if [ "$SECS" -lt 60 ] || [ "$SECS" -gt 1800 ]; then exit 0; fi
+	if [ "$SECS" -lt 60 ] || [ "$SECS" -gt 7200 ]; then exit 0; fi
 	LOG=/mnt/vendor/bootlogs/autosleep-test.log
 	RTC=/sys/class/rtc/rtc0/wakealarm
 	say() {
@@ -249,25 +249,46 @@ autosleep-test)
 		setprop debug.w737.autosleep_s 0
 		exit 1
 	fi
-	# A traced suspend takes much longer. The alarm must not end it half way.
-	NET=60
-	[ "$TRACE" = 0 ] || NET=120
-	say "start, $SECS s, test level $LEVEL, trace $TRACE, $(stats)"
+	# The net: an RTC alarm that does not depend on the alarm of the service. The service wakes the machine every
+	# debug.w737.sleep_check_s (20 to 300 s), so the net is a little longer and only fires if that alarm fails. A traced
+	# suspend takes much longer: the net must not end it half way.
+	CHECK="$(getprop debug.w737.sleep_check_s)"
+	case "$CHECK" in
+	'' | *[!0-9]* | ????*) CHECK=300 ;;
+	esac
+	if [ "$CHECK" -lt 20 ] || [ "$CHECK" -gt 300 ]; then CHECK=300; fi
+	NET=$((CHECK + 30))
+	[ "$NET" -ge 60 ] || NET=60
+	if [ "$TRACE" = 1 ] && [ "$NET" -lt 120 ]; then NET=120; fi
+	/vendor/bin/hw/w737-sleep-service net "$NET" &
+	NET_PID=$!
+	sleep 1
+	if ! kill -0 "$NET_PID" || [ -z "$(cat "$RTC")" ]; then
+		trace_off
+		say "refused: the RTC net is not there"
+		setprop debug.w737.autosleep_s 0
+		echo none >/sys/power/pm_test
+		exit 1
+	fi
+	say "start, $SECS s, test level $LEVEL, trace $TRACE, net $NET s, $(stats)"
+	LAST=""
 	while [ "$(uptime_s)" -lt "$END" ] && [ "$(getprop debug.w737.autosleep_s)" = "$SECS" ]; do
-		# The net: an alarm that does not depend on the service. "+=" moves it without a moment without one.
-		AT="$(cat "$RTC")"
-		if [ -z "$AT" ]; then
-			echo "+$NET" >"$RTC"
-		else
-			LEFT=$((AT - $(cat /sys/class/rtc/rtc0/since_epoch)))
-			[ "$LEFT" -ge $((NET - 10)) ] || echo "+=$((NET - LEFT))" >"$RTC"
+		NOW="$(stats)"
+		if [ "$NOW" != "$LAST" ]; then
+			LAST="$NOW"
+			say "$NOW, net in $(($(cat "$RTC") - $(cat /sys/class/rtc/rtc0/since_epoch))) s"
+			sync
 		fi
-		say "$(stats)"
-		sync
+		if ! kill -0 "$NET_PID"; then
+			say "the RTC net has gone"
+			break
+		fi
 		sleep 5
 	done
 	echo w737_no_deep_suspend >/sys/power/wake_lock
 	setprop debug.w737.autosleep_s 0
+	kill "$NET_PID"
+	wait "$NET_PID"
 	echo none >/sys/power/pm_test
 	echo 0 >"$RTC"
 	trace_off

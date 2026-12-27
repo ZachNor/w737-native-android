@@ -51,13 +51,14 @@
   2. **Kênh 2 (GRUB One-Shot Fallback khi test Kernel/Android):** Ở Phase 1 & 2, GRUB trên `W737A_EFI` luôn giữ Debian/Linux cứu hộ (có sẵn Wi-Fi + `sshd`) làm entry mặc định (`default=0`), và chỉ dùng one-shot `next_entry` trên `grubenv` 1024B FAT32 (sau khi đã kiểm chứng `save_env`) để boot thử kernel/Android mới đúng 1 lần. Nếu bản test panic/treo màn hình, người dùng chỉ cần giữ nút nguồn reboot lại là máy tự vào Linux cứu hộ để agent tự SSH vào đọc `/sys/fs/pstore/*`.
   3. **Kênh 3 (Early USB-C Gadget ADB + Wi-Fi ADB cho bản Dev Android):** Ở các bản build dev Phase 1/2 (khóa lại ở Phase 3 `release-keys`), cấu hình sẵn USB gadget `ffs` (`adbd`) chạy từ `init` sớm nhất kèm `ro.adb.secure=0` (hoặc nạp `~/.android/adbkey.pub` cục bộ lúc cài bản dev) và ADB TCP/IP nội bộ để agent tự thu `adb logcat -b all -d`, `adb shell dmesg`, `/data/tombstones` từ PC.
 - **Ranh giới an toàn bắt buộc:** Agent được tự động chạy các lệnh **chỉ-đọc / thu thập chẩn đoán** qua `ssh w737` và `adb`; riêng các lệnh **chia phân vùng, sửa/ghi đè bootloader, ghi sysfs/NVRAM hoặc flash image** LUÔN PHẢI dừng lại xin phép người dùng rõ ràng trước khi chạy.
+- **Phân vùng (người dùng, 2026-12-27):** cấm format, resize hay ghi thô phân vùng 1–6 và GPT. Ngoại lệ: file trong `/w737-android/` trên ESP, chỉ khi người dùng duyệt. Ghi file thường trong Debian thì được. Vòng vendor-only trong `CLAUDE.md` được tự flash phân vùng 7, reboot và boot một lần.
 
 ### 5.1 Quyền thường trực: đọc driver/firmware Windows (người dùng, 2026-12-26; áp dụng cho mọi phiên)
 - Khi cần firmware, file hiệu chuẩn (Wi-Fi, camera, GPS, âm thanh, modem...) hay tài nguyên tham khảo từ Windows, agent được tự lấy, **không cần xin phép lại**:
   1. Tìm trước trong bản sao trên PC: `C:\Users\ASUS\w737-artifacts\win-driver-backup\` (có `SHA256SUMS`).
   2. Nguồn chính: repo GitHub `https://github.com/ljhholer/Samsung-Galaxy-Book-2-Hardware-Drivers`; chỉ tải file/thư mục cần về thư mục trên, bằng Bash (`git clone --depth 1`, sparse-checkout hoặc `curl`). KHÔNG dùng công cụ `add_repo` (nó đòi quyền push).
   3. Dự phòng, CHỈ KHI file không có, không lấy được hoặc không khớp SM-W737PZ ở nguồn trên: mount phân vùng Windows từ Debian ở chế độ **CHỈ ĐỌC TUYỆT ĐỐI** (`mount -o ro` hoặc `ntfs-3g -o ro,norecover`, đi qua `losetup -r`), chép đúng file cần, rồi umount ngay. Không sao lưu toàn bộ DriverStore.
-- Vẫn khóa cứng: KHÔNG ghi/sửa bất cứ gì trên phân vùng Windows (không `ntfsfix`, không `remove_hiberfile`), không đụng partition 1–6 hay GPT, KHÔNG commit blob bản quyền vào repo.
+- Vẫn khóa cứng: KHÔNG ghi/sửa bất cứ gì trên phân vùng Windows (không `ntfsfix`, không `remove_hiberfile`), không format, resize hay ghi thô partition 1–6 hay GPT, KHÔNG commit blob bản quyền vào repo.
 
 ### 5.2 Giữ màn hình sáng khi debug trên Android (người dùng, 2026-12-26; áp dụng cho mọi phiên)
 - Trừ khi đang chủ đích test sleep / deep sleep / B2: suốt đợt debug giữ màn hình luôn bật và không để hạ xuống mức sáng thấp.

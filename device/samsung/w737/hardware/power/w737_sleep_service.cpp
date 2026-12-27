@@ -2,16 +2,20 @@
 // Holds the kernel wake lock w737_no_deep_suspend and lets go of it when w737_sleep_policy.h allows deep sleep. Android
 // then suspends by itself as soon as nobody else holds a wake lock (music, downloads, alarms do). init takes the same
 // lock at boot, so without this service the tablet never sleeps deeply. It does nothing unless
-// persist.vendor.w737.autosleep is 1. For tests, debug.w737.autosleep_s = 60 to 1800 allows it for so many seconds; that
+// persist.vendor.w737.autosleep is 1. For tests, debug.w737.autosleep_s = 60 to 7200 allows it for so many seconds; that
 // property does not survive a reboot.
 //
 // The light HAL writes bl_power, which inotify reports; chargers come as uevents of the kernel. The timer also runs, and
 // wakes the machine, during deep sleep. Log: logcat -s w737_sleep
+//
+// "w737-sleep-service net <seconds>", as root, is the safety net of the test: an RTC alarm of its own, so many seconds
+// ahead, set again after every wake. The kernel tells about a wake as a jump of the real time clock.
 #include <android/log.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/epoll.h>
 #include <sys/inotify.h>
+#include <sys/prctl.h>
 #include <sys/system_properties.h>
 #include <sys/timerfd.h>
 #include <time.h>
@@ -112,9 +116,45 @@ bool drain(int fd) {
     return any;
 }
 
+bool set_rtc_alarm(const std::string& seconds) {
+    // The driver takes a new alarm only when there is none. The machine cannot sleep in between, see run_net()
+    for (const std::string& text : {std::string("0"), "+" + seconds}) {
+        const int fd = open("/sys/class/rtc/rtc0/wakealarm", O_WRONLY | O_CLOEXEC);
+        const bool ok = fd >= 0 && write(fd, text.c_str(), text.size()) == static_cast<ssize_t>(text.size());
+        if (!ok) LOG(ERROR, "net: wakealarm %s: %s", text.c_str(), strerror(errno));
+        if (fd >= 0) close(fd);
+        if (!ok) return false;
+    }
+    return true;
+}
+
+int run_net(const char* text) {
+    const long seconds = strtol(text, nullptr, 10);
+    if (seconds < 60 || seconds > 600) return 2;
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
+    const int clock = timerfd_create(CLOCK_REALTIME, TFD_CLOEXEC | TFD_NONBLOCK);
+    const int epoll = epoll_create1(EPOLL_CLOEXEC);
+    itimerspec never{};
+    never.it_value.tv_sec = 0x7fffffff;
+    if (clock < 0 || epoll < 0 ||
+        timerfd_settime(clock, TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET, &never, nullptr) != 0 || !watch(epoll, clock)) {
+        LOG(ERROR, "net: %s", strerror(errno));
+        return 1;
+    }
+    for (;;) {
+        if (!set_rtc_alarm(std::to_string(seconds))) return 1;
+        // EPOLLWAKEUP (watch) keeps the machine awake from the jump of the clock until we wait here again
+        epoll_event event{};
+        if (epoll_wait(epoll, &event, 1, -1) < 0 && errno != EINTR) return 1;
+        uint64_t ticks = 0;
+        if (read(clock, &ticks, sizeof(ticks)) < 0 && errno != ECANCELED && errno != EAGAIN) return 1;
+    }
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 3 && strcmp(argv[1], "net") == 0) return run_net(argv[2]);
     if (!stay_awake()) return 1;
     const w737::TestWindow test(property("debug.w737.autosleep_s"), now_ms());
     if (!test.active() && property("persist.vendor.w737.autosleep") != "1") {

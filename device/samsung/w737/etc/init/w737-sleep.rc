@@ -13,10 +13,10 @@ service vendor.w737-sleep /vendor/bin/hw/w737-sleep-service
 on property:persist.vendor.w737.autosleep=* && property:sys.boot_completed=1
     restart vendor.w737-sleep
 
-# The automatic sleep for a test: setprop debug.w737.autosleep_s 180 (60 to 1800). Gone after a reboot. It ends by itself
+# The automatic sleep for a test: setprop debug.w737.autosleep_s 180 (60 to 7200). Gone after a reboot. It ends by itself
 # in two ways: the service has an alarm at the end, and the script below takes the wake lock and clears the property.
-# The script also keeps an RTC alarm of its own at most 60 s ahead (120 s with the trace). Log:
-# /mnt/vendor/bootlogs/autosleep-test.log
+# The script also keeps an RTC alarm of its own, 30 s after the next one of the service (at least 60 s, with the trace
+# 120 s), and sets it again after every wake. Log: /mnt/vendor/bootlogs/autosleep-test.log
 # With debug.w737.suspend_level set before (see init.w737.rc) the kernel does not sleep but comes back after 5 s.
 # With debug.w737.suspend_trace 1 set before, ramoops keeps the name of every device: for a hang.
 service vendor.w737-autosleep-test /vendor/bin/w737-boot-tune.sh autosleep-test
