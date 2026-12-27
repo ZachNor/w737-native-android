@@ -311,19 +311,23 @@
 (typeattributeset property_type (w737_boot_prop))
 (typeattributeset vendor_property_type (w737_boot_prop))
 
-; The app with the tiles "Windows" and "Debian": an ordinary app that may set one property
-(type w737_tiles_app)
-(roletype r w737_tiles_app)
-(typeattributeset domain (w737_tiles_app))
-(typeattributeset appdomain (w737_tiles_app))
-(typeattributeset untrusted_app_all (w737_tiles_app))
+; Shared memory that goes from process to process by file descriptor (sys.use_memfd=true). Applications have categories,
+; so the objects must be trusted ones for them to write.
+(type w737_shared_tmpfs)
+(roletype object_r w737_shared_tmpfs)
+(typeattributeset file_type (w737_shared_tmpfs))
+(typeattribute w737_memfd)
+(typeattributeset w737_memfd (w737_shared_tmpfs appdomain_tmpfs audioserver_tmpfs cameraserver_tmpfs mediaserver_tmpfs mediaextractor_tmpfs surfaceflinger_tmpfs system_server_tmpfs))
+(typeattributeset mlstrustedobject (w737_memfd))
+(allow domain w737_memfd (file (read write getattr map ioctl)))
 
 ; --- Properties ---
 (allow domain w737_prop (file (read getattr map open)))
 (allow domain w737_boot_prop (file (read getattr map open)))
-(allow w737_tiles_app property_socket (sock_file (write)))
-(allow w737_tiles_app init (unix_stream_socket (connectto)))
-(allow w737_tiles_app w737_boot_prop (property_service (set)))
+; The app with the tiles "Windows" and "Debian" is a privileged app of this image
+(allow priv_app property_socket (sock_file (write)))
+(allow priv_app init (unix_stream_socket (connectto)))
+(allow priv_app w737_boot_prop (property_service (set)))
 (allow shell w737_boot_prop (property_service (set)))
 (allow shell w737_prop (property_service (set)))
 (allow vendor_init w737_prop (property_service (set)))
@@ -370,6 +374,16 @@
 (allow domain w737_audio (fd (use)))
 (allow domain w737_composer (fd (use)))
 (allow domain tmpfs (file (read write getattr map ioctl)))
+(typetransition w737_audio tmpfs file w737_shared_tmpfs)
+(typetransition w737_bluetooth tmpfs file w737_shared_tmpfs)
+(typetransition w737_camera tmpfs file w737_shared_tmpfs)
+(typetransition w737_composer tmpfs file w737_shared_tmpfs)
+(typetransition w737_allocator tmpfs file w737_shared_tmpfs)
+(typetransition w737_health tmpfs file w737_shared_tmpfs)
+(typetransition w737_sensors tmpfs file w737_shared_tmpfs)
+(typetransition w737_codec2 tmpfs file w737_shared_tmpfs)
+(typetransition w737_keymint tmpfs file w737_shared_tmpfs)
+(typetransition mediaswcodec tmpfs file w737_shared_tmpfs)
 
 ; --- The scripts ---
 (allow init w737_own (process (transition siginh rlimitinh)))
@@ -378,6 +392,8 @@
 (allow domain w737_script (fifo_file (read write getattr append)))
 (allow domain w737_script (binder (call transfer)))
 (allow domain w737_script (process (sigchld)))
+(allow netd w737_script (udp_socket (read write getopt setopt)))
+(allow netd w737_script (tcp_socket (read write getopt setopt)))
 
 ; --- Kernel and init ---
 ; devtmpfs makes the nodes before ueventd labels them; firmware lies on partition 7, whose files have no labels
@@ -404,7 +420,6 @@
 (allow system_server sysfs (file (read getattr open)))
 (allow system_suspend sysfs (file (read getattr open)))
 (allow vndk_detect vendor_file (file (read getattr open)))
-(allow mediaswcodec system_server_tmpfs (file (read write getattr map)))
 ; They ask for services of other vendors
 (dontaudit cameraserver default_android_service (service_manager (find)))
 (dontaudit system_server default_android_service (service_manager (find)))
@@ -420,11 +435,6 @@
 (allow domain sysfs_gpu (lnk_file (read getattr)))
 
 ; --- Single services ---
-(allow w737_service system_server_tmpfs (file (read write getattr map)))
-(allow w737_service audioserver_tmpfs (file (read write getattr map)))
-(allow w737_service cameraserver_tmpfs (file (read write getattr map)))
-(allow w737_service mediaserver_tmpfs (file (read write getattr map)))
-(allow w737_service appdomain_tmpfs (file (read write getattr map)))
 (allow w737_audio audioserver (fifo_file (write)))
 (allow w737_composer sysfs (file (write)))
 (allow w737_keymint hal_secureclock_service (service_manager (add find)))

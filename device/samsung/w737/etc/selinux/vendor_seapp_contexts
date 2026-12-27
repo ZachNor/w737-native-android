@@ -1,3 +1,2 @@
-# App labels of the SM-W737PZ. A line with a name needs isPrivApp or a seinfo of its own. If one line is wrong, Android
-# drops the WHOLE table, the platform's lines too, and every app runs as zygote (seen on 2026-12-27).
-user=_app isPrivApp=true name=org.w737.boottiles domain=w737_tiles_app type=privapp_data_file levelFrom=all
+# No app of ours needs a domain of its own. CAREFUL: a line with a name but without isPrivApp=true or a seinfo of its own
+# makes Android drop the WHOLE table, the platform's lines too, and every app runs as zygote (seen on 2026-12-27).
