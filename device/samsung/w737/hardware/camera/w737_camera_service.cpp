@@ -431,9 +431,11 @@ private:
     }
 
     bool get_frame(const Pending& p, SourceFrame* frame) {
-        bool full = false;
-        for (const Output& o : p.outputs) full = full || needs_full_mode(info_, o.what.w, o.what.h, o.what.blob);
+        bool every_pixel = false;
+        for (const Output& o : p.outputs) every_pixel = every_pixel || needs_full_mode(info_, o.what.w, o.what.h, o.what.blob);
+        const bool full = every_pixel || info_.small_is_cut;  // the sensor mode
         const bool changed = !engine_.running() || full != full_;
+        Engine::halve(info_.small_is_cut && !every_pixel);
         // libcamera cuts a border of a few pixels, so ask for a bit less than the sensor mode has
         const int w = full ? info_.full_w : info_.small_w;
         const int h = full ? info_.full_h : info_.small_h;
@@ -442,10 +444,10 @@ private:
             if (!engine_.start(w - 16, h - 16)) return false;
             full_ = full;
             last_ = kWarmUpFrames;
-            steady_ = 0;
+            count_ = 0;
             if (!raise_lens()) return false;
         }
-        if (!engine_.wait(last_, kFrameTimeoutMs, frame)) return false;
+        if (!engine_.wait(last_, kFrameTimeoutMs, frame, every_pixel)) return false;
         last_ = frame->number;
         return true;
     }
@@ -469,23 +471,24 @@ private:
         const bool touch = mode == ANDROID_CONTROL_AF_MODE_AUTO || mode == ANDROID_CONTROL_AF_MODE_MACRO;
         const bool continuous = mode == ANDROID_CONTROL_AF_MODE_CONTINUOUS_PICTURE ||
                                 mode == ANDROID_CONTROL_AF_MODE_CONTINUOUS_VIDEO;
-        const float light = static_cast<float>(frame.exposure_ns) * frame.gain;
-        steady_ = light > 0.98f * light_ && light < 1.02f * light_ ? steady_ + 1 : 0;
-        light_ = light;
+        // A full picture between halved ones (a photo) says nothing about the sharpness of the others
+        const bool comparable = !info_.small_is_cut || !frame.full;
         if (trigger == ANDROID_CONTROL_AF_TRIGGER_CANCEL) {
             locked_ = false;
             if (touch) sweep_.cancel();
         } else if (trigger == ANDROID_CONTROL_AF_TRIGGER_START) {
             locked_ = true;
-            if (touch && !full_) begin_sweep(settings, source);
+            if (touch) begin_sweep(settings, source);
         }
-        if (continuous && !swept_ && !full_ && (steady_ >= 10 || frame.number > 90)) begin_sweep(settings, source);
-        if (sweep_.active() && !full_) {
-            if (lens_.step(sweep_.target()) && lens_.still_during(frame.timestamp_ns, frame.exposure_ns)) {
+        if (continuous && !swept_ && comparable && (frame.steady || frame.number > 90)) begin_sweep(settings, source);
+        if (sweep_.active()) {
+            const double top = static_cast<double>(area_.y) / std::max(1, source.h);
+            if (lens_.step(sweep_.target()) && comparable && lens_.still_during(frame.timestamp_ns, frame.exposure_ns, top)) {
                 const double value = sharpness(source.data, source.stride, area_.x, area_.y, area_.w, area_.h);
                 const int at = sweep_.target();
                 sweep_.measured(value);
-                CLOGI("focus: %d -> %.1f", at, value);
+                CLOGI("focus: %d -> %.1f (picture %llu)", at, value, static_cast<unsigned long long>(frame.number));
+                lens_.step(sweep_.target());  // at once, not with the next picture
                 if (!sweep_.active()) {
                     hold_ = sweep_.target();
                     CLOGI("focus: %s, lens at %d", sweep_.focused() ? "sharp" : "nothing to focus on", hold_);
@@ -549,7 +552,8 @@ private:
         if (settings.find(ANDROID_SCALER_CROP_REGION, &region) && region.count == 4) {
             zoom = {region.data.i32[0], region.data.i32[1], region.data.i32[2], region.data.i32[3]};
         }
-        const ArgbView source{frame.map->data(), engine_.stride(), engine_.width(), engine_.height()};
+        const ArgbView source{frame.map->data(), frame.stride, frame.width, frame.height};
+        const int64_t begun = now_ns();
         std::vector<bool> good;
         frame.map->begin();
         facts.af_state = focus(settings, source, frame);
@@ -558,11 +562,28 @@ private:
         for (const Output& o : p.outputs) good.push_back(wait_fence(o.fence) && make(source, zoom, settings, o));
         frame.map->end();
         engine_.release(frame);
+        measure(begun, frame);
 
         std::vector<adevice::CaptureResult> results(1);
         results[0].result.metadata = capture_result(info_, p.settings, facts).bytes();
         results[0].partialResult = 1;
         send(p, results, good);
+    }
+
+    // One line in the log per 150 pictures: how fast, and how long this thread works on one.
+    void measure(int64_t begun, const SourceFrame& frame) {
+        const int64_t now = now_ns();
+        if (count_ == 0) {
+            since_ = now;
+            work_ = 0;
+        } else {
+            work_ += now - begun;
+        }
+        if (++count_ <= 150) return;
+        CLOGI("rate: %.1f pictures per second, %.1f ms of work each, %dx%d, exposure %lld us, gain code %.0f",
+              150e9 / static_cast<double>(now - since_), static_cast<double>(work_) / 150e6, frame.width, frame.height,
+              static_cast<long long>(frame.exposure_ns / 1000), static_cast<double>(frame.gain));
+        count_ = 0;
     }
 
     bool make(const ArgbView& source, const Rect& zoom, const Metadata& settings, const Output& o) {
@@ -637,11 +658,11 @@ private:
     Lens lens_;
     FocusSweep sweep_;
     Rect area_;
-    int hold_{0};         // where the lens stays
+    int hold_{FocusSweep::kFirst};  // where the lens stays
     bool swept_{false};   // the one sweep of the continuous modes is done or running
     bool locked_{false};  // by a trigger of the application
-    float light_{0};
-    int steady_{0};  // pictures in a row with the same exposure
+    int count_{0};        // for measure()
+    int64_t since_{0}, work_{0};
 };
 
 // The CSID and the VFE lines are shared, so only one camera runs at a time.
@@ -797,11 +818,11 @@ int take_shot(const Cameras& cameras, bool front, const char* path) {
     Engine engine(found->second);
     SourceFrame frame;
     // The software ISP sets the exposure in small steps: give it more time than the service does.
-    if (!engine.open() || !engine.start(info.full_w - 16, info.full_h - 16) || !engine.wait(45, 15000, &frame)) {
+    if (!engine.open() || !engine.start(info.full_w - 16, info.full_h - 16) || !engine.wait(45, 15000, &frame, true)) {
         CLOGE("shot: no picture");
         return 1;
     }
-    const ArgbView source{frame.map->data(), engine.stride(), engine.width(), engine.height()};
+    const ArgbView source{frame.map->data(), frame.stride, frame.width, frame.height};
     frame.map->begin();
     const std::vector<uint8_t> file = Converter::to_jpeg(source, 95, 0);
     frame.map->end();

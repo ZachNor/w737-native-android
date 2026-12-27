@@ -14,14 +14,19 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
 #include <memory>
 #include <mutex>
 #include <vector>
+
+// In our libcamera (libcamera-0.7.2-half-size.patch): not 0 = pictures of half the width and height, without a restart.
+extern "C" std::atomic<int> w737_half_size;
 
 namespace w737::camera {
 
@@ -83,6 +88,9 @@ struct SourceFrame {
     int64_t timestamp_ns{0};
     int64_t exposure_ns{0};
     float gain{0.0f};
+    int width{0}, height{0}, stride{0};
+    bool full{true};     // every pixel of the sensor mode, not halved
+    bool steady{false};  // the exposure is about the same as 5 pictures ago
 };
 
 class Engine {
@@ -205,10 +213,15 @@ public:
         return running_;
     }
 
-    // The newest picture with a number above `after`. The caller gives it back with release().
-    bool wait(uint64_t after, int timeout_ms, SourceFrame* out) {
+    // Halved pictures from the next one on, or full ones. One camera runs at a time, so one switch is enough.
+    static void halve(bool on) { w737_half_size.store(on ? 1 : 0, std::memory_order_relaxed); }
+
+    // The newest picture with a number above `after`, on request a full one. The caller gives it back with release().
+    bool wait(uint64_t after, int timeout_ms, SourceFrame* out, bool full = false) {
         std::unique_lock<std::mutex> lock(mutex_);
-        const auto have = [&] { return !running_ || (ready_.request && ready_.number > after); };
+        const auto have = [&] {
+            return !running_ || (ready_.request && ready_.number > after && (ready_.full || !full));
+        };
         if (!arrived_.wait_for(lock, std::chrono::milliseconds(timeout_ms), have) || !running_) return false;
         *out = ready_;
         ready_ = {};
@@ -219,10 +232,6 @@ public:
         const std::lock_guard<std::mutex> lock(mutex_);
         requeue(frame.request);
     }
-
-    int width() const { return width_; }
-    int height() const { return height_; }
-    int stride() const { return stride_; }
 
 private:
     void requeue(libcamera::Request* request) {  // with mutex_
@@ -249,6 +258,16 @@ private:
                                      .value_or(static_cast<int64_t>(buffer->metadata().timestamp));
         frame.exposure_ns = static_cast<int64_t>(facts.get(libcamera::controls::ExposureTime).value_or(10000)) * 1000;
         frame.gain = facts.get(libcamera::controls::AnalogueGain).value_or(1.0f);
+        const auto halved = static_cast<size_t>(width_ / 2 * 4) * static_cast<size_t>(height_ / 2);
+        frame.full = buffer->metadata().planes()[0].bytesused != halved;
+        frame.width = frame.full ? width_ : width_ / 2;
+        frame.height = frame.full ? height_ : height_ / 2;
+        frame.stride = frame.full ? stride_ : width_ / 2 * 4;
+        // The statistics come with every 4th picture, so the exposure stands still for 4 pictures at any time
+        const float light = static_cast<float>(frame.exposure_ns) * frame.gain;
+        float& old = light_[number_ % kLights];
+        frame.steady = number_ > kLights && std::fabs(light - old) < 0.1f * old;
+        old = light;
         libcamera::Request* const unused = ready_.request;  // nobody took the last one
         ready_ = frame;
         requeue(unused);
@@ -278,6 +297,8 @@ private:
     std::condition_variable arrived_;
     bool running_{false};
     uint64_t number_{0};
+    static constexpr uint64_t kLights = 5;
+    float light_[kLights]{};
     SourceFrame ready_;
 };
 

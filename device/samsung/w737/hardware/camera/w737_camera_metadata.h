@@ -18,14 +18,15 @@ struct CameraInfo {
     bool front;
     int full_w, full_h;    // sensor mode for still pictures, also the active array
     int small_w, small_h;  // sensor mode with half the lines, for everything else
+    bool small_is_cut;     // that mode is only the middle of the sensor: stay in the full one and halve the picture
     float focal_mm, aperture;
     float physical_w_mm, physical_h_mm;
 };
 
 // 1.12 um pixels. Focal length and aperture are typical values for modules of this size, not measured.
 inline constexpr CameraInfo kCameras[2] = {
-        {"s5k4h5yc", false, 3264, 2448, 1632, 1224, 3.0f, 2.2f, 3.656f, 2.742f},
-        {"s5k5e3yx", true, 2576, 1932, 1288, 966, 2.2f, 2.4f, 2.885f, 2.164f},
+        {"s5k4h5yc", false, 3264, 2448, 1632, 1224, true, 3.0f, 2.2f, 3.656f, 2.742f},
+        {"s5k5e3yx", true, 2576, 1932, 1288, 966, false, 2.2f, 2.4f, 2.885f, 2.164f},
 };
 
 inline constexpr float kNearestDioptres = 10.0f;
@@ -40,7 +41,7 @@ struct PictureSize {
     int w, h;
 };
 
-// Largest first. Sizes up to 1920 wide come from the small sensor mode.
+// Largest first. Sizes up to 1920 wide come from the small sensor mode or from halved pictures.
 inline std::vector<PictureSize> picture_sizes(const CameraInfo& info) {
     std::vector<PictureSize> out{{info.full_w, info.full_h}};
     for (const PictureSize s : {PictureSize{1920, 1080}, PictureSize{1600, 1200}, PictureSize{1280, 960},
@@ -52,6 +53,7 @@ inline std::vector<PictureSize> picture_sizes(const CameraInfo& info) {
     return out;
 }
 
+// Does this output need every pixel of the sensor?
 inline bool needs_full_mode(const CameraInfo& info, int w, int h, bool still) {
     return still ? (w > info.small_w || h > info.small_h) : w > 1920;
 }

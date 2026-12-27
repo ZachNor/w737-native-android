@@ -70,6 +70,7 @@ static void test_metadata() {
         CHECK(needs_full_mode(info, info.full_w, info.full_h, true) && !needs_full_mode(info, 1280, 720, true));
         CHECK(!needs_full_mode(info, 1920, 1080, false));
     }
+    CHECK(kCameras[0].small_is_cut && !kCameras[1].small_is_cut);
     CHECK(Metadata(std::vector<uint8_t>(100, 0xff)).entries() == 0);  // garbage from another process
 
     // Android 16 sends android.control.autoframing (0x10037), which the table of libcamera lacks. The packet must stay
@@ -98,20 +99,20 @@ static void test_focus() {
             s.begin();
             int pictures = 0, last = 0;
             while (s.active() && pictures < 50) {
-                CHECK(std::abs(s.target() - last) <= 160 && s.target() >= 0 && s.target() <= 1023);
+                CHECK((last == 0 || std::abs(s.target() - last) <= 96) && s.target() >= 0 && s.target() <= 1023);
                 last = s.target();
                 const double d = (s.target() - peak) / 90.0;
                 s.measured((1.0 + 3.0 / (1.0 + d * d)) * (1.0 + noise * ((pictures * 7) % 5 - 2) / 2.0));
                 ++pictures;
             }
-            CHECK(!s.active() && s.focused() && pictures <= 9);
+            CHECK(!s.active() && s.focused() && pictures <= 7);
             CHECK(std::abs(s.target() - peak) <= FocusSweep::kStep / 2);  // at the ends there is nothing to interpolate
         }
     }
     FocusSweep flat;  // a white wall
     flat.begin();
     for (int i = 0; i < 50 && flat.active(); ++i) flat.measured(1.0 + 0.01 * (i % 3));
-    CHECK(!flat.active() && !flat.focused() && flat.target() == 320);
+    CHECK(!flat.active() && !flat.focused() && flat.target() == FocusSweep::kFirst + 2 * FocusSweep::kStep);
 
     std::vector<uint8_t> image(64 * 48 * 4);
     const auto paint = [&](int period, int low, int high) {

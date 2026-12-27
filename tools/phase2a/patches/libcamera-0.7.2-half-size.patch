@@ -1,0 +1,200 @@
+--- a/src/libcamera/software_isp/debayer_cpu.cpp
++++ b/src/libcamera/software_isp/debayer_cpu.cpp
+@@ -12,6 +12,7 @@
+ #include "debayer_cpu.h"
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <stdlib.h>
+ #include <sys/ioctl.h>
+ #include <utility>
+@@ -28,6 +29,15 @@
+ #include "libcamera/internal/global_configuration.h"
+ #include "libcamera/internal/mapped_framebuffer.h"
+ 
++/*
++ * W737: not 0 asks for pictures of half the width and height, made of the whole
++ * sensor picture. Read once per frame, so the size changes without a restart of
++ * the sensor. Such a picture is packed (stride = 4 * width / 2) at the start of
++ * the buffer, and bytesused of its metadata is smaller than the buffer.
++ */
++extern "C" __attribute__((visibility("default"))) std::atomic<int> w737_half_size;
++std::atomic<int> w737_half_size{ 0 };
++
+ namespace libcamera {
+ 
+ /**
+@@ -50,6 +60,7 @@
+ 	void memcpyNextLine(const uint8_t *linePointers[]);
+ 	void process2(uint32_t frame, const uint8_t *src, uint8_t *dst);
+ 	void process4(uint32_t frame, const uint8_t *src, uint8_t *dst);
++	void processHalf(uint32_t frame, const uint8_t *src, uint8_t *dst);
+ 
+ 	/* Max. supported Bayer pattern height is 4, debayering this requires 5 lines */
+ 	static constexpr unsigned int kMaxLineBuffers = 5;
+@@ -423,6 +434,43 @@
+ 	}
+ }
+ 
++template<bool ccmEnabled, unsigned int R, unsigned int B>
++void DebayerCpu::halve10P(uint8_t *dst, const uint8_t *line0, const uint8_t *line1)
++{
++	/* The two greens are on the diagonal that red and blue leave free */
++	constexpr unsigned int G0 = (R == 0 || B == 0) ? 1 : 0;
++	constexpr unsigned int G1 = 3 - G0;
++	static_assert(R + B == 3 && R != B);
++
++	const auto store = [&](const uint8_t *cell0, const uint8_t *cell1) {
++		const uint8_t cell[4] = { cell0[0], cell0[1], cell1[0], cell1[1] };
++		const unsigned int g = (cell[G0] + cell[G1] + 1) / 2;
++
++		if constexpr (ccmEnabled) {
++			const CcmColumn &blue = blueCcm_[cell[B]];
++			const CcmColumn &green = greenCcm_[g];
++			const CcmColumn &red = redCcm_[cell[R]];
++			dst[0] = gammaLut_[std::clamp(blue.b + green.b + red.b, 0, 255)];
++			dst[1] = gammaLut_[std::clamp(blue.g + green.g + red.g, 0, 255)];
++			dst[2] = gammaLut_[std::clamp(blue.r + green.r + red.r, 0, 255)];
++		} else {
++			dst[0] = blue_[cell[B]];
++			dst[1] = green_[g];
++			dst[2] = red_[cell[R]];
++		}
++		dst[3] = 255;
++		dst += 4;
++	};
++
++	/* 4 pixels are 5 bytes, the last one holds the least significant bits */
++	for (unsigned int i = 0; i < window_.width / 4; i++) {
++		store(line0, line1);
++		store(line0 + 2, line1 + 2);
++		line0 += 5;
++		line1 += 5;
++	}
++}
++
+ /*
+  * Setup the Debayer object according to the passed in parameters.
+  * Return 0 on success, a negative errno value on failure
+@@ -688,6 +736,34 @@
+ 
+ 	ccmEnabled_ = ccmEnabled;
+ 
++	halve_ = nullptr;
++	halfSize_ = false;
++	const BayerFormat bayer = BayerFormat::fromPixelFormat(inputCfg.pixelFormat);
++	if (bayer.bitDepth == 10 && bayer.packing == BayerFormat::Packing::CSI2 &&
++	    (outputCfg.pixelFormat == formats::XRGB8888 ||
++	     outputCfg.pixelFormat == formats::ARGB8888)) {
++		switch (bayer.order) {
++		case BayerFormat::BGGR:
++			halve_ = ccmEnabled ? &DebayerCpu::halve10P<true, 3, 0>
++					    : &DebayerCpu::halve10P<false, 3, 0>;
++			break;
++		case BayerFormat::GBRG:
++			halve_ = ccmEnabled ? &DebayerCpu::halve10P<true, 2, 1>
++					    : &DebayerCpu::halve10P<false, 2, 1>;
++			break;
++		case BayerFormat::GRBG:
++			halve_ = ccmEnabled ? &DebayerCpu::halve10P<true, 1, 2>
++					    : &DebayerCpu::halve10P<false, 1, 2>;
++			break;
++		case BayerFormat::RGGB:
++			halve_ = ccmEnabled ? &DebayerCpu::halve10P<true, 0, 3>
++					    : &DebayerCpu::halve10P<false, 0, 3>;
++			break;
++		default:
++			break;
++		}
++	}
++
+ 	/*
+ 	 * Lookup tables must be initialized because the initial value is used for
+ 	 * the first two frames, i.e. until stats processing starts providing its
+@@ -845,9 +921,14 @@
+ 	src += (window.y + yStart_) * debayer_->inputConfig_.stride +
+ 	       window.x * debayer_->inputConfig_.bpp / 8;
+ 	/* Adjust dst for yStart_ */
+-	dst += yStart_ * debayer_->outputConfig_.stride;
++	if (debayer_->halfSize_)
++		dst += yStart_ / 2 * (window.width / 2 * 4);
++	else
++		dst += yStart_ * debayer_->outputConfig_.stride;
+ 
+-	if (debayer_->inputConfig_.patternSize.height == 2)
++	if (debayer_->halfSize_)
++		processHalf(frame, src, dst);
++	else if (debayer_->inputConfig_.patternSize.height == 2)
+ 		process2(frame, src, dst);
+ 	else
+ 		process4(frame, src, dst);
+@@ -924,6 +1005,30 @@
+ 	}
+ }
+ 
++void DebayerCpuThread::processHalf(uint32_t frame, const uint8_t *src, uint8_t *dst)
++{
++	const unsigned int inputStride = debayer_->inputConfig_.stride;
++	const unsigned int width = debayer_->window_.width;
++	const unsigned int length = width * debayer_->inputConfig_.bpp / 8;
++
++	for (unsigned int y = yStart_; y + 1 < yEnd_; y += 2) {
++		/* [0] is the previous line, which nobody reads here */
++		const uint8_t *linePointers[3] = { src, src, src + inputStride };
++
++		if (enableInputMemcpy_) {
++			for (unsigned int i = 0; i < 2; i++) {
++				memcpy(lineBuffers_[i].data(), linePointers[i + 1], length);
++				linePointers[i + 1] = lineBuffers_[i].data();
++			}
++			linePointers[0] = linePointers[1];
++		}
++		debayer_->stats_->processLine0(frame, y, linePointers, threadIndex_);
++		(debayer_->*debayer_->halve_)(dst, linePointers[1], linePointers[2]);
++		src += 2 * inputStride;
++		dst += width / 2 * 4;
++	}
++}
++
+ void DebayerCpuThread::process4(uint32_t frame, const uint8_t *src, uint8_t *dst)
+ {
+ 	unsigned int outputStride = debayer_->outputConfig_.stride;
+@@ -1074,6 +1179,7 @@
+ 	dmaSyncBegin(dmaSyncers, input, output);
+ 
+ 	updateLookupTables(params);
++	halfSize_ = halve_ && w737_half_size.load(std::memory_order_relaxed) != 0;
+ 
+ 	/* Copy metadata from the input buffer */
+ 	FrameMetadata &metadata = output->_d()->metadata();
+@@ -1107,7 +1213,9 @@
+ 		});
+ 	}
+ 
+-	metadata.planes()[0].bytesused = out.planes()[0].size();
++	metadata.planes()[0].bytesused = halfSize_
++		? (window_.width / 2 * 4) * (window_.height / 2)
++		: out.planes()[0].size();
+ 
+ 	dmaSyncers.clear();
+ 
+--- a/src/libcamera/software_isp/debayer_cpu.h
++++ b/src/libcamera/software_isp/debayer_cpu.h
+@@ -149,6 +149,17 @@
+ 	bool ccmEnabled_;
+ 	DebayerParams params_;
+ 
++	/*
++	 * W737: one output pixel per 2x2 Bayer cell, from two lines of packed
++	 * 10-bit data. R and B are the places of red and blue in the cell.
++	 */
++	template<bool ccmEnabled, unsigned int R, unsigned int B>
++	void halve10P(uint8_t *dst, const uint8_t *line0, const uint8_t *line1);
++	using halveFn = void (DebayerCpu::*)(uint8_t *dst, const uint8_t *line0,
++					     const uint8_t *line1);
++	halveFn halve_;	/* nullptr: these formats have no half size */
++	bool halfSize_;	/* the frame that is being processed */
++
+ 	debayerFn debayer0_;
+ 	debayerFn debayer1_;
+ 	debayerFn debayer2_;

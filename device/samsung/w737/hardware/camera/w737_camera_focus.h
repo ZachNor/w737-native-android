@@ -15,7 +15,7 @@ namespace w737::camera {
 
 class FocusSweep {
 public:
-    static constexpr int kFirst = 160, kLast = 800, kStep = 80;  // one move of the lens per position
+    static constexpr int kFirst = 160, kLast = 800, kStep = 96;  // one move of the lens per position
     static constexpr double kMinContrast = 1.15;                 // best / worst; below it nothing was in focus
 
     void begin() {
@@ -37,9 +37,12 @@ public:
         for (size_t i = 1; i < seen_.size(); ++i) {
             if (seen_[i].sharpness > seen_[best].sharpness) best = i;
         }
-        // Two positions clearly worse than the best one: the peak is behind us
-        const bool past = seen_.size() >= best + 3 && seen_[seen_.size() - 1].sharpness < 0.8 * seen_[best].sharpness &&
-                          seen_[seen_.size() - 2].sharpness < 0.9 * seen_[best].sharpness && contrast() >= 1.5;
+        // One position much worse than the best one, or two that are clearly worse: the peak is behind us
+        const size_t n = seen_.size();
+        const double top = seen_[best].sharpness;
+        const bool past = contrast() >= 1.5 &&
+                          ((n >= best + 2 && seen_[n - 1].sharpness < 0.75 * top) ||
+                           (n >= best + 3 && seen_[n - 1].sharpness < 0.9 * top && seen_[n - 2].sharpness < 0.95 * top));
         if (!past && target_ + kStep <= kLast) {
             target_ += kStep;
             return;

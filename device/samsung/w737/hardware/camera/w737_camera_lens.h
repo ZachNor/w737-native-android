@@ -64,9 +64,11 @@ public:
         return position_ == target;
     }
 
-    // Was the lens at rest during the whole picture? Its time stamp is the end of the readout.
-    bool still_during(int64_t timestamp_ns, int64_t exposure_ns) const {
-        return timestamp_ns - exposure_ns - 34000000 >= moved_ns_ + 20000000;
+    // Was the lens at rest while the rows from `top` (0..1 of the height) on were exposed? The time stamp is the end of
+    // the readout, which takes 34 ms from the first to the last row.
+    bool still_during(int64_t timestamp_ns, int64_t exposure_ns, double top) const {
+        const auto readout = static_cast<int64_t>(34000000 * (1.0 - std::clamp(top, 0.0, 1.0)));
+        return timestamp_ns - exposure_ns - readout >= moved_ns_ + 20000000;
     }
 
     void park() {
