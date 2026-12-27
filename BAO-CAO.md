@@ -1,4 +1,4 @@
-**Tablet đang ở bản nào:** vendor 63696e6 (có camera), đang mở Android. Dùng được ngay: có.
+**Tablet đang ở bản nào:** vendor b389990 (có camera, lấy nét, hai nút chuyển hệ), đang mở Android. Dùng được ngay: có.
 
 # Báo cáo (mới nhất ở dưới)
 
@@ -18,3 +18,13 @@
 - **Đạt: KHOI-PHUC-TABLET** bấm thử được; phần ghi vendor chưa phải chạy thật.
 - **Chưa kiểm được:** tự nối lại Wi-Fi sau khi mất mạng lúc ngủ. Phần ngủ đã dừng.
 - **Giới hạn đã biết:** Play Integrity không làm.
+
+## 27/12, 17:00-18:15
+- **Đạt: lấy nét camera sau.** Quét một lần khi mở hoặc khi chạm, rồi giữ nguyên. Bốn lần liên tiếp dừng gần cùng một chỗ.
+- **Đạt: đổi camera trước/sau** 10/10 lần, 0 lỗi. Trước đó hỏng vì cảm biến mất nguồn làm kẹt bus điều khiển; giờ giữ nguồn trong lúc app mở.
+- **Đạt: thiết lập của app có tác dụng** (thu phóng, hướng ảnh, chất lượng). Trước đó Android 16 gửi một thẻ mới làm cả gói bị bỏ.
+- **Đạt: quay video** 1920x1080.
+- **Đạt: phơi sáng nhanh hơn**, sáng rõ sau 1-2 giây.
+- **Đạt: KHOI-PHUC-TABLET ghi vendor thật** và đọc lại đúng; tự chép lại nếu mạng ngắt. Bản đích: b389990.
+- **Việc kế tiếp:** chỉnh màu, thử GPU.
+- **Cần tay bạn:** hướng hình khi cầm dọc; nút Windows rồi Restart phải về Android; tắt rồi bật phải vào Android.
