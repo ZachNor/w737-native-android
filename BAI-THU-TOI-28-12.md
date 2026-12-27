@@ -33,3 +33,16 @@ Không phải gõ lệnh nào. Nhắn "bắt đầu", tôi bật ghi rồi dẫn
 1. Mở ứng dụng **GPS test**, bấm **Start**, đặt máy nằm yên chỗ thoáng, thấy trời.
 2. Máy tự dừng sau 10 phút và tự lưu. Nhớ giúp tôi: **nghe được mấy vệ tinh, có báo vị trí không.**
 3. Về nhà nối Wi-Fi, tôi tự lấy kết quả. Vị trí không đưa lên mạng.
+
+## 7. Nhìn và cắm, 5 phút
+1. Nhìn mặt sau, cạnh ống kính: **có chấm đèn flash không?**
+2. Nhìn khe thẻ nhớ: **đang có thẻ trong khe không?** Sau đó cắm một thẻ microSD bất kỳ. Tôi chỉ đọc, không format, không ghi.
+3. Cắm một USB có vài file vào hub: **Android có hiện ổ không, mở được file không?**
+4. Có bìa bàn phím hay bao da của máy thì gập vào rồi mở ra vài lần. Máy có cảm biến từ, tôi xem nó báo gì.
+5. Có tai nghe dây 3.5 mm có mic thì để sẵn, dùng cho bản sau.
+
+## 8. Trước khi nói "CHIA Ổ", 10 phút
+1. Tạo USB cứu hộ và boot thử một lần, theo `docs/USB-CUU-HO.md`. Cần USB từ 2 GB và bàn phím USB.
+2. Mở quyền sửa bảng phân vùng cho tôi, vì cài đặt hiện chặn cả việc chạy thử trên ảnh giả.
+
+Kế hoạch màn ngoài chi tiết: `docs/PLAN-DP-THU-HAI.md`. Tính năng còn thiếu: `docs/TINH-NANG-CON-THIEU.md`.
