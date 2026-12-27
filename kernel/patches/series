@@ -38,3 +38,6 @@ layer-c/0213-pm-sleep-revert-use-complete-in-device_pm_sleep_init.patch
 layer-c/0214-usb-typec-gb2-usbc-displayport-on-port0.patch
 layer-c/0215-drm-msm-dp-w737-do-not-hold-up-the-panel.patch
 layer-c/0216-arm64-dts-qcom-w737-add-v2-dp-dts.patch
+layer-c/0217-drm-bridge-w737-send-the-first-brightness-early.patch
+layer-c/0218-drm-bridge-ti-sn65dsi86-w737-restart-a-failed-panel.patch
+layer-c/0219-drm-msm-dpu-w737-dither-to-8-bits.patch

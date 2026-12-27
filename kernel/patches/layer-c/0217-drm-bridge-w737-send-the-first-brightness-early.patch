@@ -1,0 +1,121 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/bridge: w737: send the first brightness as soon as the
+ panel answers
+
+After every start of the panel the brightness was sent 1000 ms late, and first
+without duty and gamma. Until then the panel showed a brightness of its own.
+
+Send it 20 ms after the stream starts, whole, and try again every 50 ms for up to
+a second while the panel does not answer on AUX. It is never below first_floor
+(240 of 400), because this panel flickers at a low brightness. The level that was
+asked for follows 120 ms later if it is a lower one. No voltage is changed.
+
+Origin: w737-v2-layer-c (own code; reports of the user of 2026-12-27)
+---
+ drivers/gpu/drm/bridge/w737-aux-backlight.h | 41 ++++++++++++++++++---
+ 1 file changed, 36 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/gpu/drm/bridge/w737-aux-backlight.h b/drivers/gpu/drm/bridge/w737-aux-backlight.h
+index 11cf03b..0dabdef 100644
+--- a/drivers/gpu/drm/bridge/w737-aux-backlight.h
++++ b/drivers/gpu/drm/bridge/w737-aux-backlight.h
+@@ -25,7 +25,14 @@
+ 
+ #define W737_BL_MAX		400
+ #define W737_BL_FINAL_MS	120
+-#define W737_BL_APPLY_DELAY	1000
++/*
++ * The first brightness after the stream starts. The panel comes up with a brightness of its own and used to keep it for
++ * 1000 ms. It is sent as soon as the panel answers on AUX, whole (code, duty and gamma), and not below a floor, because the
++ * panel flickers at a low one.
++ */
++#define W737_BL_FIRST_DELAY	20
++#define W737_BL_FIRST_RETRY	50
++#define W737_BL_FIRST_TRIES	20
+ #define W737_CODE_MIN		0x0b68	/* table level 1: darkest */
+ #define W737_CODE_MAX		0x0070	/* table level 100: brightest */
+ 
+@@ -39,12 +46,16 @@ struct w737_aux_backlight {
+ 	struct delayed_work finalize;	/* full apply once motion stops */
+ 	bool full_sent;			/* last apply included blocks D+E */
+ 	bool enabled;			/* video running: brightness may be sent */
++	unsigned int first;		/* number of the try for the first brightness, 0 = sent */
+ 	bool unlocked;			/* unlock key accepted since power-on */
+ 	int r33;			/* panel R33, -1 when unknown */
+ 	unsigned int applied;		/* level last sent, W737_BL_MAX+1 = none */
+ };
+ 
+ static int w737_bl_curve;
++static unsigned int first_floor = 240;
++module_param(first_floor, uint, 0644);
++MODULE_PARM_DESC(first_floor, "lowest level for the first brightness after the panel comes on (0 to 400)");
+ static bool w737_bl_map_valid;
+ static u16 w737_bl_map_pts[101];	/* y(t) 0..1000, 101 points over 0..max */
+ static struct w737_aux_backlight *w737_bl_ctx;
+@@ -360,9 +371,9 @@ lost:
+ 	return ret;
+ }
+ 
+-static int w737_bl_apply(struct w737_aux_backlight *ctx, bool full)
++static int w737_bl_apply_level(struct w737_aux_backlight *ctx, unsigned int level,
++			       bool full)
+ {
+-	unsigned int level = backlight_get_brightness(ctx->bl);
+ 	int ret;
+ 
+ 	if (level == ctx->applied && (ctx->full_sent || !full))
+@@ -382,6 +393,11 @@ static int w737_bl_apply(struct w737_aux_backlight *ctx, bool full)
+ 	return ret;
+ }
+ 
++static int w737_bl_apply(struct w737_aux_backlight *ctx, bool full)
++{
++	return w737_bl_apply_level(ctx, backlight_get_brightness(ctx->bl), full);
++}
++
+ static int w737_native_bl_update(struct backlight_device *bl)
+ {
+ 	struct w737_aux_backlight *ctx = bl_get_data(bl);
+@@ -400,7 +416,21 @@ static void w737_native_bl_work(struct work_struct *work)
+ 		container_of(to_delayed_work(work), struct w737_aux_backlight, work);
+ 
+ 	mutex_lock(&ctx->lock);
+-	if (ctx->enabled) {
++	if (ctx->enabled && ctx->first) {
++		unsigned int level = backlight_get_brightness(ctx->bl);
++
++		/* Off (level 0) stays off */
++		if (level)
++			level = clamp(first_floor, level, (unsigned int)W737_BL_MAX);
++		if (w737_bl_apply_level(ctx, level, true) && ++ctx->first < W737_BL_FIRST_TRIES) {
++			mod_delayed_work(system_wq, &ctx->work, msecs_to_jiffies(W737_BL_FIRST_RETRY));
++		} else {
++			dev_info(&ctx->bl->dev, "first brightness %u after %u tries\n", level, ctx->first);
++			ctx->first = 0;
++			/* The level that was asked for, if it is another one */
++			mod_delayed_work(system_wq, &ctx->finalize, msecs_to_jiffies(W737_BL_FINAL_MS));
++		}
++	} else if (ctx->enabled) {
+ 		w737_bl_apply(ctx, false);
+ 		if (!delayed_work_pending(&ctx->finalize))
+ 			mod_delayed_work(system_wq, &ctx->finalize,
+@@ -530,12 +560,13 @@ static void w737_native_bl_enable(struct w737_aux_backlight *ctx)
+ 		return;
+ 	mutex_lock(&ctx->lock);
+ 	ctx->enabled = true;
++	ctx->first = 1;
+ 	ctx->unlocked = false;
+ 	ctx->r33 = -1;
+ 	ctx->applied = W737_BL_MAX + 1;
+ 	ctx->full_sent = false;
+ 	mod_delayed_work(system_wq, &ctx->work,
+-			 msecs_to_jiffies(W737_BL_APPLY_DELAY));
++			 msecs_to_jiffies(W737_BL_FIRST_DELAY));
+ 	mutex_unlock(&ctx->lock);
+ }
+ 
+-- 
+2.56.1.windows.1
+

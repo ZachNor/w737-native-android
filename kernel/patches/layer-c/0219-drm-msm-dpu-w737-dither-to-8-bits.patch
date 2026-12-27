@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/msm/dpu: w737: dither to 8 bits
+
+The pingpong block can dither to 8 bits per colour, but the driver only uses it
+for panels with 6. On the W737 the picture is made darker in the colour matrix
+below the floor of the backlight, and without dithering dark areas show stripes.
+
+w737_dither=0 switches it off.
+
+Origin: w737-v2-layer-c (own code)
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+index e61709b..f641a95 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+@@ -8,6 +8,7 @@
+  */
+ 
+ #define pr_fmt(fmt)	"[drm:%s:%d] " fmt, __func__, __LINE__
++#include <linux/of.h>
+ #include <linux/debugfs.h>
+ #include <linux/kthread.h>
+ #include <linux/seq_file.h>
+@@ -343,10 +344,23 @@ int dpu_encoder_get_crc(const struct drm_encoder *drm_enc, u32 *crcs, int pos)
+ 	return entries_added;
+ }
+ 
++/*
++ * The display pipe has more than 8 bits behind the colour matrix, and on the W737 the matrix makes the picture darker to
++ * spare the panel a low backlight. Cut off to 8 bits, dark areas show stripes. The panel reports no depth (0), it has 8.
++ */
++static bool w737_dither = true;
++module_param(w737_dither, bool, 0644);
++MODULE_PARM_DESC(w737_dither, "dither to 8 bits on the W737, from the next time the panel comes on");
++
+ static void _dpu_encoder_setup_dither(struct dpu_hw_pingpong *hw_pp, unsigned bpc)
+ {
+ 	struct dpu_hw_dither_cfg dither_cfg = { 0 };
+ 
++	if ((!bpc || bpc == 8) && w737_dither && of_machine_is_compatible("samsung,w737"))
++		bpc = 8;
++	else if (bpc == 8)
++		bpc = 0;
++
+ 	if (!hw_pp->ops.setup_dither)
+ 		return;
+ 
+@@ -358,6 +372,13 @@ static void _dpu_encoder_setup_dither(struct dpu_hw_pingpong *hw_pp, unsigned bp
+ 		dither_cfg.c3_bitdepth = 6;
+ 		dither_cfg.temporal_en = 0;
+ 		break;
++	case 8:
++		dither_cfg.c0_bitdepth = 8;
++		dither_cfg.c1_bitdepth = 8;
++		dither_cfg.c2_bitdepth = 8;
++		dither_cfg.c3_bitdepth = 8;
++		dither_cfg.temporal_en = 0;
++		break;
+ 	default:
+ 		hw_pp->ops.setup_dither(hw_pp, NULL);
+ 		return;
+-- 
+2.56.1.windows.1
+
