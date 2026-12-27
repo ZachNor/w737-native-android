@@ -41,6 +41,7 @@
 /vendor/bin/hw/android\.hardware\.wifi-service\.w737                            u:object_r:w737_wifi_exec:s0
 /vendor/bin/hw/(wpa_supplicant|hostapd)                                         u:object_r:w737_supplicant_exec:s0
 /vendor/bin/hw/w737-dt2w-service                                                u:object_r:w737_input_exec:s0
+/vendor/bin/hw/w737-gps-probe                                                   u:object_r:w737_script_exec:s0
 /vendor/bin/hw/w737-pen-service                                                 u:object_r:w737_input_exec:s0
 /vendor/bin/hw/w737-sleep-service                                               u:object_r:w737_sleep_exec:s0
 

@@ -1,0 +1,14 @@
+# GPS test for outdoors (hardware/gnss/w737_gps_probe.cpp). The app "GPS test" sets vendor.w737.gps_test to 1 or 0; the
+# program ends by itself after 10 minutes. Its files hold the position and stay on the tablet.
+on post-fs-data
+    mkdir /data/vendor/w737-gps 0755 system system
+
+service vendor.w737-gps /vendor/bin/hw/w737-gps-probe
+    user system
+    group system
+    disabled
+    oneshot
+    seclabel u:r:w737_script:s0
+
+on property:vendor.w737.gps_test=1 && property:sys.boot_completed=1
+    start vendor.w737-gps

@@ -13,4 +13,15 @@
     <string name="sleep">Deep sleep</string>
     <string name="sleep_on">On battery, after 10 min</string>
     <string name="sleep_off">Off</string>
+    <string name="gps">GPS test</string>
+    <string name="gps_start">Start</string>
+    <string name="gps_stop">Stop</string>
+    <string name="gps_hint">Outdoors, under the open sky. Press Start and leave the tablet still. It stops by itself after 10 minutes and keeps a file.</string>
+    <string name="gps_starting">Starting…</string>
+    <string name="gps_run">%1$d:%2$02d   satellites heard %3$d of %4$d, best signal %5$d dB-Hz</string>
+    <string name="gps_fix">Position found after %1$d s, accurate to %2$d m</string>
+    <string name="gps_no_fix">No position yet</string>
+    <string name="gps_done_fix">Finished. Satellites heard: %1$d. Position after %2$d s, accurate to %3$d m. The file is saved.</string>
+    <string name="gps_done_none">Finished. Satellites heard: %1$d. No position. The file is saved.</string>
+    <string name="gps_error">Error: %1$s</string>
 </resources>

@@ -144,6 +144,14 @@ normalize_needed_versions "$STAGE_DIR/bin/hw/w737-dt2w-service"
 "$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/w737-pen-service" 2>/dev/null || true
 normalize_needed_versions "$STAGE_DIR/bin/hw/w737-pen-service"
 
+# 8b2a1b. GPS test for outdoors (QMI over QRTR; no AIDL)
+"$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
+	"$DEV_DIR/hardware/gnss/w737_gps_probe.cpp" \
+	-llog \
+	-o "$STAGE_DIR/bin/hw/w737-gps-probe"
+"$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/w737-gps-probe" 2>/dev/null || true
+normalize_needed_versions "$STAGE_DIR/bin/hw/w737-gps-probe"
+
 # 8b2a2. Deep sleep policy (lets go of the wake lock that init takes; no AIDL)
 "$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -fPIE -pie -static-libstdc++ \
 	"$DEV_DIR/hardware/power/w737_sleep_service.cpp" \

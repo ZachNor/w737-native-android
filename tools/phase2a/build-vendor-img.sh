@@ -58,6 +58,8 @@ g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sa
 	"$DEV_DIR/hardware/input/w737_double_tap_test.cpp" -o "$WORK/host-double-tap-test"
 g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
 	"$DEV_DIR/hardware/input/w737_pen_eraser_test.cpp" -o "$WORK/host-pen-eraser-test"
+g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+	"$DEV_DIR/hardware/gnss/w737_gps_test.cpp" -o "$WORK/host-gps-test"
 # The AOSP Codec2 headers need Clang. They take addresses of members of null objects, which null and object-size report.
 HOST_CLANG="$(command -v clang++-18 || command -v clang++ || true)"
 [ -n "$HOST_CLANG" ] || die "clang++ not found (needed for the Codec2 host test)"
@@ -86,6 +88,7 @@ done
 "$WORK/host-health-test"
 "$WORK/host-double-tap-test"
 "$WORK/host-pen-eraser-test"
+"$WORK/host-gps-test"
 "$WORK/host-wifi-test"
 "$WORK/host-sleep-test"
 "$WORK/host-bluetooth-test-address" 5
@@ -130,6 +133,7 @@ for bin64 in \
 	"$STAGE/bin/hw/w737-camera-vcm-ctl" \
 	"$STAGE/bin/hw/w737-dt2w-service" \
 	"$STAGE/bin/hw/w737-pen-service" \
+	"$STAGE/bin/hw/w737-gps-probe" \
 	"$STAGE/bin/hw/w737-sleep-service" \
 	"$STAGE/lib64/hw/mapper.w737.so" \
 	"$STAGE/lib64/libminigbm_gralloc_w737_fix.so" \
@@ -323,6 +327,7 @@ install -m 0644 "$DEV_DIR/etc/init/w737-keymint.rc" "$STAGE/etc/init/w737-keymin
 install -m 0644 "$DEV_DIR/etc/init/w737-allocator.rc" "$STAGE/etc/init/w737-allocator.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-bluetooth.rc" "$STAGE/etc/init/w737-bluetooth.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-dt2w.rc" "$STAGE/etc/init/w737-dt2w.rc"
+install -m 0644 "$DEV_DIR/etc/init/w737-gps.rc" "$STAGE/etc/init/w737-gps.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-pen.rc" "$STAGE/etc/init/w737-pen.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-wifi.rc" "$STAGE/etc/init/w737-wifi.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-sleep.rc" "$STAGE/etc/init/w737-sleep.rc"

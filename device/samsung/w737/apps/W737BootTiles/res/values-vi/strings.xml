@@ -11,4 +11,15 @@
     <string name="sleep">Tự ngủ sâu</string>
     <string name="sleep_on">Khi dùng pin, sau 10 phút</string>
     <string name="sleep_off">Tắt</string>
+    <string name="gps">Thử GPS</string>
+    <string name="gps_start">Bắt đầu</string>
+    <string name="gps_stop">Dừng</string>
+    <string name="gps_hint">Ra ngoài trời, chỗ thoáng. Bấm Bắt đầu rồi để yên máy. Máy tự dừng sau 10 phút và tự lưu file.</string>
+    <string name="gps_starting">Đang khởi động…</string>
+    <string name="gps_run">%1$d:%2$02d   nghe được %3$d trên %4$d vệ tinh, mạnh nhất %5$d dB-Hz</string>
+    <string name="gps_fix">Đã có vị trí sau %1$d giây, sai số %2$d m</string>
+    <string name="gps_no_fix">Chưa có vị trí</string>
+    <string name="gps_done_fix">Xong. Nghe được %1$d vệ tinh. Có vị trí sau %2$d giây, sai số %3$d m. Đã lưu file.</string>
+    <string name="gps_done_none">Xong. Nghe được %1$d vệ tinh. Không có vị trí. Đã lưu file.</string>
+    <string name="gps_error">Lỗi: %1$s</string>
 </resources>
