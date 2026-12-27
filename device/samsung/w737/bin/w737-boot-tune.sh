@@ -73,6 +73,11 @@ selinux-test)
 	auditctl -r 0 # every denial counts, the system logs only 5 per second
 	setenforce 1
 	echo "w737-boot-tune: SELinux is $(getenforce) for $SECS s" >/dev/kmsg
+	# debug.w737.enforce_restart="media.swcodec audioserver ...": some things a process checks only when it starts
+	for service in $(getprop debug.w737.enforce_restart); do
+		setprop ctl.restart "$service"
+		sleep 1
+	done
 	sleep "$SECS"
 	setenforce 0
 	echo "w737-boot-tune: SELinux is $(getenforce) again" >/dev/kmsg
