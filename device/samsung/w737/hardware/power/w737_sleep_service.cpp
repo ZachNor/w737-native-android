@@ -201,6 +201,10 @@ int main(int argc, char** argv) {
         static_cast<int>(delay / 1000), static_cast<int>(check / 1000));
     if (test.active()) LOG(WARN, "TEST: over in %d s", static_cast<int>((test.limit(-1) - now_ms()) / 1000));
 
+    // Only for the timed test: sleep although a charger is plugged in, when nobody is there to unplug it
+    const bool any_power = test.active() && property("debug.w737.sleep_with_charger") == "1";
+    if (any_power) LOG(WARN, "TEST: a charger does not count");
+
     LinuxKernel kernel(timer);
     w737::SleepGate gate(kernel);
     w737::WifiKeeper keeper;
@@ -211,7 +215,7 @@ int main(int argc, char** argv) {
     for (;;) {
         if (test.over(now_ms())) disabled("the test is over");
         const bool screen_on = screen_is_on(backlight);
-        const w737::Power power = w737::read_power(kPowerSupplies);
+        const w737::Power power = any_power ? w737::Power::kBattery : w737::read_power(kPowerSupplies);
         policy.update(screen_on, power, touched, now_ms());
         touched = false;
 
