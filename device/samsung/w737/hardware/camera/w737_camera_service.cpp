@@ -165,38 +165,58 @@ bool wait_fence(const NativeHandle& fence) {
     return ret > 0 && (p.revents & (POLLERR | POLLNVAL)) == 0;
 }
 
-// A sensor that starts while the other one is still powered (its driver waits before it switches off) loses its I2C bus:
-// front to rear failed every time on 2026-12-27, after a pause never. address: end of the I2C device name.
-void wait_until_off(const char* address) {
-    DIR* const dir = ::opendir("/sys/bus/i2c/devices");
-    if (!dir) return;
-    std::string status;
-    while (const dirent* e = ::readdir(dir)) {
-        const std::string name = e->d_name;
-        if (name.size() > 5 && name.compare(name.size() - 5, 5, address) == 0 && name.compare(0, 4, "i2c-") != 0) {
-            // Something else may have the same address on another bus
-            const std::string node = "/sys/bus/i2c/devices/" + name;
-            char driver[64]{};
-            if (::readlink((node + "/driver").c_str(), driver, sizeof(driver) - 1) > 0 && std::strstr(driver, "s5k")) {
-                status = node + "/power/runtime_status";
+// Keeps both sensors powered while a camera is in use, and for a moment after it.
+//
+// A sensor without power pulls the lines of its I2C bus down. If the other camera keeps the bus controller (CCI) awake
+// meanwhile, the controller takes that for a transfer and the next one times out: rear, front, rear failed every time on
+// 2026-12-27. With a pause the controller sleeps and is set up again, and it works. So: no power cycle while one runs.
+class SensorPower {
+public:
+    void hold() {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        ++generation_;
+        if (!on_) set("on");
+        on_ = true;
+    }
+    void let_go() {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const uint64_t mine = ++generation_;
+        std::thread([this, mine] {
+            ::usleep(2500000);  // longer than the controller needs to fall asleep
+            const std::lock_guard<std::mutex> later(mutex_);
+            if (generation_ != mine) return;
+            set("auto");
+            on_ = false;
+        }).detach();
+    }
+    void reset() {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        set("auto");
+    }
+
+private:
+    static void set(const char* value) {
+        DIR* const dir = ::opendir("/sys/bus/i2c/devices");
+        if (!dir) return;
+        while (const dirent* e = ::readdir(dir)) {
+            const std::string node = std::string("/sys/bus/i2c/devices/") + e->d_name;
+            char driver[128]{};
+            if (::readlink((node + "/driver").c_str(), driver, sizeof(driver) - 1) <= 0 || !std::strstr(driver, "s5k")) continue;
+            const int fd = ::open((node + "/power/control").c_str(), O_WRONLY | O_CLOEXEC);
+            const auto size = static_cast<ssize_t>(std::strlen(value));
+            if (fd < 0 || ::write(fd, value, static_cast<size_t>(size)) != size) {
+                CLOGE("%s/power/control: %s", node.c_str(), std::strerror(errno));
             }
+            if (fd >= 0) ::close(fd);
         }
+        ::closedir(dir);
     }
-    ::closedir(dir);
-    if (status.empty()) return;
-    for (int i = 0; i < 90; ++i) {
-        char text[16]{};
-        std::FILE* const f = std::fopen(status.c_str(), "re");
-        const bool off = f && std::fgets(text, sizeof(text), f) && std::strncmp(text, "suspended", 9) == 0;
-        if (f) std::fclose(f);
-        if (off) {
-            if (i > 0) CLOGI("waited %d ms for the other sensor", i * 20);
-            return;
-        }
-        ::usleep(20000);
-    }
-    CLOGE("the other sensor is still on");
-}
+
+    std::mutex mutex_;
+    uint64_t generation_{0};
+    bool on_{false};
+};
+SensorPower g_power;
 
 class Session : public adevice::BnCameraDeviceSession {
 public:
@@ -386,6 +406,7 @@ private:
         worker_.join();
         lens_.park();
         engine_.close();
+        g_power.let_go();
         CLOGI("closed");
     }
 
@@ -418,7 +439,6 @@ private:
         const int h = full ? info_.full_h : info_.small_h;
         if (changed) {
             lens_.park();  // the sensor takes the supply of the lens away
-            if (!engine_.running()) wait_until_off(info_.front ? "-0037" : "-0010");
             if (!engine_.start(w - 16, h - 16)) return false;
             full_ = full;
             last_ = kWarmUpFrames;
@@ -667,7 +687,11 @@ public:
         const auto old = g_session.lock();
         if (old && old->is_open()) return error(acommon::Status::CAMERA_IN_USE);
         auto session = ndk::SharedRefBase::make<Session>(info_, camera_, callback);
-        if (!session->init()) return error(acommon::Status::INTERNAL_ERROR);
+        g_power.hold();
+        if (!session->init()) {
+            g_power.let_go();
+            return error(acommon::Status::INTERNAL_ERROR);
+        }
         vintf(session.get());
         static_cast<void>(AIBinder_linkToDeath(callback->asBinder().get(), death_.get(), nullptr));
         g_session = session;
@@ -806,6 +830,7 @@ int main(int argc, char** argv) {
         if (argc == 4 && std::strcmp(argv[1], "--shot") == 0) {
             status = take_shot(cameras, std::strcmp(argv[2], "front") == 0, argv[3]);
         } else {
+            g_power.reset();  // a crash may have left the sensors on
             ABinderProcess_setThreadPoolMaxThreadCount(4);
             ABinderProcess_startThreadPool();
             const auto provider = ndk::SharedRefBase::make<Provider>(cameras);
