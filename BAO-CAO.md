@@ -1,4 +1,4 @@
-**Tablet đang ở bản nào:** vendor b389990 (có camera, lấy nét, hai nút chuyển hệ), đang mở Android. Dùng được ngay: có.
+**Tablet đang ở bản nào:** vendor 95ffc7b. Dùng được ngay: có. Mọi thứ tối nay đều nằm trong bản này và đã qua hồi quy.
 
 # Báo cáo (mới nhất ở dưới)
 
@@ -37,9 +37,35 @@
 - **Đã build, chưa nạp:** 0df7eb0 (chỉnh màu).
 
 ## Đêm 27 rạng 28/12 (tự chạy, im lặng hoàn toàn)
-- **Đạt: camera sau hết bị cắt khung.** Xem trước, ảnh và video cùng một góc nhìn đầy đủ. Vẫn 30 khung/giây, CPU khoảng 55°C (bản cũ 85°C sau 22 giây). Không cần dùng GPU.
-- **Đạt: lấy nét nhanh hơn.** Từ mở app tới nét khoảng 1,4 giây (trước 2,0 giây), giới hạn an toàn của mô-tơ giữ nguyên.
-- **Đạt: ảnh 16:9 dùng hết bề ngang cảm biến**, 3264x1836 thay vì 1920x1080.
-- **Giữ: chỉnh màu mới.** Màu đậm và thật hơn; đổi lại nhiễu tăng chút và góc ảnh hơi ám nhẹ khi phòng tối. Số liệu là ước lượng, chưa có bảng màu để đo.
-- **Mic tai nghe Bluetooth: đã viết, chưa thử, đang tắt.** Cần tai nghe của bạn.
-- **USB-C xuất hình, GPS, LTE: có kế hoạch** ở `docs/PLAN-USBC-GPS-LTE.md`.
+
+### Đã đạt
+- **Camera sau hết bị cắt khung.** Xem trước, ảnh và video cùng một góc nhìn đầy đủ. Vẫn 30 khung/giây, CPU khoảng 55-58°C (bản cũ 85°C sau 22 giây). Không cần dùng GPU.
+- **Lấy nét nhanh hơn.** Từ mở app tới nét 1,0 đến 1,4 giây (trước 2,0 giây). Giới hạn an toàn của mô-tơ giữ nguyên.
+- **Ảnh 16:9 dùng hết bề ngang cảm biến**, 3264x1836 thay vì 1920x1080.
+- **Giữ bản chỉnh màu mới.** Màu đậm và thật hơn. Đổi lại nhiễu tăng chút, góc ảnh hơi ám nhẹ khi phòng tối. Số liệu là ước lượng vì không có bảng màu để đo.
+- **SELinux: có chính sách thật.** Mỗi dịch vụ một miền riêng, ảnh vendor có nhãn đầy đủ. Bật enforcing 10 phút lúc đang chạy: Wi-Fi, Bluetooth, camera, quay video, giải mã, luồng âm thanh đều chạy, rồi máy tự về permissive.
+- **Bộ canh mạng vẫn khởi động lại được máy khi enforcing**, sau đó mới boot enforcing một lần: lên mạng sau 68 giây.
+- **Ô "Debian" trong cài đặt nhanh** vẫn chạy, cả khi enforcing.
+- **KHOI-PHUC-TABLET** giờ nạp bản 95ffc7b.
+
+### Hỏng rồi sửa trong đêm
+- **Bảng nhãn ứng dụng SELinux sai một dòng** (lỗi của tôi) làm nhãn dữ liệu của mọi app bị ghi sai ở một lần boot. Nội dung dữ liệu không bị đụng; bản sau tự dán lại đúng, đã kiểm trên vài app.
+- **Lần boot enforcing lộ một lỗi:** không có tiếng và app camera sập khi bắt đầu quay. Đã sửa và kiểm bằng cách khởi động lại dịch vụ lúc đang enforcing. **Chưa boot enforcing lại** vì bạn chỉ cho một lần.
+- **Tablet tự reset một lần lúc 20:40:** bộ canh thứ hai của boot thử tưởng máy chết. Đã sửa; boot thường không dính.
+
+### Chưa xong hoặc chưa thử
+- **SELinux mặc định vẫn permissive.** Muốn bật hẳn thì cần thêm một lần boot enforcing có bạn đồng ý.
+- **Mic tai nghe Bluetooth: đã viết và build, đang tắt, chưa thử lần nào.** Chưa biết chip có gửi tiếng theo đường này không.
+- **Loa kêu thật:** chưa thử, đợi bạn. Đêm nay chỉ kiểm luồng âm thanh khi đang tắt tiếng.
+- **Tự nối lại Wi-Fi sau khi mất mạng lúc ngủ:** chưa kiểm được.
+- **USB-C xuất hình, GPS, LTE:** mới đọc mã, kế hoạch ở `docs/PLAN-USBC-GPS-LTE.md`.
+- **Play Integrity:** không làm, là giới hạn đã biết.
+
+### Cần tay bạn
+| Việc | Mất bao lâu |
+|---|---|
+| Bật máy sáng nay, xem có vào thẳng Android không | 1 phút |
+| Mở camera sau, xem góc rộng, lấy nét, màu có vừa ý không | 2 phút |
+| Phát một bài nhạc qua loa | 1 phút |
+| Thử mic tai nghe Bluetooth theo `HUONG-DAN.md` | 5 phút |
+| Trả lời: có cho boot SELinux enforcing lần nữa không | 0 phút |
