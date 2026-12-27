@@ -402,6 +402,9 @@
 (allow kernel device (dir (write add_name remove_name search)))
 (allow kernel device (chr_file (create setattr getattr unlink)))
 (allow kernel device (blk_file (create setattr getattr unlink)))
+; The second guard of a test boot is a shell of the ramdisk that runs on in the kernel domain. After 300 s it looks for
+; /dev/w737-net-guard-ok; if it may not see that file it resets a healthy tablet (2026-12-27, 20:40).
+(allow kernel device (file (getattr)))
 (allow kernel unlabeled (file (read getattr open)))
 (allow kernel unlabeled (dir (search)))
 (allow kernel vendor_file (file (read getattr open)))
