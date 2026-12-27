@@ -320,6 +320,10 @@
 (typeattributeset w737_memfd (w737_shared_tmpfs appdomain_tmpfs audioserver_tmpfs cameraserver_tmpfs mediaserver_tmpfs mediaextractor_tmpfs surfaceflinger_tmpfs system_server_tmpfs))
 (typeattributeset mlstrustedobject (w737_memfd))
 (allow domain w737_memfd (file (read write getattr map ioctl)))
+; At its start every process tries an ashmem ioctl on a memfd. If that is refused it falls back to /dev/ashmem, which this
+; kernel does not have, and gets no shared memory at all: no software codec, no sound (seen only when BOOTED enforcing).
+(allowx domain w737_memfd (ioctl file ((range 0x7701 0x770b))))
+(allowx domain tmpfs (ioctl file ((range 0x7701 0x770b))))
 
 ; --- Properties ---
 (allow domain w737_prop (file (read getattr map open)))
