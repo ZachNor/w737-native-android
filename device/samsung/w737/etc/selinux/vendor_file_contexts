@@ -1,2 +1,51 @@
-# Vendor file_contexts for Samsung Galaxy Book2 (SM-W737PZ) — Phase 2A
-# Default /vendor labels are supplied by platform plat_file_contexts.
+# File labels of the SM-W737PZ. The last line that fits a path wins. tools/phase2a/label-vendor.py writes the labels of
+# /vendor into vendor.img; init, ueventd and restorecon read the same file on the tablet. The general /vendor lines are
+# those of the platform, repeated so that the build needs no GSI.
+/vendor(/.*)?                                   u:object_r:vendor_file:s0
+/vendor/etc(/.*)?                               u:object_r:vendor_configs_file:s0
+/vendor/app(/.*)?                               u:object_r:vendor_app_file:s0
+/vendor/overlay(/.*)?                           u:object_r:vendor_overlay_file:s0
+/vendor/usr/keylayout(/.*)?                     u:object_r:vendor_keylayout_file:s0
+/vendor/usr/keychars(/.*)?                      u:object_r:vendor_keychars_file:s0
+/vendor/usr/idc(/.*)?                           u:object_r:vendor_idc_file:s0
+/vendor/etc/selinux/vendor_sepolicy\.cil        u:object_r:sepolicy_file:s0
+/vendor/etc/selinux/plat_pub_versioned\.cil     u:object_r:sepolicy_file:s0
+/vendor/etc/selinux/plat_sepolicy_vers\.txt     u:object_r:sepolicy_file:s0
+/vendor/etc/selinux/vendor_file_contexts        u:object_r:file_contexts_file:s0
+/vendor/etc/selinux/vendor_seapp_contexts       u:object_r:seapp_contexts_file:s0
+/vendor/etc/selinux/vendor_property_contexts    u:object_r:property_contexts_file:s0
+/vendor/etc/selinux/vendor_service_contexts     u:object_r:vendor_service_contexts_file:s0
+/vendor/etc/selinux/vendor_hwservice_contexts   u:object_r:hwservice_contexts_file:s0
+/vendor/etc/selinux/vendor_mac_permissions\.xml u:object_r:mac_perms_file:s0
+
+# Mesa, libdrm, the mapper and what they need are loaded into every app that draws
+/vendor/lib(64)?/hw                             u:object_r:vendor_hal_file:s0
+/vendor/lib(64)?/egl(/.*)?                      u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/gbm(/.*)?                      u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/hw/(mapper\.w737|vulkan\.freedreno)\.so u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/lib(gallium_dri|drm|drm_freedreno|gbm|gbm_mesa|base|c\+\+|c\+\+_shared|cutils|hardware|ui|z|minigbm_gralloc_w737_fix)\.so u:object_r:same_process_hal_file:s0
+
+# Services
+/vendor/bin/(qrtr-ns|rmtfs|tqftpserv)           u:object_r:w737_dsp_exec:s0
+/vendor/bin/w737-[a-z-]*\.sh                    u:object_r:w737_script_exec:s0
+/vendor/bin/hw/android\.hardware\.audio-service\.w737                           u:object_r:w737_audio_exec:s0
+/vendor/bin/hw/android\.hardware\.bluetooth-service\.w737                       u:object_r:w737_bluetooth_exec:s0
+/vendor/bin/hw/android\.hardware\.camera\.provider-service\.w737                u:object_r:w737_camera_exec:s0
+/vendor/bin/hw/android\.hardware\.composer\.hwc3-service\.drm                   u:object_r:w737_composer_exec:s0
+/vendor/bin/hw/android\.hardware\.graphics\.allocator-service\.w737             u:object_r:w737_allocator_exec:s0
+/vendor/bin/hw/android\.hardware\.lights(-aidl)?-service\.w737                  u:object_r:w737_lights_exec:s0
+/vendor/bin/hw/android\.hardware\.health-service\.w737                          u:object_r:w737_health_exec:s0
+/vendor/bin/hw/android\.hardware\.sensors-service\.w737                         u:object_r:w737_sensors_exec:s0
+/vendor/bin/hw/android\.hardware\.media\.c2-service\.w737                       u:object_r:w737_codec2_exec:s0
+/vendor/bin/hw/android\.hardware\.security\.keymint-service\.w737               u:object_r:w737_keymint_exec:s0
+/vendor/bin/hw/android\.hardware\.wifi-service\.w737                            u:object_r:w737_wifi_exec:s0
+/vendor/bin/hw/(wpa_supplicant|hostapd)                                         u:object_r:w737_supplicant_exec:s0
+/vendor/bin/hw/w737-dt2w-service                                                u:object_r:w737_input_exec:s0
+/vendor/bin/hw/w737-sleep-service                                               u:object_r:w737_sleep_exec:s0
+
+# Device nodes
+/dev/dri(/.*)?                                  u:object_r:gpu_device:s0
+/dev/media[0-9]+                                u:object_r:video_device:s0
+/dev/v4l-subdev[0-9]+                           u:object_r:video_device:s0
+/dev/fastrpc-.*                                 u:object_r:w737_dsp_device:s0
+/dev/qcom_rmtfs_mem[0-9]+                       u:object_r:w737_dsp_device:s0

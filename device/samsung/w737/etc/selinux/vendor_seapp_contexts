@@ -1,1 +1,2 @@
-# Vendor seapp_contexts for Samsung Galaxy Book2 (SM-W737PZ) — Phase 2A
+# App labels of the SM-W737PZ
+user=_app name=org.w737.boottiles domain=w737_tiles_app type=app_data_file levelFrom=all

@@ -8,7 +8,7 @@ service vendor.w737-sleep /vendor/bin/hw/w737-sleep-service
     group system wakelock
     capabilities BLOCK_SUSPEND WAKE_ALARM
     onrestart write /sys/power/wake_lock w737_no_deep_suspend
-    seclabel u:r:vendor_init:s0
+    seclabel u:r:w737_sleep:s0
 
 on property:persist.vendor.w737.autosleep=* && property:sys.boot_completed=1
     restart vendor.w737-sleep
@@ -24,7 +24,7 @@ service vendor.w737-autosleep-test /vendor/bin/w737-boot-tune.sh autosleep-test
     group root log system wakelock
     disabled
     oneshot
-    seclabel u:r:init:s0
+    seclabel u:r:w737_script:s0
 
 on property:debug.w737.autosleep_s=* && property:sys.boot_completed=1
     start vendor.w737-autosleep-test
@@ -46,7 +46,7 @@ service vendor.w737-wowlan-off /system/bin/iw phy phy0 wowlan disable
     capabilities NET_ADMIN
     disabled
     oneshot
-    seclabel u:r:init:s0
+    seclabel u:r:w737_script:s0
 
 service vendor.w737-wowlan-on /system/bin/iw phy phy0 wowlan enable disconnect magic-packet
     user root
@@ -54,7 +54,7 @@ service vendor.w737-wowlan-on /system/bin/iw phy phy0 wowlan enable disconnect m
     capabilities NET_ADMIN
     disabled
     oneshot
-    seclabel u:r:init:s0
+    seclabel u:r:w737_script:s0
 
 # For tests: setprop debug.w737.wifi_drop 1 takes the network away like a lost access point
 service vendor.w737-wifi-drop /system/bin/iw dev wlan0 disconnect
@@ -63,7 +63,7 @@ service vendor.w737-wifi-drop /system/bin/iw dev wlan0 disconnect
     capabilities NET_ADMIN
     disabled
     oneshot
-    seclabel u:r:init:s0
+    seclabel u:r:w737_script:s0
 
 on property:vendor.w737.sleep_wifi_lost=*
     start vendor.w737-wowlan-off
@@ -82,7 +82,7 @@ service vendor.w737-power-snapshot /vendor/bin/w737-boot-tune.sh power-snapshot
     group root log system
     disabled
     oneshot
-    seclabel u:r:init:s0
+    seclabel u:r:w737_script:s0
 
 on property:debug.w737.power_snapshot=* && property:sys.boot_completed=1
     start vendor.w737-power-snapshot

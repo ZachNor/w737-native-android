@@ -4,7 +4,7 @@ service vendor.w737-dt2w /vendor/bin/hw/w737-dt2w-service
     class late_start
     user system
     group input system
-    seclabel u:r:vendor_init:s0
+    seclabel u:r:w737_input:s0
 
 on property:persist.vendor.w737.dt2w=0
     stop vendor.w737-dt2w

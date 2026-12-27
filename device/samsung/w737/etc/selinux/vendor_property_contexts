@@ -1,2 +1,4 @@
-# Vendor property_contexts for Samsung Galaxy Book2 (SM-W737PZ) — Phase 2A
-# Default ro.vendor.*/vendor.*/persist.vendor.*/ro.hardware.* prefixes are supplied by plat_property_contexts.
+# Property labels of the SM-W737PZ. Everything else under vendor. has the label of the platform.
+vendor.w737.                u:object_r:w737_prop:s0
+persist.vendor.w737.        u:object_r:w737_prop:s0
+vendor.w737.boot_choice     u:object_r:w737_boot_prop:s0 exact string

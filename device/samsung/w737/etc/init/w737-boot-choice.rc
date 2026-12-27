@@ -5,14 +5,14 @@ service vendor.w737-boot-choice /vendor/bin/w737-boot-choice.sh
     group root log
     disabled
     oneshot
-    seclabel u:r:init:s0
+    seclabel u:r:w737_script:s0
 
 service vendor.w737-boot-ok /vendor/bin/w737-boot-choice.sh ok
     user root
     group root log
     disabled
     oneshot
-    seclabel u:r:init:s0
+    seclabel u:r:w737_script:s0
 
 on property:vendor.w737.boot_choice=* && property:sys.boot_completed=1
     start vendor.w737-boot-choice

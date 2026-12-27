@@ -348,6 +348,9 @@ for sef in \
 	vendor_mac_permissions.xml; do
 	install -m 0644 "$DEV_DIR/etc/selinux/$sef" "$STAGE/etc/selinux/$sef"
 done
+# The composer comes with the label of the time before there was a policy
+sed -i 's/u:r:vendor_init:s0/u:r:w737_composer:s0/' "$STAGE/etc/init/hwc3-drm.rc"
+grep -q 'seclabel u:r:w737_composer:s0' "$STAGE/etc/init/hwc3-drm.rc" || die "hwc3-drm.rc has no label"
 install -m 0644 "$DEV_DIR/etc/wifi/wpa_supplicant.conf" "$STAGE/etc/wifi/wpa_supplicant.conf"
 install -m 0644 "$DEV_DIR/etc/wifi/wpa_supplicant_overlay.conf" "$STAGE/etc/wifi/wpa_supplicant_overlay.conf"
 for perm_xml in "$DEV_DIR"/etc/permissions/*.xml; do
@@ -725,6 +728,9 @@ if [ "$BLK_SZ" != "4096" ]; then
 	die "vendor.img block size is '$BLK_SZ' (expected 4096)"
 fi
 printf 'Verified vendor.img ext4 Block size = %s bytes\n' "$BLK_SZ"
+
+python3 "$SCRIPT_DIR/label-vendor.py" "$VENDOR_IMG" "$STAGE" "$DEV_DIR/etc/selinux/vendor_file_contexts"
+e2fsck -fn "$VENDOR_IMG"
 
 # Save manifest listing all staged vendor files & symlinks
 (cd "$STAGE" && find . \( -type f -o -type l \) | sort) >"$OUT_DIR/vendor-files.manifest"

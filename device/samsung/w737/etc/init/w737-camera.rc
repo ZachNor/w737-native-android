@@ -8,7 +8,7 @@ service vendor.w737-camera /vendor/bin/hw/android.hardware.camera.provider-servi
     group camera
     setenv LIBCAMERA_LOG_FILE syslog
     restart_period 30
-    seclabel u:r:vendor_init:s0
+    seclabel u:r:w737_camera:s0
 
 on boot && property:persist.vendor.w737.camera.disable=1
     stop vendor.w737-camera
@@ -21,7 +21,7 @@ service vendor.w737-camera-shot-back /vendor/bin/hw/android.hardware.camera.prov
     setenv LIBCAMERA_LOG_FILE syslog
     disabled
     oneshot
-    seclabel u:r:vendor_init:s0
+    seclabel u:r:w737_script:s0
 
 service vendor.w737-camera-shot-front /vendor/bin/hw/android.hardware.camera.provider-service.w737 --shot front /data/local/tmp/w737-shot-front.jpg
     user root
@@ -29,7 +29,7 @@ service vendor.w737-camera-shot-front /vendor/bin/hw/android.hardware.camera.pro
     setenv LIBCAMERA_LOG_FILE syslog
     disabled
     oneshot
-    seclabel u:r:vendor_init:s0
+    seclabel u:r:w737_script:s0
 
 on property:debug.w737.camera_shot=back
     start vendor.w737-camera-shot-back

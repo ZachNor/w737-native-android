@@ -41,6 +41,31 @@ ramoops_text() {
 }
 
 case "$MODE" in
+selinux)
+	# For one test boot: enforcing from here on, only with w737.selinux=enforcing on the kernel command line
+	case " $(cat /proc/cmdline) " in
+	*" w737.selinux=enforcing "*)
+		setenforce 1
+		echo "w737-boot-tune: SELinux is $(getenforce)" >/dev/kmsg
+		;;
+	esac
+	;;
+
+selinux-test)
+	# "setprop debug.w737.enforce_s 600": enforcing for that long (10 to 900 s), then permissive again by itself
+	SECS="$(getprop debug.w737.enforce_s)"
+	case "$SECS" in
+	'' | *[!0-9]*) exit 0 ;;
+	esac
+	{ [ "${#SECS}" -le 3 ] && [ "$SECS" -ge 10 ] && [ "$SECS" -le 900 ]; } || exit 1
+	trap 'setenforce 0' EXIT
+	setenforce 1
+	echo "w737-boot-tune: SELinux is $(getenforce) for $SECS s" >/dev/kmsg
+	sleep "$SECS"
+	setenforce 0
+	echo "w737-boot-tune: SELinux is $(getenforce) again" >/dev/kmsg
+	;;
+
 kmsg-log)
 	# Event-driven blocking stream of /proc/kmsg onto persistent W737_A16 bootlogs dir
 	mkdir -p /mnt/vendor/bootlogs

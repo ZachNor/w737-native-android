@@ -23,4 +23,4 @@ service vendor.w737-bluetooth /vendor/bin/hw/android.hardware.bluetooth-service.
     user bluetooth
     group bluetooth
     capabilities NET_ADMIN
-    seclabel u:r:vendor_init:s0
+    seclabel u:r:w737_bluetooth:s0

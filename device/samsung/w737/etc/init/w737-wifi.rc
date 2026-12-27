@@ -5,4 +5,4 @@ service vendor.w737-wifi /vendor/bin/hw/android.hardware.wifi-service.w737
     user wifi
     group wifi inet
     capabilities NET_ADMIN
-    seclabel u:r:vendor_init:s0
+    seclabel u:r:w737_wifi:s0

@@ -12,8 +12,9 @@ on early-init
     write /sys/module/usbcore/parameters/autosuspend -1
     # Phase 2A Dev Alpha: start event-driven persistent kernel/init kmsg capture to /mnt/vendor/bootlogs
     start vendor.w737-kmsg-log
-    # Ends at once unless the kernel command line asks for it
+    # These two end at once unless the kernel command line asks for them
     start vendor.w737-net-guard
+    start vendor.w737-selinux
 
 on init
     # Expose UFS by-name symlinks at /dev/block/by-name alongside Android boot_devices path
@@ -49,13 +50,13 @@ on fs
 on post-fs
     # Must be done before adbd starts: adbd uses USB for good if it finds /dev/usb-ffs/adb/ep0, and without
     # a USB device controller it then tries to bind the gadget every second forever
-    exec u:r:init:s0 root root -- /vendor/bin/w737-boot-tune.sh usb-ffs
+    exec u:r:w737_script:s0 root root -- /vendor/bin/w737-boot-tune.sh usb-ffs
     start vendor.w737-logcat-log
-    exec_background u:r:init:s0 root root -- /vendor/bin/w737-boot-tune.sh dmesg-snap post-fs
+    exec_background u:r:w737_script:s0 root root -- /vendor/bin/w737-boot-tune.sh dmesg-snap post-fs
 
 on post-fs-data
     setprop persist.traced.enable 0
-    exec_background u:r:init:s0 root root -- /vendor/bin/w737-boot-tune.sh dmesg-snap post-fs-data
+    exec_background u:r:w737_script:s0 root root -- /vendor/bin/w737-boot-tune.sh dmesg-snap post-fs-data
     mkdir /data/vendor/wifi 0770 wifi wifi
     mkdir /data/vendor/wifi/wpa 0770 wifi wifi
     mkdir /data/vendor/wifi/wpa/sockets 0770 wifi wifi
@@ -103,17 +104,17 @@ on boot
     setprop service.adb.tcp.port 5555
 
     # Run globbed sysfs hardware tune (sound pmdown_time=-1, geni_se_qup/gi2c, MSS remoteproc)
-    exec_background u:r:init:s0 root root -- /vendor/bin/w737-boot-tune.sh boot
+    exec_background u:r:w737_script:s0 root root -- /vendor/bin/w737-boot-tune.sh boot
 
     # Stage-0 UEFI initramfs pre-mounts unencrypted /data without mount_all, so trigger nonencrypted explicitly
     trigger nonencrypted
 
 on property:sys.usb.ffs.ready=1
     # Bind UDC (lower Port 0 dwc3 a600000.usb or first available UDC) for early adbd
-    exec_background u:r:init:s0 root root -- /vendor/bin/w737-boot-tune.sh udc
+    exec_background u:r:w737_script:s0 root root -- /vendor/bin/w737-boot-tune.sh udc
 
 on property:sys.boot_completed=1
-    exec_background u:r:init:s0 root root -- /vendor/bin/w737-boot-tune.sh post-boot
+    exec_background u:r:w737_script:s0 root root -- /vendor/bin/w737-boot-tune.sh post-boot
 
 on property:ro.persistent_properties.ready=true
     setprop persist.traced.enable 0
@@ -124,14 +125,14 @@ service vendor.w737-kmsg-log /vendor/bin/w737-boot-tune.sh kmsg-log
     group root log
     disabled
     oneshot
-    seclabel u:r:init:s0
+    seclabel u:r:w737_script:s0
 
 service vendor.w737-logcat-log /vendor/bin/w737-boot-tune.sh logcat-log
     user root
     group root log
     disabled
     oneshot
-    seclabel u:r:init:s0
+    seclabel u:r:w737_script:s0
 
 # Test boots without anybody at the tablet: reboots into Debian if Android does not get onto the network. Only with
 # w737.net_guard=<s> on the kernel command line, i.e. from the GRUB entry "Android 16 (Remote Test Watchdog)".
@@ -140,7 +141,25 @@ service vendor.w737-net-guard /vendor/bin/w737-net-guard.sh
     group root log
     disabled
     oneshot
-    seclabel u:r:init:s0
+    seclabel u:r:w737_script:s0
+
+# SELinux is permissive (kernel command line). For tests: enforcing for one boot, or for some seconds.
+service vendor.w737-selinux /vendor/bin/w737-boot-tune.sh selinux
+    user root
+    group root
+    disabled
+    oneshot
+    seclabel u:r:w737_script:s0
+
+service vendor.w737-selinux-test /vendor/bin/w737-boot-tune.sh selinux-test
+    user root
+    group root
+    disabled
+    oneshot
+    seclabel u:r:w737_script:s0
+
+on property:debug.w737.enforce_s=*
+    start vendor.w737-selinux-test
 
 # One controlled suspend for tests: "setprop debug.w737.suspend_test 30" suspends the machine and the RTC
 # wakes it 30 s later (10 to 900). Never runs by itself. Log: /mnt/vendor/bootlogs/suspend-test.log, the kernel log of
@@ -152,7 +171,7 @@ service vendor.w737-suspend-test /vendor/bin/w737-boot-tune.sh suspend-test
     group root log system
     disabled
     oneshot
-    seclabel u:r:init:s0
+    seclabel u:r:w737_script:s0
 
 on property:debug.w737.suspend_test=*
     start vendor.w737-suspend-test
@@ -163,7 +182,7 @@ service vendor.w737-lights /vendor/bin/hw/android.hardware.lights-aidl-service.w
     user system
     group system
     shutdown critical
-    seclabel u:r:vendor_init:s0
+    seclabel u:r:w737_lights:s0
 
 # Native C++20 AIDL Health HAL V3 Service (reads /sys/class/power_supply/*)
 service vendor.w737-health /vendor/bin/hw/android.hardware.health-service.w737
@@ -171,7 +190,7 @@ service vendor.w737-health /vendor/bin/hw/android.hardware.health-service.w737
     user root
     group root
     capabilities WAKE_ALARM
-    seclabel u:r:vendor_init:s0
+    seclabel u:r:w737_health:s0
 
 # Native C++20 AIDL Audio HAL V3 Service (IConfig/IModule/IFactory; unblocks audioserver)
 service vendor.audio-hal-aidl /vendor/bin/hw/android.hardware.audio-service.w737
@@ -182,17 +201,15 @@ service vendor.audio-hal-aidl /vendor/bin/hw/android.hardware.audio-service.w737
     rlimit rtprio 10 10
     ioprio rt 4
     stdio_to_kmsg
-    seclabel u:r:vendor_init:s0
+    seclabel u:r:w737_audio:s0
 
 # Native C++20 AIDL Sensors HAL V3 Service (SLPI accelerometer over AF_QIPCRTR service 400)
-# For enforcing SELinux: label the binary hal_sensors_default_exec, drop the seclabel so that it runs
-# as hal_sensors_default, and allow that domain "self:qipcrtr_socket create_socket_perms_no_ioctl"
 service vendor.w737-sensors /vendor/bin/hw/android.hardware.sensors-service.w737
     interface aidl android.hardware.sensors.ISensors/default
     class hal
     user system
     group system
-    seclabel u:r:vendor_init:s0
+    seclabel u:r:w737_sensors:s0
 
 # Native C++20 AIDL Codec2 V1 Service (Venus hardware video decoders). Group camera opens /dev/video*.
 # To switch it off without flashing: setprop persist.vendor.w737.codec2.disable 1, then reboot.
@@ -201,7 +218,7 @@ service vendor.w737-codec2 /vendor/bin/hw/android.hardware.media.c2-service.w737
     class hal
     user mediacodec
     group camera mediacodec
-    seclabel u:r:vendor_init:s0
+    seclabel u:r:w737_codec2:s0
 
 # Venus check: "setprop debug.w737.venus_probe 1" decodes the built-in test pictures, then encodes pictures, decodes
 # them again and logs the results under the tag w737_codec2. Never runs by itself. Same user and groups as the Codec2 service.
@@ -210,7 +227,7 @@ service vendor.w737-venus-probe /vendor/bin/hw/android.hardware.media.c2-service
     group camera mediacodec
     disabled
     oneshot
-    seclabel u:r:vendor_init:s0
+    seclabel u:r:w737_codec2:s0
 
 on property:debug.w737.venus_probe=1
     start vendor.w737-venus-probe
@@ -222,21 +239,21 @@ service vendor.qrtr-ns /vendor/bin/qrtr-ns -f 1
     user root
     group root
     stdio_to_kmsg
-    seclabel u:r:vendor_init:s0
+    seclabel u:r:w737_dsp:s0
 
 service vendor.rmtfs /vendor/bin/w737-boot-tune.sh rmtfs-daemon
     class core
     user root
     group root
     stdio_to_kmsg
-    seclabel u:r:vendor_init:s0
+    seclabel u:r:w737_dsp:s0
 
 service vendor.tqftpserv /vendor/bin/tqftpserv
     class core
     user root
     group root
     stdio_to_kmsg
-    seclabel u:r:vendor_init:s0
+    seclabel u:r:w737_dsp:s0
 
 # wpa_supplicant (AIDL ISupplicant V4); started on demand by the Wi-Fi framework
 service wpa_supplicant /vendor/bin/hw/wpa_supplicant -O/data/vendor/wifi/wpa/sockets -g@android:wpa_wlan0
@@ -248,7 +265,7 @@ service wpa_supplicant /vendor/bin/hw/wpa_supplicant -O/data/vendor/wifi/wpa/soc
     capabilities NET_ADMIN NET_RAW
     disabled
     oneshot
-    seclabel u:r:vendor_init:s0
+    seclabel u:r:w737_supplicant:s0
 
 # hostapd (AIDL IHostapd V3); started on demand by the Wi-Fi framework for the hotspot
 service hostapd /vendor/bin/hw/hostapd
@@ -259,7 +276,7 @@ service hostapd /vendor/bin/hw/hostapd
     capabilities NET_ADMIN NET_RAW
     disabled
     oneshot
-    seclabel u:r:vendor_init:s0
+    seclabel u:r:w737_supplicant:s0
 
 # Qualcomm FastRPC SDSP daemon (open-source linux-msm/hexagonrpc; serves on-device sensor registry).
 # stdio_to_kmsg would lose its output: init on this GSI creates no /dev/kmsg_debug, so the script
@@ -269,4 +286,4 @@ service vendor.w737-hexagonrpcd /vendor/bin/w737-boot-tune.sh slpi-daemon
     user root
     group root
     oneshot
-    seclabel u:r:vendor_init:s0
+    seclabel u:r:w737_dsp:s0
