@@ -113,3 +113,21 @@
 - **Lần khởi động cuối lúc 04:50 không xác nhận được** vì ADB đã tắt cùng lúc. Trước đó cờ tự nhớ đã đọc lại đúng (`android_ok=1`, tự nhớ bật).
 - USB cứu hộ chưa boot thử trên tablet.
 - Độ sáng còn để mức thấp của ban đêm; kéo thanh sáng lên khi cần.
+
+### Dọn laptop, 05:06
+- **Trống từ 177,1 GB lên 178,9 GB.** Xóa hẳn 35 thư mục build cũ, 1,8 GB; mã của cả 35 đều đã trên git. Thùng rác của bạn không bị đụng.
+- **Giữ, đã khớp SHA-256:** vendor 8df65d4 (đang chạy) và 95ffc7b (bản lùi), kernel 73e8b90 (đang chạy), 921b646 (bản lùi) và e826be9 (thử màn ngoài tối thứ Hai), bản đích của KHOI-PHUC-TABLET.
+- File thử `dp-*` trên ESP của tablet còn lại, vì tối thứ Hai cần.
+
+| Lớn nhất còn lại | MB | Ghi chú |
+|---|---|---|
+| `w737-artifacts/backup-userdata` | 3.301 | ảnh dữ liệu Android cũ, không dựng lại được. Bạn quyết |
+| `w737-native-android` | 3.287 | thư mục dự án; phần `out` tôi không được đọc nên để nguyên |
+| `w737-artifacts/usb-cuu-ho` | 1.754 | ảnh USB cứu hộ |
+| `w737-artifacts/tu-waydroid` | 641 | file cá nhân của bạn |
+| `w737-vp9-test/camera` | 166 | ảnh thử camera |
+| `w737-vp9-test/but` | 115 | thử bút |
+| `w737-vp9-test/stage-b` | 105 | đo cũ |
+| `w737-vp9-test/batch1` | 84 | đo cũ |
+| kernel e826be9, 921b646, 73e8b90 | 72 mỗi bản | giữ |
+| `w737-vp9-test/batch3-sleep` | 64 | nhật ký ngủ |
