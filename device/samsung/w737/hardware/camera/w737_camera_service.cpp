@@ -417,7 +417,7 @@ private:
         if (settings.find(ANDROID_SCALER_CROP_REGION, &region) && region.count == 4) {
             zoom = {region.data.i32[0], region.data.i32[1], region.data.i32[2], region.data.i32[3]};
         }
-        const ArgbView source{frame.map->data() + frame.offset, engine_.stride(), engine_.width(), engine_.height()};
+        const ArgbView source{frame.map->data(), engine_.stride(), engine_.width(), engine_.height()};
         std::vector<bool> good;
         frame.map->begin();
         for (const Output& o : p.outputs) good.push_back(wait_fence(o.fence) && make(source, zoom, settings, o));
@@ -654,7 +654,7 @@ int take_shot(const Cameras& cameras, bool front, const char* path) {
         CLOGE("shot: no picture");
         return 1;
     }
-    const ArgbView source{frame.map->data() + frame.offset, engine.stride(), engine.width(), engine.height()};
+    const ArgbView source{frame.map->data(), engine.stride(), engine.width(), engine.height()};
     frame.map->begin();
     const std::vector<uint8_t> file = Converter::to_jpeg(source, 95, 0);
     frame.map->end();

@@ -7,7 +7,9 @@
 #include <android/log.h>
 #include <libcamera/libcamera.h>
 
+#include <fcntl.h>
 #include <linux/dma-buf.h>
+#include <linux/dma-heap.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -16,6 +18,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -59,10 +62,23 @@ private:
     uint8_t* base_{nullptr};
 };
 
+// A DMA-BUF of the system heap: ordinary cached memory, nothing but the CPU touches these pictures.
+inline int system_heap(size_t length) {
+    const int heap = ::open("/dev/dma_heap/system", O_RDWR | O_CLOEXEC);
+    if (heap < 0) return -1;
+    dma_heap_allocation_data arg{};
+    arg.len = length;
+    arg.fd_flags = O_RDWR | O_CLOEXEC;
+    const int ret = ::ioctl(heap, DMA_HEAP_IOCTL_ALLOC, &arg);
+    const int saved = errno;
+    ::close(heap);
+    errno = saved;
+    return ret < 0 ? -1 : static_cast<int>(arg.fd);
+}
+
 struct SourceFrame {
     libcamera::Request* request{nullptr};
     const DmaMap* map{nullptr};
-    size_t offset{0};
     uint64_t number{0};  // counts from 1 after every start
     int64_t timestamp_ns{0};
     int64_t exposure_ns{0};
@@ -122,23 +138,30 @@ public:
         stride_ = static_cast<int>(stream.stride);
         config_ = std::move(config);
         libcamera::Stream* const s = config_->at(0).stream();
-        allocator_ = std::make_unique<libcamera::FrameBufferAllocator>(camera_);
-        if (allocator_->allocate(s) < 0) {
-            CLOGE("no frame buffers");
-            clear();
-            return false;
-        }
-        for (const auto& buffer : allocator_->buffers(s)) {
-            const libcamera::FrameBuffer::Plane& plane = buffer->planes()[0];
-            auto map = std::make_unique<DmaMap>(plane.fd.get(), plane.offset + plane.length, false);
+        // Our own buffers: the allocator of libcamera takes the CMA heap first, which has room for only one of them.
+        const size_t bytes = stream.frameSize;
+        for (unsigned int i = 0; i < stream.bufferCount; ++i) {
+            int fd = system_heap(bytes);
+            if (fd < 0 || bytes < static_cast<size_t>(stride_) * static_cast<size_t>(height_)) {
+                CLOGE("no frame buffer of %zu bytes: %s", bytes, std::strerror(errno));
+                if (fd >= 0) ::close(fd);
+                clear();
+                return false;
+            }
+            libcamera::FrameBuffer::Plane plane;
+            plane.fd = libcamera::SharedFD(std::move(fd));
+            plane.offset = 0;
+            plane.length = static_cast<unsigned int>(bytes);
+            const std::vector<libcamera::FrameBuffer::Plane> planes{plane};
+            auto buffer = std::make_unique<libcamera::FrameBuffer>(planes);
+            auto map = std::make_unique<DmaMap>(plane.fd.get(), bytes, false);
             auto request = camera_->createRequest(maps_.size());
-            if (!map->data() || plane.length < static_cast<size_t>(stride_) * static_cast<size_t>(height_) || !request ||
-                request->addBuffer(s, buffer.get()) < 0) {
+            if (!map->data() || !request || request->addBuffer(s, buffer.get()) < 0) {
                 CLOGE("cannot use a frame buffer");
                 clear();
                 return false;
             }
-            offsets_.push_back(plane.offset);
+            frames_.push_back(std::move(buffer));
             maps_.push_back(std::move(map));
             requests_.push_back(std::move(request));
         }
@@ -215,7 +238,6 @@ private:
         SourceFrame frame;
         frame.request = request;
         frame.map = maps_[request->cookie()].get();
-        frame.offset = offsets_[request->cookie()];
         frame.number = ++number_;
         const libcamera::ControlList& facts = request->metadata();
         frame.timestamp_ns = facts.get(libcamera::controls::SensorTimestamp)
@@ -231,9 +253,7 @@ private:
     void clear() {
         requests_.clear();
         maps_.clear();
-        offsets_.clear();
-        if (allocator_ && config_) allocator_->free(config_->at(0).stream());
-        allocator_.reset();
+        frames_.clear();
         config_.reset();
         asked_w_ = asked_h_ = 0;
         const std::lock_guard<std::mutex> lock(mutex_);
@@ -242,10 +262,9 @@ private:
 
     const std::shared_ptr<libcamera::Camera> camera_;
     std::unique_ptr<libcamera::CameraConfiguration> config_;
-    std::unique_ptr<libcamera::FrameBufferAllocator> allocator_;
+    std::vector<std::unique_ptr<libcamera::FrameBuffer>> frames_;
     std::vector<std::unique_ptr<libcamera::Request>> requests_;
     std::vector<std::unique_ptr<DmaMap>> maps_;
-    std::vector<size_t> offsets_;
     int width_{0}, height_{0}, stride_{0};
     int asked_w_{0}, asked_h_{0};
     bool opened_{false};
