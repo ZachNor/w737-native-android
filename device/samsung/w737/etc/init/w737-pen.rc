@@ -4,6 +4,7 @@ service vendor.w737-pen /vendor/bin/hw/w737-pen-service
     class late_start
     user system
     group input system
+    priority -10
     disabled
     seclabel u:r:w737_input:s0
 

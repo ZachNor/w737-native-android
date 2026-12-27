@@ -71,6 +71,19 @@ int create_pen(int pen) {
     return -1;
 }
 
+bool is_down(const unsigned char* keys, int code) { return (keys[code / 8] >> (code % 8) & 1) != 0; }
+
+void resync(int pen, w737::PenEraser* eraser, std::vector<w737::PenEraser::Event>* events) {
+    unsigned char keys[KEY_MAX / 8 + 1]{};
+    if (ioctl(pen, EVIOCGKEY(sizeof(keys)), keys) < 0) return;
+    std::vector<w737::PenEraser::Event> axes;
+    for (const int axis : kAxes) {
+        input_absinfo info{};
+        if (ioctl(pen, EVIOCGABS(axis), &info) == 0) axes.push_back({EV_ABS, static_cast<uint16_t>(axis), info.value});
+    }
+    eraser->resync(is_down(keys, BTN_TOOL_PEN), is_down(keys, BTN_TOUCH), is_down(keys, BTN_STYLUS), axes, events);
+}
+
 }  // namespace
 
 int main() {
@@ -101,6 +114,7 @@ int main() {
         for (size_t i = 0; i < static_cast<size_t>(n) / sizeof(in[0]); ++i) {
             eraser.on_event({in[i].type, in[i].code, in[i].value}, &events);
         }
+        if (eraser.lost()) resync(pen, &eraser, &events);
         if (events.empty()) continue;
         raw.assign(events.size(), input_event{});
         for (size_t i = 0; i < events.size(); ++i) {

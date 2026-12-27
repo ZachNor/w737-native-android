@@ -21,15 +21,17 @@ public:
     // One event in. *out gets what has to be written now: nothing until the end of a frame (SYN_REPORT).
     void on_event(const Event& e, std::vector<Event>* out) {
         if (e.type == EV_SYN && e.code == SYN_DROPPED) {
-            // The kernel lost events of ours: lift the pen, the next frames say where it is
+            // We were too slow and the kernel threw events away. Nothing up to the next SYN_REPORT is of use, and what did
+            // not change since then is not sent again: the caller has to ask for the state, see resync().
             axes_.clear();
-            near_ = touch_ = button_ = false;
             dropped_ = true;
-            leave(out);
             return;
         }
         if (dropped_) {
-            dropped_ = !(e.type == EV_SYN && e.code == SYN_REPORT);
+            if (e.type == EV_SYN && e.code == SYN_REPORT) {
+                dropped_ = false;
+                lost_ = true;
+            }
             return;
         }
         if (e.type == EV_KEY) {
@@ -43,6 +45,21 @@ public:
             return;
         }
         if (e.code == SYN_REPORT) frame(out);
+    }
+
+    // True once after lost events
+    bool lost() {
+        const bool lost = lost_;
+        lost_ = false;
+        return lost;
+    }
+    // The state of the digitizer now. A line that is being drawn goes on.
+    void resync(bool near, bool touch, bool button, const std::vector<Event>& axes, std::vector<Event>* out) {
+        near_ = near;
+        touch_ = touch;
+        button_ = button;
+        axes_ = axes;
+        frame(out);
     }
 
 private:
@@ -73,7 +90,7 @@ private:
     }
 
     std::vector<Event> axes_;  // of the frame that is being read
-    bool near_{false}, touch_{false}, button_{false}, dropped_{false};
+    bool near_{false}, touch_{false}, button_{false}, dropped_{false}, lost_{false};
     uint16_t sent_tool_{0};
     bool sent_touch_{false};
 };

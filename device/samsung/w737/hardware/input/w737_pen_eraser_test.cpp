@@ -88,10 +88,17 @@ int main() {
     a.pen.on_event({EV_SYN, SYN_DROPPED, 0}, &out);
     a.pen.on_event({EV_ABS, ABS_X, 42}, &out);
     a.pen.on_event({EV_SYN, SYN_REPORT, 0}, &out);
+    check(out.empty() && a.pen.lost() && !a.pen.lost(), "lost events are reported once");
+    const int strokes = a.strokes_rubber;
+    a.pen.resync(true, true, true, {at(43)}, &out);
     a.read(out);
-    check(!a.stylus && !a.rubber && !a.touch && a.x == 40, "lost events lift the pen");
-    a.in({kNear, at(43)});
-    check(a.stylus && a.x == 43, "and it comes back");
+    check(a.rubber && a.touch && a.x == 43 && a.strokes_rubber == strokes, "the stroke goes on where the pen is");
+    a.in({at(44)});
+    check(a.x == 44, "and so do the events");
+    out.clear();
+    a.pen.resync(false, false, false, {}, &out);
+    a.read(out);
+    check(!a.stylus && !a.rubber && !a.touch, "or the pen has gone meanwhile");
     std::printf("w737_pen_eraser_test: PASS\n");
     return 0;
 }
