@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <set>
 #include <utility>
 #include <vector>
@@ -70,6 +71,19 @@ static void test_metadata() {
         CHECK(!needs_full_mode(info, 1920, 1080, false));
     }
     CHECK(Metadata(std::vector<uint8_t>(100, 0xff)).entries() == 0);  // garbage from another process
+
+    // Android 16 sends android.control.autoframing (0x10037), which the table of libcamera lacks. The packet must stay
+    // valid, or all settings of the application are lost (seen on the tablet, 2026-12-27).
+    const Metadata request = default_request(kCameras[0], 1);
+    std::vector<uint8_t> packet = request.bytes();
+    const uint8_t known[4] = {0x11, 0x00, 0x01, 0x00};  // ANDROID_CONTROL_VIDEO_STABILIZATION_MODE, the last of its section
+    const auto at = std::search(packet.begin(), packet.end(), std::begin(known), std::end(known));
+    CHECK(at != packet.end());
+    if (at != packet.end()) *at = 0x37;
+    const Metadata newer(packet);
+    CHECK(newer.entries() == request.entries());
+    CHECK(newer.u8(ANDROID_CONTROL_AF_MODE, 0) == ANDROID_CONTROL_AF_MODE_CONTINUOUS_PICTURE);
+    CHECK(capture_result(kCameras[0], packet, {}).entries() > newer.entries());
     CHECK(Metadata(std::vector<uint8_t>{}).entries() == 0);
     Metadata grow;
     for (int i = 0; i < 40; ++i) CHECK(grow.set(ANDROID_REQUEST_AVAILABLE_REQUEST_KEYS, std::vector<int32_t>(1000 + i, i)));

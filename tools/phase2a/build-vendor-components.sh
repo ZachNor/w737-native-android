@@ -241,7 +241,9 @@ normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.audio-service.w737
 # 8b3b. Native AIDL camera provider V1 on libcamera. Its pure parts are tested on this host first. The service uses
 # the same shared C++ runtime as libcamera.so, because C++ objects cross between the two.
 # No -L to the stage: the libc++.so there is the one of AOSP (std::__1) and would be taken instead of the NDK's.
-CAMERA_META="$CROSS_PREFIX/share/camera_metadata"
+CAMERA_META="$WORK_DIR/camera_metadata"
+cp -a "$CROSS_PREFIX/share/camera_metadata" "$CAMERA_META"
+patch -d "$CAMERA_META" -p1 --forward --fuzz=0 <"$SCRIPT_DIR/patches/camera_metadata-newer-tags.patch"
 for cc in gcc "$CC64"; do
 	"$cc" -O2 -fPIC -w -I"$CAMERA_META" -c "$CAMERA_META/camera_metadata.c" \
 		-o "$WORK_DIR/camera_metadata-$(basename "$cc").o"

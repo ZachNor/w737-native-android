@@ -476,6 +476,7 @@ private:
             return;
         }
         const Metadata settings(p.settings);
+        if (settings.entries() == 0) CLOGE("request %d: the settings of the application are not readable", p.frame);
         FrameFacts facts;
         facts.timestamp_ns = frame.timestamp_ns;
         facts.exposure_ns = frame.exposure_ns;

@@ -1,0 +1,13 @@
+--- a/camera_metadata.c
++++ b/camera_metadata.c
+@@ -523,7 +523,9 @@
+         //       case vendor-specific tags
+         uint32_t tag_section = entry.tag >> 16;
+         int tag_type = get_local_camera_metadata_tag_type(entry.tag, metadata);
+-        if (tag_type != (int)entry.type && tag_section < VENDOR_SECTION) {
++        // W737: Android 16 sends tags that this table does not know yet (type -1), such as
++        // android.control.autoframing. They must not make the whole packet invalid.
++        if (tag_type != -1 && tag_type != (int)entry.type && tag_section < VENDOR_SECTION) {
+             ALOGE("%s: Entry index %zu had tag type %d, but the type was %d",
+                   __FUNCTION__, i, tag_type, entry.type);
+             return CAMERA_METADATA_VALIDATION_ERROR;
