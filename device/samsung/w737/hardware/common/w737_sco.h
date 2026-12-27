@@ -45,7 +45,9 @@ struct ScoNumbers {
     int64_t late{0}, very_late{0};  // more than 12 or 25 ms after the one before; one packet is 7.5 ms
     int64_t odd{0};                 // another size than the first packet
     int64_t top{0}, jumps{0};       // samples at full scale; neighbours more than 1.5 full scales apart (wrapped around)
-    int64_t short_out{0}, dropped_out{0};  // packets without enough sound for the headset; samples thrown away
+    // To the headset, only while something plays: packets full of sound, partly full, empty; pauses that were too long to
+    // be holes; samples thrown away
+    int64_t out_full{0}, out_part{0}, out_hole{0}, out_stops{0}, dropped_out{0};
     int64_t sends{0}, slow_sends{0}, longest_send_us{0};  // giving the answer to the kernel, on the reading thread
     int64_t longest_gap_us{0};
     size_t bytes{0};
@@ -65,9 +67,96 @@ struct ScoNumbers {
         return "flags " + n(flag[0]) + "/" + n(flag[1]) + "/" + n(flag[2]) + "/" + n(flag[3]) + ", " +
                std::to_string(bytes) + " bytes, odd " + n(odd) + ", late " + n(late) + "/" + n(very_late) +
                ", longest gap " + n(longest_gap_us) + " us, peak " + std::to_string(peak) + ", full scale " + n(top) +
-               ", wrapped " + n(jumps) + ", out short " + n(short_out) + " dropped " + n(dropped_out) + ", sends slow " +
+               ", wrapped " + n(jumps) + ", out full " + n(out_full) + " part " +
+               n(out_part) + " holes " + n(out_hole) + " stops " + n(out_stops) + " dropped " + n(dropped_out) + ", sends slow " +
                n(slow_sends) + " of " + n(sends) + " longest " + n(longest_send_us) + " us";
     }
+};
+
+// The sound on its way to the headset. The stream of Android and the headset have different clocks and Android writes
+// 20 ms at once, so: collect 40 ms before the first sound, and when it runs dry let it die away and collect again. A
+// packet that is cut off to zero is a click, and many of them are the rattle of 2026-12-27.
+class ScoOutput {
+public:
+    void reset(int rate) {
+        queue_.clear();
+        rate_ = rate;
+        running_ = false;
+        last_ = 0;
+        ramp_ = 0;
+        empty_ = 0;
+        heard_ = false;
+    }
+    void add(const int16_t* samples, size_t count, ScoNumbers* numbers) {
+        queue_.insert(queue_.end(), samples, samples + count);
+        const size_t limit = static_cast<size_t>(rate_) * 160 / 1000;
+        if (queue_.size() > limit) {
+            numbers->dropped_out += static_cast<int64_t>(queue_.size() - limit);
+            queue_.erase(queue_.begin(), queue_.end() - static_cast<std::ptrdiff_t>(limit));
+        }
+    }
+    void take(std::vector<int16_t>* out, ScoNumbers* numbers) {
+        if (!running_ && queue_.size() >= static_cast<size_t>(rate_) * kCollectMs / 1000) {
+            running_ = true;
+            ramp_ = 0;
+        }
+        const size_t n = running_ ? std::min(out->size(), queue_.size()) : 0;
+        const int fade = rate_ / 200;  // 5 ms
+        for (size_t i = 0; i < n; ++i) {
+            const int gain = std::min(ramp_, fade);
+            (*out)[i] = static_cast<int16_t>(queue_[i] * gain / std::max(fade, 1));
+            if (ramp_ < fade) ++ramp_;
+        }
+        if (n > 0) last_ = (*out)[n - 1];
+        queue_.erase(queue_.begin(), queue_.begin() + static_cast<std::ptrdiff_t>(n));
+        for (size_t i = n; i < out->size(); ++i) {
+            last_ = last_ * 15 / 16;  // gone after about 5 ms at 16 kHz
+            (*out)[i] = static_cast<int16_t>(last_);
+        }
+        if (n < out->size()) running_ = false;
+        count(n, out->size(), numbers);
+    }
+    size_t size() const { return queue_.size(); }
+
+private:
+    static constexpr int kCollectMs = 40;
+    void count(size_t n, size_t wanted, ScoNumbers* numbers) {
+        if (n == 0) {
+            empty_ += 1;
+            return;
+        }
+        if (heard_ && empty_ > 0) (empty_ <= 40 ? numbers->out_hole : numbers->out_stops) += empty_ <= 40 ? empty_ : 1;
+        empty_ = 0;
+        heard_ = true;
+        (n == wanted ? numbers->out_full : numbers->out_part) += 1;
+    }
+
+    std::deque<int16_t> queue_;
+    int rate_{8000};
+    int ramp_{0};
+    int last_{0};
+    bool running_{false};
+    bool heard_{false};
+    int64_t empty_{0};  // packets in a row; up to 300 ms count as a hole, more as a stop
+};
+
+// When the audio HAL may write the next piece. Every packet that the headset sends takes one of the same size away at the
+// other end, so its own sound is the clock. A timer runs a little slow, and the other end ran dry again and again.
+class ScoPace {
+public:
+    void reset(int rate) {
+        rate_ = rate;
+        waiting_ = 0;
+    }
+    bool may_write() const { return waiting_ <= static_cast<int64_t>(rate_) * kAheadMs / 1000; }
+    void written(size_t samples) { waiting_ += static_cast<int64_t>(samples); }
+    void heard(size_t samples) { waiting_ = std::max<int64_t>(0, waiting_ - static_cast<int64_t>(samples)); }
+
+    static constexpr int kAheadMs = 40;
+
+private:
+    int rate_{0};
+    int64_t waiting_{0};  // samples sent and not played yet, as far as the packets of the headset tell
 };
 
 class ScoTap {
@@ -124,11 +213,12 @@ public:
                 const std::lock_guard<std::mutex> lock(mu_);
                 handle_ = (e[3] | e[4] << 8) & 0x0FFF;
                 rate_ = rate = next_rate_;
-                heard_ = sent_ = 0;
+                heard_ = 0;
                 numbers_ = {};
                 last_ = 0;
                 kept_.clear();
-                to_send_.clear();
+                output_.reset(rate);
+                kept_out_.clear();
                 tell = on_rate_;
             }
             say("call channel open, handle " + std::to_string((e[3] | e[4] << 8) & 0x0FFF));
@@ -177,11 +267,8 @@ public:
             *reply = p;
             (*reply)[1] &= 0x0F;
             std::vector<int16_t> out(sound.size());
-            const size_t n = std::min(out.size(), to_send_.size());
-            std::copy_n(to_send_.begin(), n, out.begin());
-            to_send_.erase(to_send_.begin(), to_send_.begin() + static_cast<std::ptrdiff_t>(n));
-            if (n > 0) sent_ += 1;
-            numbers_.short_out += n < out.size();
+            output_.take(&out, &numbers_);
+            if (keep_ && kept_out_.size() < kKeep) kept_out_.insert(kept_out_.end(), out.begin(), out.end());
             std::fill(reply->begin() + 3, reply->end(), static_cast<uint8_t>(0));
             if (!out.empty()) std::memcpy(reply->data() + 3, out.data(), out.size() * 2);
             tell = on_sound_;
@@ -192,38 +279,33 @@ public:
         return true;
     }
 
-    // Sound for the headset. What is older than 120 ms is dropped, so that the delay cannot grow.
+    // Sound for the headset. What is older than 160 ms is dropped, so that the delay cannot grow.
     void speak(const int16_t* samples, size_t count) {
         const std::lock_guard<std::mutex> lock(mu_);
         if (handle_ < 0) return;
-        to_send_.insert(to_send_.end(), samples, samples + count);
-        const size_t limit = static_cast<size_t>(rate_) * 120 / 1000;
-        if (to_send_.size() > limit) {
-            numbers_.dropped_out += static_cast<int64_t>(to_send_.size() - limit);
-            to_send_.erase(to_send_.begin(), to_send_.end() - static_cast<std::ptrdiff_t>(limit));
-        }
+        output_.add(samples, count, &numbers_);
     }
 
     // The call channel or the whole controller is gone.
     void end() {
         OnRate tell;
         Save save;
-        std::vector<int16_t> kept;
+        std::vector<int16_t> kept, kept_out;
         std::string text;
         {
             const std::lock_guard<std::mutex> lock(mu_);
             if (handle_ < 0) return;
             handle_ = -1;
+            text = "call channel closed: " + std::to_string(heard_) + " packets heard; " + numbers_.text();
+            output_.reset(rate_);
             rate_ = 0;
-            to_send_.clear();
-            text = "call channel closed: " + std::to_string(heard_) + " packets heard, " + std::to_string(sent_) +
-                   " with sound for the headset; " + numbers_.text();
             tell = on_rate_;
             kept.swap(kept_);
+            kept_out.swap(kept_out_);
             save = save_;
         }
         say(text);
-        if (save && !kept.empty()) save(kept);
+        if (save && !kept.empty()) save(kept, kept_out);
         if (tell) tell(0);
     }
 
@@ -235,8 +317,8 @@ public:
         numbers_.longest_send_us = std::max(numbers_.longest_send_us, us);
     }
 
-    // For a test: keeps the first minute of a call as it came from the controller and hands it over at the end.
-    using Save = std::function<void(const std::vector<int16_t>&)>;
+    // For a test: keeps the first 90 s of a call as they came from the controller and as they went to it.
+    using Save = std::function<void(const std::vector<int16_t>&, const std::vector<int16_t>&)>;
     void keep(Save save) {
         const std::lock_guard<std::mutex> lock(mu_);
         keep_ = save != nullptr;
@@ -271,15 +353,15 @@ private:
     int handle_{-1};
     int rate_{0};
     int next_rate_{8000};
-    std::deque<int16_t> to_send_;
-    int64_t heard_{0}, sent_{0};
+    ScoOutput output_;
+    int64_t heard_{0};
     ScoNumbers numbers_;
     int16_t last_{0};
     std::chrono::steady_clock::time_point before_{};
     static constexpr size_t kKeep = 16000 * 90;
     bool keep_{false};
     Save save_;
-    std::vector<int16_t> kept_;
+    std::vector<int16_t> kept_, kept_out_;
 };
 
 // Between the 48 kHz of the audio HAL and the rate of a call, a whole number of times lower. Low-pass: windowed sinc.

@@ -37,8 +37,9 @@ w737::ScoTap* start_sco() {
                 [&server](const int16_t* samples, size_t count) { server.sound(samples, count); },
                 [](const std::string& text) { __android_log_write(ANDROID_LOG_INFO, "w737_sco", text.c_str()); });
     if (__system_property_get("persist.vendor.w737.bt_call_keep", value) > 0 && value[0] == '1') {
-        tap.keep([](const std::vector<int16_t>& samples) {
-            w737::sco_save("/data/vendor/w737-sco/1-chip.pcm", samples);
+        tap.keep([](const std::vector<int16_t>& heard, const std::vector<int16_t>& sent) {
+            w737::sco_save("/data/vendor/w737-sco/1-chip.pcm", heard);
+            w737::sco_save("/data/vendor/w737-sco/3-to-chip.pcm", sent);
         });
     }
     return &tap;

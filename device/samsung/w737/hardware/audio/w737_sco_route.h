@@ -37,12 +37,12 @@ public:
         }
         pcm_.resize(static_cast<size_t>(frames) * 2);
         std::memcpy(pcm_.data(), data, pcm_.size() * 2);
-        route_->client.write(pcm_.data(), static_cast<size_t>(frames));
-        return 0;  // the stream worker keeps the time of what the card did not take
+        // Not taken: the stream worker keeps the time
+        return route_->client.write(pcm_.data(), static_cast<size_t>(frames), stop) ? frames : 0;
     }
     int begin_drain() override { return on_ ? 0 : card_->begin_drain(); }
     int queued_frames() override { return on_ ? 0 : card_->queued_frames(); }
-    int latency_ms() override { return on_ ? 60 : card_->latency_ms(); }
+    int latency_ms() override { return on_ ? 100 : card_->latency_ms(); }
     void stop() override {
         if (!on_) card_->stop();
     }

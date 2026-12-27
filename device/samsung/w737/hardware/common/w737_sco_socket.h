@@ -13,6 +13,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -132,14 +133,27 @@ public:
         ::close(wake_);
     }
 
-    // 48 kHz stereo for the headset. Nobody waits; the caller keeps the pace.
-    void write(const int16_t* stereo, size_t frames) {
-        const std::lock_guard<std::mutex> lock(mu_);
-        if (fd_ < 0 || rate_ == 0) return;
+    // 48 kHz stereo for the headset. Waits as the headset needs it: for every packet that it sends one goes back, see
+    // ScoPace.
+    // False: no call, the caller has to keep the time.
+    bool write(const int16_t* stereo, size_t frames, const std::atomic<bool>& stop) {
+        std::unique_lock<std::mutex> lock(mu_);
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+        while (fd_ >= 0 && rate_ != 0 && !pace_.may_write() && !stop &&
+               std::chrono::steady_clock::now() < end) {
+            arrived_.wait_for(lock, std::chrono::milliseconds(5));
+        }
+        if (fd_ < 0 || rate_ == 0) return false;
+        writes_ += 1;
+        smallest_ = std::min(smallest_, frames);
+        largest_ = std::max(largest_, frames);
         std::vector<int16_t> low;
         down_->down(stereo, frames, &low);
         const auto message = sco_message(kScoData, low.data(), low.size() * 2);
-        refused_ += ::send(fd_, message.data(), message.size(), MSG_DONTWAIT | MSG_NOSIGNAL) < 0;
+        const bool sent = ::send(fd_, message.data(), message.size(), MSG_DONTWAIT | MSG_NOSIGNAL) >= 0;
+        refused_ += !sent;
+        if (sent) pace_.written(low.size());
+        return true;
     }
 
     // 48 kHz stereo from the headset: always `frames`, filled with silence. Takes about as long as the sound lasts.
@@ -202,6 +216,11 @@ private:
             } else if (message[0] == kScoData && rate_ != 0) {
                 std::vector<int16_t> low(static_cast<size_t>(n - 1) / 2), high;
                 if (!low.empty()) std::memcpy(low.data(), message.data() + 1, low.size() * 2);
+                pace_.heard(low.size());
+                if (ticks_ == 0) first_ = std::chrono::steady_clock::now();
+                latest_ = std::chrono::steady_clock::now();
+                ticks_ += static_cast<int64_t>(low.size());
+                last_tick_ = static_cast<int64_t>(low.size());
                 up_->up(low.data(), low.size(), &high);
                 heard_.insert(heard_.end(), high.begin(), high.end());
                 constexpr size_t kLimit = 48000 * 2 * 120 / 1000;  // 120 ms: old sound is dropped, the delay stays
@@ -218,10 +237,21 @@ private:
         if (rate_ != 0) {
             log_("headset call: " + std::to_string(reads_) + " reads, " + std::to_string(short_reads_) + " short by " +
                  std::to_string(missing_) + " frames, " + std::to_string(dropped_) + " frames dropped, " +
-                 std::to_string(refused_) + " messages to the headset refused");
+                 std::to_string(refused_) + " messages to the headset refused, " + std::to_string(writes_) + " writes of " +
+                 std::to_string(writes_ ? smallest_ : 0) + " to " + std::to_string(largest_) + " frames");
+            const double seconds = std::chrono::duration<double>(latest_ - first_).count();
+            if (seconds > 1) {
+                const double real = static_cast<double>(ticks_ - last_tick_) / seconds;
+                log_("headset clock: " + std::to_string(real) + " Hz for " + std::to_string(rate_) + " over " +
+                     std::to_string(static_cast<int>(seconds)) + " s, " +
+                     std::to_string(static_cast<int>(std::lround((real / rate_ - 1) * 1e6))) + " ppm");
+            }
             if (keep_ && !kept_.empty()) sco_save("/data/vendor/w737-sco/2-48k.pcm", kept_);
         }
-        reads_ = short_reads_ = missing_ = dropped_ = refused_ = 0;
+        reads_ = short_reads_ = missing_ = dropped_ = refused_ = writes_ = ticks_ = last_tick_ = 0;
+        pace_.reset(hz);
+        smallest_ = SIZE_MAX;
+        largest_ = 0;
         kept_.clear();
         rate_ = hz;
         heard_.clear();
@@ -247,7 +277,11 @@ private:
     int rate_{0};
     std::deque<int16_t> heard_;
     std::unique_ptr<RateStep> down_, up_;
-    int64_t reads_{0}, short_reads_{0}, missing_{0}, dropped_{0}, refused_{0};
+    ScoPace pace_;
+    int64_t reads_{0}, short_reads_{0}, missing_{0}, dropped_{0}, refused_{0}, writes_{0};
+    int64_t ticks_{0}, last_tick_{0};
+    size_t smallest_{SIZE_MAX}, largest_{0};
+    std::chrono::steady_clock::time_point first_{}, latest_{};
     std::vector<int16_t> kept_;
 };
 
