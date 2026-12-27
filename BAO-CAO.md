@@ -69,3 +69,24 @@
 | Phát một bài nhạc qua loa | 1 phút |
 | Thử mic tai nghe Bluetooth theo `HUONG-DAN.md` | 5 phút |
 | Trả lời: có cho boot SELinux enforcing lần nữa không | 0 phút |
+
+## Đêm 27 rạng 28/12, đợt hai (từ 22:17)
+
+### Đã đạt
+- **Xuất hình qua cổng 2 (DisplayPort).** Hub và màn hình PC lên 2560x1440, 60 Hz. Android hỏi "Mirror to external display?", bấm Mirror là có hình. Đang là kernel thử, **chờ bạn duyệt mới cài hẳn**.
+- **Chấm khi bút lơ lửng.** Chấm nhỏ viền trắng ở đầu bút; ngón tay không hiện gì.
+- **Nút bút = tẩy.** Giữ nút là tẩy, đã xóa được nét trong Markup. Bật sẵn; tắt bằng ô "Pen button" trong cài đặt nhanh.
+- **Mic tai nghe, chiều phát.** Giả lập 10 phút, 12 kiểu, không thủng tiếng; cách cũ thủng ở cùng bài. Còn chờ bạn thử tai nghe thật.
+- **Chống nháy.** Đèn nền không xuống dưới 60 % (mức 240 trên 400), dưới đó hình tự tối đi. Ứng dụng và ô "Anti-flicker" có công tắc và thanh chỉnh 40-100 %, hiệu lực ngay.
+- **Tự cứu lúc bật màn** (kernel thử). Khi khởi động màn báo lỗi, máy tự tắt bật lại một lần rồi hết. Độ sáng đầu tiên gửi ngay, không còn chờ 1 giây.
+- **Waydroid đã xóa.** 20 file của bạn khớp SHA-256 ở PC và Android (Download/Tu-Waydroid). Debian trống từ 1 GB lên 16 GB.
+- **GPS.** Ứng dụng "GPS test" chạy, mở khóa rồi khóa lại đúng giá trị cũ, kể cả khi chương trình bị giết giữa chừng. Trong nhà chưa nghe được vệ tinh nào.
+- **LTE, chỉ đọc.** Máy có B1, B3, B8, B28, B40, B41 và nhiều băng khác. Khe SIM không thấy SIM.
+
+### Tìm ra nguyên nhân
+- **Pin:** cắm sạc mà vẫn xả là do máy dừng sạc ở 96 % và chờ tụt xuống 94 %. Số nhảy 93 lên 100 là do chip đo pin tự báo đầy.
+- **Camera phải thử lại trên kernel thử:** DisplayPort làm số bus đổi, quyền ghi sai chỗ. Đã sửa, 0 lỗi trong 10 lần.
+
+### Bỏ hoặc chưa làm
+- **Nới /data: bỏ.** Đã ở mức tối đa 11,25 GB từ 26/12.
+- **Chia ổ:** mới có kế hoạch (`docs/PLAN-CHIA-O.md`). Chưa thử trên ảnh giả vì cài đặt quyền chặn công cụ chia ổ.
