@@ -28,3 +28,10 @@
 - **Đạt: KHOI-PHUC-TABLET ghi vendor thật** và đọc lại đúng; tự chép lại nếu mạng ngắt. Bản đích: b389990.
 - **Việc kế tiếp:** chỉnh màu, thử GPU.
 - **Cần tay bạn:** hướng hình khi cầm dọc; nút Windows rồi Restart phải về Android; tắt rồi bật phải vào Android.
+
+## 27/12, 18:30, kết quả bạn thử tay
+- **Đạt:** camera trước; quay video có tiếng.
+- **Hỏng: camera sau bị cắt khung, nhìn hẹp.** Nguyên nhân: chế độ nhỏ của cảm biến chỉ lấy phần giữa. Sửa: luôn dùng chế độ đầy đủ rồi thu nhỏ.
+- **Chưa ổn:** lấy nét hơi lâu.
+- **Đang thử:** nút Windows, tắt rồi bật.
+- **Đã build, chưa nạp:** 0df7eb0 (chỉnh màu).
