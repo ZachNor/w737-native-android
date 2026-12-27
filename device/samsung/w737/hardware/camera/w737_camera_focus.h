@@ -85,7 +85,7 @@ inline double sharpness(const uint8_t* argb, int stride, int x, int y, int w, in
     const int rows = std::max(1, h / 120);
     for (int row = y; row < y + h; row += rows) {
         const uint8_t* const line = argb + static_cast<ptrdiff_t>(row) * stride + 1;  // green of B, G, R, X
-        for (int i = x; i + 5 < x + w; i += 4) {
+        for (int i = x; i + 5 < x + w; i += 2) {  // overlapping, or edges on a grid of 4 would not count
             const int a = line[i * 4] + line[(i + 1) * 4], b = line[(i + 2) * 4] + line[(i + 3) * 4];
             squares += static_cast<uint64_t>((a - b) * (a - b));
             sum += static_cast<uint64_t>(a + b);
