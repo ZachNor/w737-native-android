@@ -38,3 +38,9 @@ on property:debug.w737.camera_shot=back
 on property:debug.w737.camera_shot=front
     start vendor.w737-camera-shot-front
     setprop debug.w737.camera_shot 0
+
+# The sensors switch their supplies off 100 ms after the last picture, not 1 s: the other camera has to wait for that (see
+# wait_until_off in w737_camera_service.cpp). Buses 17 and 18 on this kernel; a missing path does nothing.
+on boot
+    write /sys/bus/i2c/devices/17-0037/power/autosuspend_delay_ms 100
+    write /sys/bus/i2c/devices/18-0010/power/autosuspend_delay_ms 100

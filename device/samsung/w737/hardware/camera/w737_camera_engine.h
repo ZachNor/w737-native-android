@@ -171,7 +171,11 @@ public:
             ready_ = {};
             running_ = true;
         }
-        ret = camera_->start();
+        // The I2C bus of the sensors can time out while a supply settles; a second try works.
+        for (int attempt = 1; (ret = camera_->start()) != 0 && attempt < 3; ++attempt) {
+            CLOGE("start: %d, trying again", ret);
+            ::usleep(300000);
+        }
         if (ret != 0) {
             CLOGE("start: %d", ret);
             stop();

@@ -1,0 +1,16 @@
+--- a/src/libcamera/software_isp/software_isp.cpp
++++ b/src/libcamera/software_isp/software_isp.cpp
+@@ -395,6 +395,13 @@
+  */
+ void SoftwareIsp::stop()
+ {
++	/*
++	 * W737: the pipeline handler also comes here if the sensor did not start, before start(). A blocking call to a
++	 * thread that does not run never returns.
++	 */
++	if (!ispWorkerThread_.isRunning())
++		return;
++
+ 	debayer_->invokeMethod(&Debayer::stop,
+ 			       ConnectionTypeBlocking);
+ 

@@ -83,10 +83,17 @@ private:
 inline double sharpness(const uint8_t* argb, int stride, int x, int y, int w, int h) {
     uint64_t squares = 0, sum = 0, count = 0;
     const int rows = std::max(1, h / 120);
-    for (int row = y; row < y + h; row += rows) {
+    // Neighbouring blocks of 4 x 2 pixels: big enough to average the noise of a dark room away. They overlap by half, or
+    // edges on the grid of the blocks would not count.
+    for (int row = y; row + 1 < y + h; row += std::max(2, rows)) {
         const uint8_t* const line = argb + static_cast<ptrdiff_t>(row) * stride + 1;  // green of B, G, R, X
-        for (int i = x; i + 5 < x + w; i += 2) {  // overlapping, or edges on a grid of 4 would not count
-            const int a = line[i * 4] + line[(i + 1) * 4], b = line[(i + 2) * 4] + line[(i + 3) * 4];
+        const auto block = [&](int from) {
+            int total = 0;
+            for (int k = from; k < from + 4; ++k) total += line[k * 4] + line[k * 4 + stride];
+            return total;
+        };
+        for (int i = x; i + 8 <= x + w; i += 2) {
+            const int a = block(i), b = block(i + 4);
             squares += static_cast<uint64_t>((a - b) * (a - b));
             sum += static_cast<uint64_t>(a + b);
             ++count;

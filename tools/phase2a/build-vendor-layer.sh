@@ -27,7 +27,8 @@ layer_hash() {
 	thirdparty)
 		inputs+=(sources-vendor.lock tools/phase2a/patches/mesa-25.3.6-yuv-full-range.patch
 			tools/phase2a/patches/libcamera-0.7.2-trust-vendor-ipa.patch
-			tools/phase2a/patches/libcamera-0.7.2-faster-exposure.patch)
+			tools/phase2a/patches/libcamera-0.7.2-faster-exposure.patch
+			tools/phase2a/patches/libcamera-0.7.2-stop-without-start.patch)
 		;;
 	aidl)
 		# common = binder shim, compat = HWC3/cutils shims, gralloc = handle layout used by compat

@@ -165,6 +165,39 @@ bool wait_fence(const NativeHandle& fence) {
     return ret > 0 && (p.revents & (POLLERR | POLLNVAL)) == 0;
 }
 
+// A sensor that starts while the other one is still powered (its driver waits before it switches off) loses its I2C bus:
+// front to rear failed every time on 2026-12-27, after a pause never. address: end of the I2C device name.
+void wait_until_off(const char* address) {
+    DIR* const dir = ::opendir("/sys/bus/i2c/devices");
+    if (!dir) return;
+    std::string status;
+    while (const dirent* e = ::readdir(dir)) {
+        const std::string name = e->d_name;
+        if (name.size() > 5 && name.compare(name.size() - 5, 5, address) == 0 && name.compare(0, 4, "i2c-") != 0) {
+            // Something else may have the same address on another bus
+            const std::string node = "/sys/bus/i2c/devices/" + name;
+            char driver[64]{};
+            if (::readlink((node + "/driver").c_str(), driver, sizeof(driver) - 1) > 0 && std::strstr(driver, "s5k")) {
+                status = node + "/power/runtime_status";
+            }
+        }
+    }
+    ::closedir(dir);
+    if (status.empty()) return;
+    for (int i = 0; i < 90; ++i) {
+        char text[16]{};
+        std::FILE* const f = std::fopen(status.c_str(), "re");
+        const bool off = f && std::fgets(text, sizeof(text), f) && std::strncmp(text, "suspended", 9) == 0;
+        if (f) std::fclose(f);
+        if (off) {
+            if (i > 0) CLOGI("waited %d ms for the other sensor", i * 20);
+            return;
+        }
+        ::usleep(20000);
+    }
+    CLOGE("the other sensor is still on");
+}
+
 class Session : public adevice::BnCameraDeviceSession {
 public:
     Session(const CameraInfo& info, std::shared_ptr<libcamera::Camera> camera,
@@ -385,6 +418,7 @@ private:
         const int h = full ? info_.full_h : info_.small_h;
         if (changed) {
             lens_.park();  // the sensor takes the supply of the lens away
+            if (!engine_.running()) wait_until_off(info_.front ? "-0037" : "-0010");
             if (!engine_.start(w - 16, h - 16)) return false;
             full_ = full;
             last_ = kWarmUpFrames;

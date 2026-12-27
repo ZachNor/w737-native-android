@@ -458,6 +458,7 @@ INST="$WORK_DIR/inst-libcamera"
 extract_tar "$SOURCES_DIR/libcamera-0.7.2.tar.gz" "$SRC"
 patch -d "$SRC" -p1 --forward --fuzz=0 <"$SCRIPT_DIR/patches/libcamera-0.7.2-trust-vendor-ipa.patch"
 patch -d "$SRC" -p1 --forward --fuzz=0 <"$SCRIPT_DIR/patches/libcamera-0.7.2-faster-exposure.patch"
+patch -d "$SRC" -p1 --forward --fuzz=0 <"$SCRIPT_DIR/patches/libcamera-0.7.2-stop-without-start.patch"
 meson setup "$BLD" "$SRC" \
 	--cross-file "$CROSS_FILE" \
 	-Dbuildtype=release \
