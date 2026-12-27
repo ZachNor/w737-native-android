@@ -310,6 +310,10 @@
 (roletype object_r w737_boot_prop)
 (typeattributeset property_type (w737_boot_prop))
 (typeattributeset vendor_property_type (w737_boot_prop))
+(type w737_switch_prop)
+(roletype object_r w737_switch_prop)
+(typeattributeset property_type (w737_switch_prop))
+(typeattributeset vendor_property_type (w737_switch_prop))
 
 ; Shared memory that goes from process to process by file descriptor (sys.use_memfd=true). Applications have categories,
 ; so the objects must be trusted ones for them to write.
@@ -328,11 +332,15 @@
 ; --- Properties ---
 (allow domain w737_prop (file (read getattr map open)))
 (allow domain w737_boot_prop (file (read getattr map open)))
-; The app with the tiles "Windows" and "Debian" is a privileged app of this image
+(allow domain w737_switch_prop (file (read getattr map open)))
+; The app with the quick settings tiles is a privileged app of this image
 (allow priv_app property_socket (sock_file (write)))
 (allow priv_app init (unix_stream_socket (connectto)))
 (allow priv_app w737_boot_prop (property_service (set)))
 (allow shell w737_boot_prop (property_service (set)))
+(allow priv_app w737_switch_prop (property_service (set)))
+(allow shell w737_switch_prop (property_service (set)))
+(allow vendor_init w737_switch_prop (property_service (set)))
 (allow shell w737_prop (property_service (set)))
 ; For the diagnosis over adb
 (allow shell kernel (system (syslog_read)))

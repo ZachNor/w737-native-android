@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Nút chọn hệ điều hành</string>
+    <string name="app_name">Nút của W737</string>
     <string name="restart">Khởi động lại</string>
     <string name="cancel">Hủy</string>
     <string name="question">Khởi động lại vào %1$s?</string>
     <string name="explain">Máy khởi động lại ngay. Lựa chọn chỉ có tác dụng cho lần này.</string>
+    <string name="pen">Nút bút</string>
+    <string name="pen_on">Giữ để tẩy</string>
+    <string name="pen_off">Theo ứng dụng</string>
+    <string name="sleep">Tự ngủ sâu</string>
+    <string name="sleep_on">Khi dùng pin, sau 10 phút</string>
+    <string name="sleep_off">Tắt</string>
 </resources>

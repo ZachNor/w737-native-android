@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Two quick settings tiles, "Windows" and "Debian": ask, choose the system for ONE boot, restart. -->
+<!-- Quick settings tiles. "Windows" and "Debian": ask, choose the system for ONE boot, restart. "Pen button" and "Deep
+     sleep": switches. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.w737.boottiles"
     android:versionCode="1"
@@ -15,6 +16,18 @@
             android:label="@string/debian" android:icon="@drawable/ic_debian"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+        <service android:name=".PenTile" android:exported="true"
+            android:label="@string/pen" android:icon="@drawable/ic_pen"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+        </service>
+        <service android:name=".SleepTile" android:exported="true"
+            android:label="@string/sleep" android:icon="@drawable/ic_sleep"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
         </service>
     </application>
 </manifest>

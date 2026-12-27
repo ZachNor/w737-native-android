@@ -1,10 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Boot menu tiles</string>
+    <string name="app_name">W737 tiles</string>
     <string name="windows">Windows</string>
     <string name="debian">Debian</string>
     <string name="restart">Restart</string>
     <string name="cancel">Cancel</string>
     <string name="question">Restart into %1$s?</string>
     <string name="explain">The tablet restarts now. The choice counts for this one start.</string>
+    <string name="pen">Pen button</string>
+    <string name="pen_on">Erases</string>
+    <string name="pen_off">As the app wants</string>
+    <string name="sleep">Deep sleep</string>
+    <string name="sleep_on">On battery, after 10 min</string>
+    <string name="sleep_off">Off</string>
 </resources>

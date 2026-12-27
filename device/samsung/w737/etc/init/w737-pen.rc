@@ -1,0 +1,14 @@
+# The side button of the S Pen erases while it is held (hardware/input/w737_pen_service.cpp). The quick settings tile
+# "Pen button" sets the property. 0 = the button does what the app makes of it, and nothing stands between pen and Android.
+service vendor.w737-pen /vendor/bin/hw/w737-pen-service
+    class late_start
+    user system
+    group input system
+    disabled
+    seclabel u:r:w737_input:s0
+
+on property:persist.vendor.w737.pen_eraser=1 && property:sys.boot_completed=1
+    start vendor.w737-pen
+
+on property:persist.vendor.w737.pen_eraser=0
+    stop vendor.w737-pen

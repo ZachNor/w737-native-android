@@ -56,6 +56,8 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sa
 	"$DEV_DIR/hardware/power/w737_sleep_test.cpp" -o "$WORK/host-sleep-test"
 g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
 	"$DEV_DIR/hardware/input/w737_double_tap_test.cpp" -o "$WORK/host-double-tap-test"
+g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+	"$DEV_DIR/hardware/input/w737_pen_eraser_test.cpp" -o "$WORK/host-pen-eraser-test"
 # The AOSP Codec2 headers need Clang. They take addresses of members of null objects, which null and object-size report.
 HOST_CLANG="$(command -v clang++-18 || command -v clang++ || true)"
 [ -n "$HOST_CLANG" ] || die "clang++ not found (needed for the Codec2 host test)"
@@ -83,6 +85,7 @@ done
 "$WORK/host-capture-test" "$DEV_DIR/etc/mixer_paths_w737.xml"
 "$WORK/host-health-test"
 "$WORK/host-double-tap-test"
+"$WORK/host-pen-eraser-test"
 "$WORK/host-wifi-test"
 "$WORK/host-sleep-test"
 "$WORK/host-bluetooth-test-address" 5
@@ -126,6 +129,7 @@ for bin64 in \
 	"$STAGE/bin/hw/android.hardware.graphics.allocator-service.w737" \
 	"$STAGE/bin/hw/w737-camera-vcm-ctl" \
 	"$STAGE/bin/hw/w737-dt2w-service" \
+	"$STAGE/bin/hw/w737-pen-service" \
 	"$STAGE/bin/hw/w737-sleep-service" \
 	"$STAGE/lib64/hw/mapper.w737.so" \
 	"$STAGE/lib64/libminigbm_gralloc_w737_fix.so" \
@@ -319,6 +323,7 @@ install -m 0644 "$DEV_DIR/etc/init/w737-keymint.rc" "$STAGE/etc/init/w737-keymin
 install -m 0644 "$DEV_DIR/etc/init/w737-allocator.rc" "$STAGE/etc/init/w737-allocator.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-bluetooth.rc" "$STAGE/etc/init/w737-bluetooth.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-dt2w.rc" "$STAGE/etc/init/w737-dt2w.rc"
+install -m 0644 "$DEV_DIR/etc/init/w737-pen.rc" "$STAGE/etc/init/w737-pen.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-wifi.rc" "$STAGE/etc/init/w737-wifi.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-sleep.rc" "$STAGE/etc/init/w737-sleep.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-camera.rc" "$STAGE/etc/init/w737-camera.rc"
@@ -412,6 +417,9 @@ grep -E '^Verified using v[23] scheme.*true' "$OVERLAY_WORK/verify.txt" || die "
 "$AAPT2" dump resources "$OVERLAY_APK" >"$OVERLAY_WORK/resources.txt"
 grep -A1 'bool/config_useDevInputEventForAudioJack' "$OVERLAY_WORK/resources.txt" | grep -q 'true' ||
 	die "$OVERLAY_APK does not enable the headphone jack"
+for spot in pointer_spot_hover_vector pointer_spot_touch_vector; do
+	grep -q "drawable/$spot" "$OVERLAY_WORK/resources.txt" || die "$OVERLAY_APK has no $spot"
+done
 python3 - "$OVERLAY_APK" <<'PYAPK'
 import sys, zipfile
 info = zipfile.ZipFile(sys.argv[1]).getinfo("resources.arsc")
@@ -419,7 +427,7 @@ assert info.compress_type == zipfile.ZIP_STORED, "resources.arsc must not be com
 PYAPK
 printf 'Built %s, sha256 %s\n' "$(basename "$OVERLAY_APK")" "$(sha256sum "$OVERLAY_APK" | cut -d' ' -f1)"
 
-# W737BootTiles.apk: the quick settings tiles "Windows" and "Debian"
+# W737BootTiles.apk: the quick settings tiles
 TILES_SRC="$DEV_DIR/apps/W737BootTiles"
 TILES_APK="$STAGE/priv-app/W737BootTiles/W737BootTiles.apk"
 TILES_WORK="$WORK/boot-tiles"

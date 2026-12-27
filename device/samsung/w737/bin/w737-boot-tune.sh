@@ -502,6 +502,11 @@ post-boot)
 	settings put global enable_non_resizable_multi_window 1 >/dev/null 2>&1 || true
 	settings put secure show_ime_with_hard_keyboard 1 >/dev/null 2>&1 || true
 	settings put secure stylus_pointer_icon_enabled 1 >/dev/null 2>&1 || true
+	# Android gives a hovering pen an empty icon unless the app names one. With "show taps" it is the icon of a hovering
+	# touch, a small dot; W737FrameworkOverlay makes the icon of a real touch invisible, so fingers show nothing.
+	if [ "$(getprop persist.vendor.w737.pen_dot)" != 0 ]; then
+		settings put system show_touches 1 >/dev/null 2>&1 || true
+	fi
 	settings put secure stylus_handwriting_enabled 1 >/dev/null 2>&1 || true
 	device_config put activity_manager max_phantom_processes 64 >/dev/null 2>&1 || true
 	CUR_TIMEOUT="$(settings get system screen_off_timeout 2>/dev/null || true)"
