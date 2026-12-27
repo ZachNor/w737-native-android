@@ -12,6 +12,10 @@ camcc-sdm845
 # PM8998 PON -> pm8941_pwrkey (Power) & pm8941_resin (Vol-)
 qcom-pon
 
+# USB-C port before the display: DisplayPort waits for its bridge, and the panel waits for DisplayPort
+phy-qcom-qmp-combo
+gb2_usbc
+
 # Stage 1: Display, GPU & AUX backlight (needs qcdxkmsuc850.mbn / a630_zap.mbn)
 panel-simple
 panel-w737
@@ -28,9 +32,7 @@ qcom_q6v5_pas
 qcom_q6v5_mss
 
 # Stage 3: Dual USB-C PD/Mux, Charger & Smart Battery
-phy-qcom-qmp-combo
 sbs-battery
-gb2_usbc
 gb2-charger
 
 # Stage 4: Qualcomm Venus Hardware Video Codec
