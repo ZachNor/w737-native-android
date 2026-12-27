@@ -1,0 +1,452 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 00:00:00 +0000
+Subject: [PATCH] usb: typec: gb2_usbc: DisplayPort alternate mode on the lower
+ port
+
+The driver sent "stop alternate mode" (03 33) at probe, at every detach and
+after every VDM. So the S2MM005 never asked a dock about DisplayPort, although
+the UEFI of this machine had configured pin assignment D on the same port with
+the same hub a moment before.
+
+With "samsung,displayport" in the device tree and only on port 0, do what
+EmuEC.sys does instead:
+
+- 03 31, aa, 03 42 let the chip run Discover Identity, SVIDs, Modes and Enter
+  Mode by itself. 03 32 answers Discover Modes, 03 30 <pin> configures. The
+  status VDO is at 0x0600, the one of an Attention at 0x05c0.
+- Set the PTN36502 to USB + DP (0x4a / 0x6a) with the AUX crossbar on.
+- Report HPD through drm_aux_hpd_bridge. It is registered before everything
+  that can fail, because the display driver waits for it.
+
+Only pin assignment D: the combo PHY of this kernel has no typec_mux and always
+runs USB 3 and DP together. Without the property nothing changes.
+
+Origin: w737-v2-layer-c (own code; protocol read from EmuEC.sys, hub test of 2026-12-27)
+---
+ drivers/usb/typec/Kconfig    |   2 +
+ drivers/usb/typec/gb2_usbc.c | 295 ++++++++++++++++++++++++++++++++++-
+ 2 files changed, 293 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/usb/typec/Kconfig b/drivers/usb/typec/Kconfig
+index 6ea2867..b9c0d30 100644
+--- a/drivers/usb/typec/Kconfig
++++ b/drivers/usb/typec/Kconfig
+@@ -114,6 +114,8 @@ config TYPEC_GB2_USBC
+ 	tristate "Samsung Galaxy Book2 (SM-W737) S2MM005 + PTN36502 Type-C driver"
+ 	depends on I2C && OF && POWER_SUPPLY && REGULATOR && GPIOLIB
+ 	depends on !TYPEC_MUX_PTN36502
++	depends on DRM
++	select DRM_AUX_HPD_BRIDGE
+ 	help
+ 	  Dual-port USB Type-C PD and PTN36502 orientation/mux driver for
+ 	  Samsung Galaxy Book2 (SM-W737).
+diff --git a/drivers/usb/typec/gb2_usbc.c b/drivers/usb/typec/gb2_usbc.c
+index 711d6c1..910886f 100644
+--- a/drivers/usb/typec/gb2_usbc.c
++++ b/drivers/usb/typec/gb2_usbc.c
+@@ -40,9 +40,13 @@
+ #include <linux/mutex.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/power_supply.h>
++#include <linux/usb/pd.h>
+ #include <linux/usb/typec.h>
+ #include <linux/usb/typec_altmode.h>
++#include <linux/usb/typec_dp.h>
+ #include <linux/usb/typec_mux.h>
++#include <drm/drm_bridge.h>
++#include <drm/bridge/aux-bridge.h>
+ 
+ /* ---------------- PTN36502 ---------------- */
+ 
+@@ -64,6 +68,7 @@
+ #define PTN_MODE_USB_DP		0x02
+ #define PTN_MODE_DP		0x03
+ #define PTN_MODE_INIT_SAFE	0x48
++#define PTN_AUX_CROSSBAR	BIT(3)
+ #define PTN_ORIENT_REVERSE	BIT(5)
+ #define PTN_USB_HOST		BIT(6)
+ 
+@@ -104,6 +109,14 @@ static int gb2_ptn_init_regs(struct gb2_ptn *ptn)
+ 	return 0;
+ }
+ 
++/*
++ * Bits 3:2 = lanes (2 = two, 3 = four), bits 1:0 = rate (2 = 5.4 Gbit/s), as in drivers/usb/typec/mux/ptn36502.c.
++ * EmuEC.sys writes 0x06 for two and for four lanes.
++ */
++static unsigned int dp_link_ctrl = 0x0a;
++module_param(dp_link_ctrl, uint, 0644);
++MODULE_PARM_DESC(dp_link_ctrl, "PTN36502 register 0x06 with two DisplayPort lanes (testing)");
++
+ static int gb2_ptn_apply(struct gb2_ptn *ptn)
+ {
+ 	u8 val = 0;
+@@ -126,6 +139,23 @@ static int gb2_ptn_apply(struct gb2_ptn *ptn)
+ 		if (ptn->orientation == TYPEC_ORIENTATION_REVERSE)
+ 			val |= PTN_ORIENT_REVERSE;
+ 		break;
++	case TYPEC_DP_STATE_D:
++		/* EmuEC DP2_LANE_USB3_MODE: 0x4a / 0x6a */
++		gb2_ptn_write(ptn, PTN_DP_LINK_CTRL_REG, dp_link_ctrl);
++		val = PTN_MODE_USB_DP | PTN_AUX_CROSSBAR | PTN_USB_HOST;
++		if (ptn->orientation == TYPEC_ORIENTATION_REVERSE)
++			val |= PTN_ORIENT_REVERSE;
++		break;
++	case TYPEC_DP_STATE_C:
++	case TYPEC_DP_STATE_E:
++		/* EmuEC DP4_LANE_MODE: 0x48 / 0x68 first, then 0x4b / 0x6b */
++		val = PTN_MODE_OFF | PTN_AUX_CROSSBAR | PTN_USB_HOST;
++		if (ptn->orientation == TYPEC_ORIENTATION_REVERSE)
++			val |= PTN_ORIENT_REVERSE;
++		gb2_ptn_write(ptn, PTN_MODE_CTRL1_REG, val);
++		gb2_ptn_write(ptn, PTN_DP_LINK_CTRL_REG, 0x0e);
++		val |= PTN_MODE_DP;
++		break;
+ 	default:
+ 		val = PTN_MODE_USB_ONLY;
+ 		if (ptn->orientation == TYPEC_ORIENTATION_REVERSE)
+@@ -237,13 +267,41 @@ static void gb2_ptn_remove(struct i2c_client *client)
+ #define S2MM005_REG_TX_SINK	0x0220
+ #define S2MM005_REG_TX_REQUEST	0x0240
+ #define S2MM005_REG_RX_SRC	0x0260
++/* Last VDM of each kind from the partner: PD header, VDM header, VDOs (EmuEC.sys, 32 bytes each) */
++#define S2MM005_REG_VDM_ID	0x0520
++#define S2MM005_REG_VDM_SVIDS	0x0540
++#define S2MM005_REG_VDM_MODES	0x0560
++#define S2MM005_REG_VDM_ATTN	0x05c0
++#define S2MM005_REG_VDM_STATUS	0x0600
+ 
+ #define S2MM005_MODE_INTERFACE	0x03
+ #define S2MM005_CMD_INT_CLEAR	0x01
+ #define S2MM005_CMD_PD_NEXT	0x02
+ #define S2MM005_CMD_PDO_SELECT	0x03
++#define S2MM005_CMD_DP_PIN	0x30	/* + pin assignment as in the DP Configure VDO: 0x08 = D */
++#define S2MM005_CMD_ALT_START	0x31
++#define S2MM005_CMD_MODES_DONE	0x32
++#define S2MM005_CMD_ALT_STOP	0x33
++#define S2MM005_CMD_ALT_ENABLE	0x42
+ #define S2MM005_CMD_SWITCH	0x91
+ 
++/* VDM word of the interrupt status */
++#define S2MM005_VDM_ID		BIT(1)
++#define S2MM005_VDM_SVIDS	BIT(2)
++#define S2MM005_VDM_MODES	BIT(3)
++#define S2MM005_VDM_ENTER	BIT(4)
++#define S2MM005_VDM_EXIT	BIT(5)
++#define S2MM005_VDM_ATTENTION	BIT(6)
++#define S2MM005_VDM_DP_STATUS	BIT(16)
++#define S2MM005_VDM_DP_CONFIG	BIT(17)
++
++/* AP_REQ word: with bits 28 and 29 both clear, or bit 30 clear, EmuEC.sys starts the alternate mode again */
++#define S2MM005_AP_ALT_MASK	GENMASK(29, 28)
++#define S2MM005_AP_ALT_READY	BIT(30)
++
++#define GB2_DP_TRIES		3	/* starts per attach without any VDM */
++#define GB2_DP_WAIT_MS		2000
++
+ /* PD next-state used together with a PDO selection (UEFI/Android) */
+ #define S2MM005_PE_SNK_WAIT_CAPS	0x11
+ #define S2MM005_PE_SNK_SELECT_CAP	0x13
+@@ -316,6 +374,18 @@ struct gb2_s2m {
+ 	bool last_dfp;
+ 	unsigned int last_state;
+ 	__le32 irq_buf[4];
++
++	/* DisplayPort alternate mode, port 0 with "samsung,displayport" only */
++	bool dp;
++	struct device *hpd;		/* HPD bridge, the end of the DP bridge chain */
++	bool dp_vdm;			/* the partner has answered since the attach */
++	bool dp_configured;
++	bool dp_hpd;
++	bool dp_notify;			/* dp_hpd still has to be reported to DRM */
++	u8 dp_pins;			/* pin assignments that the partner can do */
++	bool last_dp_attach;
++	unsigned int dp_tries;
++	unsigned long dp_started;	/* jiffies */
+ };
+ 
+ /* Port 1 uses the GPIO-controlled PTN36043 and an always-present USB3803.
+@@ -437,11 +507,188 @@ static int gb2_s2m_int_clear(struct gb2_s2m *s)
+ /* EmuEC.sys FUN_140014ab0: stop alternate mode (03 33) when DP alt-mode is not active */
+ static int gb2_s2m_altmode_stop(struct gb2_s2m *s)
+ {
+-	u8 wd[2] = { S2MM005_MODE_INTERFACE, 0x33 };
++	u8 wd[2] = { S2MM005_MODE_INTERFACE, S2MM005_CMD_ALT_STOP };
+ 
+ 	return gb2_s2m_write16(s, S2MM005_REG_I2C_CMD, wd, sizeof(wd));
+ }
+ 
++/*
++ * EmuEC.sys FUN_140016d00 (mode 0x0a) and FUN_140016290: let the chip do Discover Identity, SVIDs, Modes and Enter Mode by
++ * itself, now or at the next attach. It reports every answer in the VDM word of the interrupt status.
++ */
++static void gb2_s2m_dp_start(struct gb2_s2m *s)
++{
++	static const u8 start[] = { S2MM005_MODE_INTERFACE, S2MM005_CMD_ALT_START };
++	static const u8 wake[] = { 0xaa };
++	static const u8 enable[] = { S2MM005_MODE_INTERFACE, S2MM005_CMD_ALT_ENABLE };
++	int ret;
++
++	ret = gb2_s2m_write16(s, S2MM005_REG_I2C_CMD, start, sizeof(start));
++	msleep(20);
++	if (!ret)
++		ret = gb2_s2m_write16(s, S2MM005_REG_I2C_CMD, wake, sizeof(wake));
++	msleep(20);
++	if (!ret)
++		ret = gb2_s2m_write16(s, S2MM005_REG_I2C_CMD, enable, sizeof(enable));
++	s->dp_started = jiffies;
++	dev_info(&s->client->dev, "DP: alternate mode start: %d\n", ret);
++}
++
++/*
++ * A notification before the display driver has registered its connector is lost. This driver is loaded first, so keep it
++ * until the bridge has a listener; the poll calls this again.
++ */
++static void gb2_s2m_dp_notify(struct gb2_s2m *s)
++{
++	struct drm_bridge *bridge;
++
++	if (!s->hpd || !s->dp_notify)
++		return;
++	bridge = of_drm_find_bridge(s->client->dev.of_node);
++	if (!bridge || !READ_ONCE(bridge->hpd_cb))
++		return;
++	s->dp_notify = false;
++	drm_aux_hpd_bridge_notify(s->hpd, s->dp_hpd ? connector_status_connected :
++				  connector_status_disconnected);
++}
++
++static void gb2_s2m_dp_hpd(struct gb2_s2m *s, bool high)
++{
++	if (s->dp_hpd != high)
++		dev_info(&s->client->dev, "DP: HPD %s\n", high ? "high" : "low");
++	s->dp_hpd = high;
++	s->dp_notify = true;
++	gb2_s2m_dp_notify(s);
++}
++
++/* Forget the partner. The caller sets the mux. */
++static void gb2_s2m_dp_reset(struct gb2_s2m *s)
++{
++	if (!s->dp)
++		return;
++	if (s->dp_hpd)
++		gb2_s2m_dp_hpd(s, false);
++	s->dp_vdm = false;
++	s->dp_configured = false;
++	s->dp_pins = 0;
++	s->dp_tries = 0;
++	s->dp_started = jiffies;
++}
++
++static void gb2_s2m_dp_dump(struct gb2_s2m *s)
++{
++	static const u16 regs[] = {
++		0x02c0, S2MM005_REG_VDM_ID, S2MM005_REG_VDM_SVIDS, S2MM005_REG_VDM_MODES,
++		S2MM005_REG_VDM_ATTN, S2MM005_REG_VDM_STATUS,
++	};
++	u8 buf[16];
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(regs); i++)
++		if (!gb2_s2m_read16(s, regs[i], buf, sizeof(buf)))
++			dev_info(&s->client->dev, "DP: %04x: %*ph\n", regs[i], (int)sizeof(buf), buf);
++}
++
++/* The status VDO of the partner, from the answer to Status Update or from an Attention */
++static void gb2_s2m_dp_status(struct gb2_s2m *s, u16 reg)
++{
++	struct typec_mux_state mux_state = { .mode = TYPEC_DP_STATE_D };
++	struct device *dev = &s->client->dev;
++	__le32 buf[3];
++	u32 vdm, vdo;
++	bool high;
++
++	if (gb2_s2m_read16(s, reg, (u8 *)buf, sizeof(buf)))
++		return;
++	vdm = le32_to_cpu(buf[1]);
++	vdo = le32_to_cpu(buf[2]);
++	if (vdm >> 16 != USB_TYPEC_DP_SID)
++		return;
++	dev_info(dev, "DP: status %08x (%04x) pins %02x\n", vdo, reg, s->dp_pins);
++	s->dp_vdm = true;
++	if (!DP_STATUS_CONNECTION(vdo)) {
++		if (s->dp_hpd)
++			gb2_s2m_dp_hpd(s, false);
++		return;
++	}
++
++	if (!s->dp_configured) {
++		/*
++		 * The combo PHY of this kernel always runs USB 3 and DP together, so only two lanes are possible. An unknown
++		 * list is no reason to stop: the firmware of this machine configures pin assignment D itself.
++		 */
++		if (s->dp_pins && !(s->dp_pins & BIT(DP_PIN_ASSIGN_D))) {
++			dev_warn_once(dev, "DP: partner has no pin assignment D (pins %02x), four lanes are not supported\n",
++				      s->dp_pins);
++			return;
++		}
++		if (gb2_s2m_cmd(s, S2MM005_CMD_DP_PIN, BIT(DP_PIN_ASSIGN_D)))
++			return;
++		s->dp_configured = true;
++		if (s->mux)
++			typec_mux_set(s->mux, &mux_state);
++		dev_info(dev, "DP: pin assignment D, two lanes\n");
++	}
++
++	high = vdo & DP_STATUS_HPD_STATE;
++	if (high != s->dp_hpd || (high && (vdo & DP_STATUS_IRQ_HPD)))
++		gb2_s2m_dp_hpd(s, high);
++}
++
++static void gb2_s2m_dp_vdm(struct gb2_s2m *s, u32 vdm)
++{
++	static const u8 done[] = { S2MM005_MODE_INTERFACE, S2MM005_CMD_MODES_DONE };
++	struct device *dev = &s->client->dev;
++	__le32 buf[4];
++
++	s->dp_vdm = true;
++	if ((vdm & S2MM005_VDM_ID) &&
++	    !gb2_s2m_read16(s, S2MM005_REG_VDM_ID, (u8 *)buf, sizeof(buf)))
++		dev_info(dev, "DP: identity %*ph\n", (int)sizeof(buf), buf);
++	if ((vdm & S2MM005_VDM_SVIDS) &&
++	    !gb2_s2m_read16(s, S2MM005_REG_VDM_SVIDS, (u8 *)buf, sizeof(buf)))
++		dev_info(dev, "DP: SVIDs %04x %04x\n", le32_to_cpu(buf[2]) >> 16,
++			 le32_to_cpu(buf[2]) & 0xffff);
++	if ((vdm & S2MM005_VDM_MODES) &&
++	    !gb2_s2m_read16(s, S2MM005_REG_VDM_MODES, (u8 *)buf, sizeof(buf))) {
++		u32 cap = le32_to_cpu(buf[2]);
++
++		if (le32_to_cpu(buf[1]) >> 16 == USB_TYPEC_DP_SID &&
++		    pd_header_cnt(le32_to_cpu(buf[0])) > 1) {
++			s->dp_pins = DP_CAP_CAPABILITY(cap) == DP_CAP_DFP_D ?
++				     DP_CAP_PIN_ASSIGN_DFP_D(cap) : DP_CAP_PIN_ASSIGN_UFP_D(cap);
++			dev_info(dev, "DP: mode %08x, pins %02x\n", cap, s->dp_pins);
++		}
++		gb2_s2m_write16(s, S2MM005_REG_I2C_CMD, done, sizeof(done));
++	}
++	if (vdm & S2MM005_VDM_DP_STATUS)
++		gb2_s2m_dp_status(s, S2MM005_REG_VDM_STATUS);
++	if (vdm & S2MM005_VDM_ATTENTION)
++		gb2_s2m_dp_status(s, S2MM005_REG_VDM_ATTN);
++	if (vdm & S2MM005_VDM_EXIT)
++		gb2_s2m_dp_reset(s);
++}
++
++/* From the poll while a partner is attached and we are the DFP: no answer at all, so ask again a few times */
++static void gb2_s2m_dp_retry(struct gb2_s2m *s)
++{
++	if (!s->dp || s->dp_vdm || s->dp_tries > GB2_DP_TRIES ||
++	    time_before(jiffies, s->dp_started + msecs_to_jiffies(GB2_DP_WAIT_MS)))
++		return;
++	/* The firmware may have done it all before this driver came */
++	gb2_s2m_dp_status(s, S2MM005_REG_VDM_ATTN);
++	if (!s->dp_vdm)
++		gb2_s2m_dp_status(s, S2MM005_REG_VDM_STATUS);
++	if (s->dp_vdm)
++		return;
++	if (s->dp_tries++ == GB2_DP_TRIES) {
++		dev_info(&s->client->dev, "DP: no answer from the partner\n");
++		gb2_s2m_dp_dump(s);
++		return;
++	}
++	gb2_s2m_dp_start(s);
++}
++
+ /* EmuEC.sys FUN_140016220: drain 0x0040..0x004f (MSG/VDM/SSM/AP_REQ) and clear IRQ */
+ static void gb2_s2m_drain_irqs(struct gb2_s2m *s)
+ {
+@@ -463,9 +710,19 @@ static void gb2_s2m_drain_irqs(struct gb2_s2m *s)
+ 			 "IRQ msg=%08x vdm=%08x ssm=%08x ap_req=%08x\n",
+ 			 msg, vdm, ssm, ap_req);
+ 		gb2_s2m_int_clear(s);
+-		if (vdm)
++		/* Before the attach has been handled, gb2_s2m_dp_retry() finds the same answers in the registers */
++		if (vdm && s->dp && s->attached)
++			gb2_s2m_dp_vdm(s, vdm);
++		else if (vdm && !s->dp)
+ 			gb2_s2m_altmode_stop(s);
+ 	}
++
++	/* The chip has lost the alternate mode setting, for example after a reset of its own */
++	if (s->dp && (!(ap_req & S2MM005_AP_ALT_MASK) || !(ap_req & S2MM005_AP_ALT_READY)) &&
++	    time_after(jiffies, s->dp_started + msecs_to_jiffies(GB2_DP_WAIT_MS))) {
++		dev_info_ratelimited(&s->client->dev, "DP: ap_req=%08x\n", ap_req);
++		gb2_s2m_dp_start(s);
++	}
+ }
+ 
+ /*
+@@ -832,6 +1089,7 @@ static void gb2_s2m_recover(struct gb2_s2m *s, unsigned int state)
+ 		 s->recoveries, cycle ? " with a VBUS cycle" : "");
+ 
+ 	gb2_s2m_usb_data(s, false);
++	gb2_s2m_dp_reset(s);
+ 	if (s->mux)
+ 		typec_mux_set(s->mux, &mux_state);
+ 	if (cycle) {
+@@ -899,6 +1157,13 @@ static void gb2_s2m_refresh(struct gb2_s2m *s)
+ 		}
+ 	}
+ 
++	if (attach && !s->last_dp_attach)
++		gb2_s2m_dp_reset(s);
++	s->last_dp_attach = attach;
++	if (is_dfp && s->attached)
++		gb2_s2m_dp_retry(s);
++	gb2_s2m_dp_notify(s);
++
+ 	if (sink) {
+ 		s->detach_cnt = 0;
+ 		if (!s->attached || !s->sink) {
+@@ -1159,7 +1424,13 @@ static void gb2_s2m_refresh(struct gb2_s2m *s)
+ 		gb2_s2m_provider_switch(s, false);
+ 		gb2_s2m_vbus(s, false);
+ 		gb2_s2m_drp_mode(s);
+-		gb2_s2m_altmode_stop(s);
++		if (s->dp) {
++			/* EmuEC.sys leaves the alternate mode on, so that the chip starts it at the next attach */
++			gb2_s2m_dp_reset(s);
++			gb2_s2m_dp_start(s);
++		} else {
++			gb2_s2m_altmode_stop(s);
++		}
+ 		if (s->mux) {
+ 			mux_state.mode = TYPEC_STATE_SAFE;
+ 			typec_mux_set(s->mux, &mux_state);
+@@ -1286,6 +1557,19 @@ static int gb2_s2m_probe(struct i2c_client *client)
+ 		s->slot = 1;
+ 	}
+ 
++	/*
++	 * The display driver waits for this bridge before it registers any display, the internal panel included. So it comes
++	 * before everything that can fail or wait, and without it the port still works as USB.
++	 */
++	s->dp = s->slot == 0 && device_property_read_bool(dev, "samsung,displayport");
++	if (s->dp) {
++		s->hpd = drm_dp_hpd_bridge_register(dev, dev->of_node);
++		if (IS_ERR(s->hpd)) {
++			dev_warn(dev, "DP: no HPD bridge: %ld\n", PTR_ERR(s->hpd));
++			s->hpd = NULL;
++		}
++	}
++
+ 	/* The port-1 SM5508 shares the PDIC's adapter. The other MUIC is on a
+ 	 * separate bus and is only used when explicitly wired in the DT.
+ 	 */
+@@ -1367,7 +1651,10 @@ static int gb2_s2m_probe(struct i2c_client *client)
+ 		 ver[4], ver[5], ver[6], ver[7]);
+ 
+ 	gb2_s2m_int_clear(s);
+-	gb2_s2m_altmode_stop(s);
++	if (s->dp)
++		gb2_s2m_dp_start(s);
++	else
++		gb2_s2m_altmode_stop(s);
+ 
+ 	/* A reset during probe can drop an already-attached USB boot device.
+ 	 * Permit the legacy EmuEC init only when DT explicitly requests it.
+-- 
+2.56.1.windows.1
+

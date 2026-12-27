@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 00:00:00 +0000
+Subject: [PATCH] arm64: dts: qcom: w737: add a v2 device tree with DisplayPort
+
+A file of its own, so that sdm850-samsung-w737-v2.dtb stays byte for byte the
+same. It enables ae90000 with two data lanes and the alternate mode of the lower
+port.
+
+Origin: w737-v2-layer-c (own code)
+---
+ arch/arm64/boot/dts/qcom/Makefile             |  1 +
+ .../dts/qcom/sdm850-samsung-w737-v2-dp.dts    | 34 +++++++++++++++++++
+ 2 files changed, 35 insertions(+)
+ create mode 100644 arch/arm64/boot/dts/qcom/sdm850-samsung-w737-v2-dp.dts
+
+diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
+index bf6e316..bd12794 100644
+--- a/arch/arm64/boot/dts/qcom/Makefile
++++ b/arch/arm64/boot/dts/qcom/Makefile
+@@ -230,6 +230,7 @@ dtb-$(CONFIG_ARCH_QCOM)	+= sdm850-samsung-w737-gb2.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sdm850-samsung-w737-stock119.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sdm850-samsung-w737-hotplug.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sdm850-samsung-w737-v2.dtb
++dtb-$(CONFIG_ARCH_QCOM)	+= sdm850-samsung-w737-v2-dp.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sdx75-idp.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm4250-oneplus-billie2.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm4450-qrd.dtb
+diff --git a/arch/arm64/boot/dts/qcom/sdm850-samsung-w737-v2-dp.dts b/arch/arm64/boot/dts/qcom/sdm850-samsung-w737-v2-dp.dts
+new file mode 100644
+index 0000000..51b10bd
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/sdm850-samsung-w737-v2-dp.dts
+@@ -0,0 +1,34 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Samsung Galaxy Book2 (SM-W737PZ) Native Android v2 with DisplayPort on the lower USB-C port (12-0033).
++ *
++ * The graph is there already: DP controller port@1 - combo PHY port@2, combo PHY port@0 - S2MM005 port@1. Two lanes only,
++ * because the combo PHY always runs USB 3 and DP together (pin assignment D).
++ */
++#include "sdm850-samsung-w737-v2.dts"
++
++/ {
++	soc@0 {
++		display-subsystem@ae00000 {
++			displayport-controller@ae90000 {
++				status = "okay";
++
++				ports {
++					port@1 {
++						endpoint {
++							data-lanes = <0 1>;
++						};
++					};
++				};
++			};
++		};
++
++		geniqup@ac0000 {
++			i2c@a90000 {
++				s2mm005@33 {
++					samsung,displayport;
++				};
++			};
++		};
++	};
++};
+-- 
+2.56.1.windows.1
+

@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: W737 Native Android <w737-native-android@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/msm/dp: w737: do not hold up the internal panel for the
+ USB-C bridge
+
+The components of MSM DRM are bound together, so a DisplayPort controller that
+waits for its bridge keeps the internal panel dark too. On samsung,w737 wait at
+most 8 s, then register the controller without a bridge.
+
+Origin: w737-v2-layer-c (own code)
+---
+ drivers/gpu/drm/msm/dp/dp_display.c | 39 ++++++++++++++++++++++++++++-
+ 1 file changed, 38 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index 3bb8010..b64e553 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -1213,6 +1213,41 @@ static const struct msm_dp_desc *dp_display_get_desc(struct platform_device *pde
+ 	return NULL;
+ }
+ 
++/*
++ * samsung,w737: no display at all is registered before this probe has succeeded, the internal panel included, and this
++ * one waits for the bridge at the USB-C port. When that does not come in time, go on without it: the external
++ * connector then stays disconnected.
++ */
++static unsigned int w737_bridge_wait_ms = 8000;
++module_param(w737_bridge_wait_ms, uint, 0444);
++MODULE_PARM_DESC(w737_bridge_wait_ms, "how long DisplayPort may hold up the internal panel of the W737");
++
++static struct device *w737_dp_dev;
++static bool w737_bridge_late;
++
++static void w737_bridge_timeout(struct work_struct *work)
++{
++	w737_bridge_late = true;
++	if (device_attach(w737_dp_dev) < 0)
++		dev_err(w737_dp_dev, "probe without the USB-C bridge failed\n");
++}
++static DECLARE_DELAYED_WORK(w737_bridge_work, w737_bridge_timeout);
++
++static bool w737_go_without_bridge(struct device *dev)
++{
++	if (!of_machine_is_compatible("samsung,w737"))
++		return false;
++	if (w737_bridge_late) {
++		dev_warn(dev, "no bridge at the USB-C port, going on without it\n");
++		return true;
++	}
++	if (!w737_dp_dev) {
++		w737_dp_dev = dev;
++		schedule_delayed_work(&w737_bridge_work, msecs_to_jiffies(w737_bridge_wait_ms));
++	}
++	return false;
++}
++
+ static int dp_display_probe_tail(struct device *dev)
+ {
+ 	struct msm_dp *dp = dev_get_drvdata(dev);
+@@ -1229,7 +1264,8 @@ static int dp_display_probe_tail(struct device *dev)
+ 	if (IS_ERR(dp->next_bridge)) {
+ 		ret = PTR_ERR(dp->next_bridge);
+ 		dp->next_bridge = NULL;
+-		if (dp->is_edp || ret != -ENODEV)
++		if (dp->is_edp ||
++		    (ret != -ENODEV && !(ret == -EPROBE_DEFER && w737_go_without_bridge(dev))))
+ 			return ret;
+ 	}
+ 
+@@ -1411,6 +1447,7 @@ int __init msm_dp_register(void)
+ 
+ void __exit msm_dp_unregister(void)
+ {
++	cancel_delayed_work_sync(&w737_bridge_work);
+ 	platform_driver_unregister(&dp_display_driver);
+ }
+ 
+-- 
+2.56.1.windows.1
+

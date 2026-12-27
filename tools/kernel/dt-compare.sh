@@ -28,8 +28,9 @@ HOTPLUG_DTB="$DTB_DIR/sdm850-samsung-w737-hotplug.dtb"
 STOCK119_DTB="$DTB_DIR/sdm850-samsung-w737-stock119.dtb"
 GB2_DTB="$DTB_DIR/sdm850-samsung-w737-gb2.dtb"
 V2_DTB="$DTB_DIR/sdm850-samsung-w737-v2.dtb"
+DP_DTB="$DTB_DIR/sdm850-samsung-w737-v2-dp.dtb"
 
-for f in "$GB2_DTB" "$STOCK119_DTB" "$HOTPLUG_DTB" "$V2_DTB"; do
+for f in "$GB2_DTB" "$STOCK119_DTB" "$HOTPLUG_DTB" "$V2_DTB" "$DP_DTB"; do
 	[ -f "$f" ] || die "missing compiled DTB: $f"
 done
 
@@ -96,6 +97,15 @@ done
 
 MAPS="$(grep -cE 'cooling-device = <0x(19|1d) ' "$TMP_DIR/v2.dts" || true)"
 [ "$MAPS" -eq 8 ] || die "expected 8 CPU cooling maps in v2.dtb, got $MAPS"
+
+# v2-dp is v2 plus these three lines and minus one "disabled", nothing else
+dtc -q -I dtb -O dts -s "$DP_DTB" >"$TMP_DIR/v2-dp.dts"
+DP_DIFF="$(diff "$TMP_DIR/v2.dts" "$TMP_DIR/v2-dp.dts" | grep -E '^[<>]' | sed -E 's/^([<>])[[:space:]]+/\1 /' | LC_ALL=C sort || true)"
+DP_WANT="$(printf '%s\n' '< status = "disabled";' '> data-lanes = <0x00 0x01>;' '> samsung,displayport;' '> status = "okay";')"
+if [ "$DP_DIFF" != "$DP_WANT" ]; then
+	printf 'Unexpected v2-dp diff:\n%s\n' "$DP_DIFF" >&2
+	die "v2-dp.dtb must differ from v2.dtb only by the DisplayPort properties"
+fi
 
 printf 'dt-compare: [4/4] Verifying unsorted regulators-0 child order (smps3/smps5 before always-on LDOs)...\n'
 check_regulators_order() {

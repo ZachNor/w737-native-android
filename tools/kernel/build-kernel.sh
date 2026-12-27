@@ -86,7 +86,8 @@ make -C "$KDIR" -j"$JOBS" LLVM=1 CC="$CC_ARG" LOCALVERSION="$LOCALVERSION_SUFFIX
 	qcom/sdm850-samsung-w737-gb2.dtb \
 	qcom/sdm850-samsung-w737-stock119.dtb \
 	qcom/sdm850-samsung-w737-hotplug.dtb \
-	qcom/sdm850-samsung-w737-v2.dtb
+	qcom/sdm850-samsung-w737-v2.dtb \
+	qcom/sdm850-samsung-w737-v2-dp.dtb
 
 KREL="$(make -s -C "$KDIR" LLVM=1 CC="$CC_ARG" LOCALVERSION="$LOCALVERSION_SUFFIX" kernelrelease)"
 printf 'build-kernel: kernelrelease = %s\n' "$KREL"
@@ -107,7 +108,8 @@ for dtb in \
 	sdm850-samsung-w737-gb2.dtb \
 	sdm850-samsung-w737-stock119.dtb \
 	sdm850-samsung-w737-hotplug.dtb \
-	sdm850-samsung-w737-v2.dtb
+	sdm850-samsung-w737-v2.dtb \
+	sdm850-samsung-w737-v2-dp.dtb
 do
 	cp -f "$KDIR/arch/arm64/boot/dts/qcom/$dtb" "$OUT_DIR/dtbs/$dtb"
 done
