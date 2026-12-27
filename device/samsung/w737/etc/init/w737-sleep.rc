@@ -30,6 +30,52 @@ on property:debug.w737.autosleep_s=* && property:sys.boot_completed=1
     start vendor.w737-autosleep-test
     restart vendor.w737-sleep
 
+# The sleep service lost or found the network (w737_sleep_policy.h, WifiKeeper). A normal scan makes Android connect
+# again, also with the screen off. It is asked for as the user shell, whose name the command gives. WoWLAN is off while
+# there is no network: the firmware of the WCN3990 crashed in a long sleep in that state.
+service vendor.w737-wifi-scan /system/bin/cmd wifi start-scan
+    user shell
+    group shell
+    disabled
+    oneshot
+    seclabel u:r:shell:s0
+
+service vendor.w737-wowlan-off /system/bin/iw phy phy0 wowlan disable
+    user root
+    group root
+    capabilities NET_ADMIN
+    disabled
+    oneshot
+    seclabel u:r:init:s0
+
+service vendor.w737-wowlan-on /system/bin/iw phy phy0 wowlan enable disconnect magic-packet
+    user root
+    group root
+    capabilities NET_ADMIN
+    disabled
+    oneshot
+    seclabel u:r:init:s0
+
+# For tests: setprop debug.w737.wifi_drop 1 takes the network away like a lost access point
+service vendor.w737-wifi-drop /system/bin/iw dev wlan0 disconnect
+    user root
+    group root
+    capabilities NET_ADMIN
+    disabled
+    oneshot
+    seclabel u:r:init:s0
+
+on property:vendor.w737.sleep_wifi_lost=*
+    start vendor.w737-wowlan-off
+    start vendor.w737-wifi-scan
+
+on property:vendor.w737.sleep_wifi_back=*
+    start vendor.w737-wowlan-on
+
+on property:debug.w737.wifi_drop=1 && property:sys.boot_completed=1
+    start vendor.w737-wifi-drop
+    setprop debug.w737.wifi_drop 0
+
 # setprop debug.w737.power_snapshot <name> writes /mnt/vendor/bootlogs/power/<name>.txt
 service vendor.w737-power-snapshot /vendor/bin/w737-boot-tune.sh power-snapshot
     user root

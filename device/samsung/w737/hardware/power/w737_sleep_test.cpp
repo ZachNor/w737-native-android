@@ -357,9 +357,119 @@ void test_window() {
     check(w.limit(20'000) == 20'000 && w.limit(600'000) == 185'000, "never later than the end");
 }
 
+struct Radio {
+    w737::SleepPolicy policy;
+    w737::WifiKeeper keeper;
+    w737::Wifi wifi = w737::Wifi::kConnected;
+    int64_t now = 0;
+    int scans = 0;
+    int connected = 0;
+
+    void event() {
+        policy.update(false, w737::Power::kBattery, false, now);
+        const auto action = keeper.update(policy.allowed(), policy.checking(), wifi, now);
+        if (action == w737::WifiKeeper::Action::kNone) return;
+        ++(action == w737::WifiKeeper::Action::kScan ? scans : connected);
+        policy.stay_until(keeper.busy_until());
+    }
+    void pass(int64_t ms) {
+        const int64_t end = now + ms;
+        while (policy.next_update() >= 0 && policy.next_update() <= end) {
+            now = std::max(now, policy.next_update());
+            event();
+        }
+        now = end;
+    }
+};
+
+void test_wifi() {
+    using w737::SleepPolicy;
+    using w737::Wifi;
+    using w737::WifiKeeper;
+    constexpr int64_t kRound = SleepPolicy::kCheckEveryMs + SleepPolicy::kCheckForMs;
+    {
+        Radio r;
+        r.event();
+        r.pass(SleepPolicy::kDelayMs + 20 * kRound);
+        check(r.scans == 0 && r.connected == 0, "connected: nothing to do");
+        r.wifi = Wifi::kLost;
+        r.event();
+        check(r.scans == 1 && !r.policy.may_sleep(), "lost: a scan at once, awake");
+        r.pass(4'000);
+        r.wifi = Wifi::kConnected;
+        r.event();
+        check(r.connected == 1 && !r.policy.may_sleep(), "back: awake for the address");
+        r.pass(WifiKeeper::kSettleMs);
+        check(r.policy.may_sleep(), "and asleep again, not only after 25 s");
+        r.pass(kRound);
+        check(r.scans == 1, "no more scans");
+        r.wifi = Wifi::kLost;
+        r.event();
+        check(r.scans == 2, "lost again later");
+    }
+    {
+        Radio r;
+        r.event();
+        r.pass(SleepPolicy::kDelayMs + 1'000);
+        r.wifi = Wifi::kLost;
+        r.event();
+        r.pass(WifiKeeper::kTryForMs - 1);
+        check(!r.policy.may_sleep(), "awake for the whole try");
+        r.pass(1);
+        check(r.policy.may_sleep() && r.scans == 1, "then asleep");
+        r.pass(SleepPolicy::kCheckEveryMs);
+        check(r.scans == 2 && !r.policy.may_sleep(), "the next look tries again");
+        r.pass(40 * (SleepPolicy::kCheckEveryMs + WifiKeeper::kTryForMs));
+        check(r.scans >= 3 + 5 && r.scans <= 3 + 9, "away from home: seldom");
+        const int before = r.scans;
+        r.wifi = Wifi::kOff;
+        r.event();
+        r.pass(20 * kRound);
+        check(r.scans == before && r.connected == 0, "Wi-Fi switched off: never");
+    }
+    {
+        Radio r;  // the network goes at every sleep, for example without WoWLAN
+        r.event();
+        r.pass(SleepPolicy::kDelayMs);
+        for (int i = 0; i < 60; ++i) {
+            r.wifi = Wifi::kLost;
+            r.event();
+            r.pass(3'000);
+            r.wifi = Wifi::kConnected;
+            r.event();
+            r.pass(WifiKeeper::kSettleMs + 1'000);
+        }
+        check(r.scans <= 13, "a network that never lasts does not keep the machine busy");
+    }
+    {
+        Radio r;
+        r.wifi = Wifi::kLost;
+        r.event();
+        r.pass(SleepPolicy::kDelayMs - 1);
+        check(r.scans == 0, "not before it may sleep: the framework still looks");
+        r.pass(1);
+        check(r.scans == 1 && !r.policy.may_sleep(), "lost before the first sleep");
+    }
+    const std::string dir = "/tmp/w737-sleep-test-wlan";
+    std::filesystem::create_directories(dir);
+    const auto put = [&](const char* name, const char* text) { std::ofstream(dir + "/" + name) << text << "\n"; };
+    check(w737::read_wifi(dir + "-none") == Wifi::kOff, "no wlan0");
+    put("flags", "0x1002");
+    put("operstate", "down");
+    check(w737::read_wifi(dir) == Wifi::kOff, "wlan0 not up");
+    put("flags", "0x1003");
+    check(w737::read_wifi(dir) == Wifi::kLost, "up without a network");
+    put("operstate", "dormant");
+    check(w737::read_wifi(dir) == Wifi::kLost, "still in the handshake");
+    put("operstate", "up");
+    check(w737::read_wifi(dir) == Wifi::kConnected, "connected");
+    std::filesystem::remove_all(dir);
+}
+
 }  // namespace
 
 int main() {
+    test_wifi();
     test_window();
     test_policy();
     test_gate();

@@ -121,6 +121,14 @@ public:
         }
     }
 
+    // While it may sleep: stay awake until this time from now on, instead of the normal end of a look around
+    void stay_until(int64_t until) {
+        if (!allowed_) return;
+        check_until_ = std::max(until, now_);
+        next_check_ = check_until_ + check_every_ms_;
+    }
+
+    bool allowed() const { return allowed_; }
     bool may_sleep() const { return allowed_ && now_ >= check_until_; }
     bool checking() const { return allowed_ && now_ < check_until_; }
 
@@ -142,6 +150,66 @@ private:
     int64_t since_ = 0;
     int64_t next_check_ = 0;
     int64_t check_until_ = 0;
+};
+
+enum class Wifi { kOff, kLost, kConnected };
+
+// wlan0: off if it is not there or not up, lost if it is up without a network
+inline Wifi read_wifi(const std::string& wlan) {
+    const auto flags = read_line(wlan + "/flags");
+    if (!flags || (std::strtol(flags->c_str(), nullptr, 16) & 1) == 0) return Wifi::kOff;
+    return read_line(wlan + "/operstate").value_or("") == "up" ? Wifi::kConnected : Wifi::kLost;
+}
+
+// Android only looks for a lost network while the screen is on: with the screen off it wants a scheduled scan (PNO),
+// which ath10k does not have. So the sleep service asks for a normal scan when the network is lost and whenever the
+// machine wakes up to look around, and stays awake for a moment. Away from home this must not cost much: after
+// kFastTries only every kSlowEvery-th time.
+class WifiKeeper {
+public:
+    static constexpr int64_t kTryForMs = 25'000;
+    static constexpr int64_t kSettleMs = 3'000;
+    static constexpr int kFastTries = 3;
+    static constexpr int kSlowEvery = 6;
+
+    enum class Action { kNone, kScan, kConnected };
+
+    // Call it after SleepPolicy::update(). looking: the machine may sleep and is awake to look around. If the result is
+    // not kNone, stay awake until busy_until().
+    Action update(bool may_sleep_at_all, bool looking, Wifi wifi, int64_t now) {
+        if (!may_sleep_at_all) {
+            *this = WifiKeeper();
+            return Action::kNone;
+        }
+        const bool new_look = looking && !looking_;
+        looking_ = looking;
+        if (wifi != Wifi::kLost) {
+            // Only a network that lasted until the next look counts: one that is lost at every sleep must not keep the
+            // machine busy
+            if (new_look && !lost_) tries_ = 0;
+            const bool back = lost_ && wifi == Wifi::kConnected;
+            lost_ = false;
+            if (!back) return Action::kNone;
+            busy_until_ = now + kSettleMs;
+            return Action::kConnected;
+        }
+        const bool just_lost = !lost_;
+        lost_ = true;
+        if (!just_lost && !new_look) return Action::kNone;
+        ++tries_;
+        if (tries_ > kFastTries && tries_ % kSlowEvery != 0) return Action::kNone;
+        looking_ = true;
+        busy_until_ = now + kTryForMs;
+        return Action::kScan;
+    }
+
+    int64_t busy_until() const { return busy_until_; }
+
+private:
+    bool looking_ = false;
+    bool lost_ = false;
+    int tries_ = 0;
+    int64_t busy_until_ = 0;
 };
 
 // Automatic deep sleep for a limited time, for tests. The text is the property debug.w737.autosleep_s: 60 to 7200 s.

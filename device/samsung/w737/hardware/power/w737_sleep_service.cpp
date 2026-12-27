@@ -12,10 +12,13 @@
 // ahead, set again after every wake. The kernel tells about a wake as a jump of the real time clock.
 #include <android/log.h>
 #include <fcntl.h>
+#include <linux/netlink.h>
+#include <linux/rtnetlink.h>
 #include <signal.h>
 #include <sys/epoll.h>
 #include <sys/inotify.h>
 #include <sys/prctl.h>
+#include <sys/socket.h>
 #include <sys/system_properties.h>
 #include <sys/timerfd.h>
 #include <time.h>
@@ -35,6 +38,9 @@ namespace {
 
 constexpr const char* kBacklightPower = "/sys/class/backlight/w737_bl/bl_power";  // 0 = on, 4 = off
 constexpr const char* kPowerSupplies = "/sys/class/power_supply";
+constexpr const char* kWlan = "/sys/class/net/wlan0";
+constexpr const char* kWifiLost = "vendor.w737.sleep_wifi_lost";  // see w737-sleep.rc
+constexpr const char* kWifiBack = "vendor.w737.sleep_wifi_back";
 constexpr char kLockName[] = "w737_no_deep_suspend";
 
 int64_t now_ms() {
@@ -116,6 +122,18 @@ bool drain(int fd) {
     return any;
 }
 
+// Tells when a network interface changes, so also when wlan0 loses its network
+int open_link_socket() {
+    const int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_ROUTE);
+    sockaddr_nl address{};
+    address.nl_family = AF_NETLINK;
+    address.nl_groups = RTMGRP_LINK;
+    if (fd >= 0 && bind(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0) return fd;
+    LOG(ERROR, "no link events: %s", strerror(errno));
+    if (fd >= 0) close(fd);
+    return -1;
+}
+
 bool set_rtc_alarm(const std::string& seconds) {
     // The driver takes a new alarm only when there is none. The machine cannot sleep in between, see run_net()
     for (const std::string& text : {std::string("0"), "+" + seconds}) {
@@ -169,8 +187,10 @@ int main(int argc, char** argv) {
     if (power_events < 0) disabled("no uevents");
     const int timer = timerfd_create(CLOCK_BOOTTIME_ALARM, TFD_CLOEXEC | TFD_NONBLOCK);
     if (timer < 0) disabled("no alarm timer");
+    const int link_events = open_link_socket();
     const int epoll = epoll_create1(EPOLL_CLOEXEC);
-    if (epoll < 0 || !watch(epoll, screen_events) || !watch(epoll, power_events) || !watch(epoll, timer)) {
+    if (epoll < 0 || !watch(epoll, screen_events) || !watch(epoll, power_events) || !watch(epoll, timer) ||
+        (link_events >= 0 && !watch(epoll, link_events))) {
         disabled("no epoll");
     }
 
@@ -183,6 +203,9 @@ int main(int argc, char** argv) {
 
     LinuxKernel kernel(timer);
     w737::SleepGate gate(kernel);
+    w737::WifiKeeper keeper;
+    int wifi_requests = 0;
+    bool wowlan_off = true;  // or not known: switch it on once there is a network
     bool touched = false;
     std::string last_state;
     for (;;) {
@@ -195,6 +218,17 @@ int main(int argc, char** argv) {
         const std::string state = std::string("screen ") + (screen_on ? "on" : "off") + ", " + w737::to_string(power);
         if (state != last_state) LOG(INFO, "%s", state.c_str());
         last_state = state;
+        const w737::Wifi wifi = w737::read_wifi(kWlan);
+        const auto action = keeper.update(policy.allowed(), policy.checking(), wifi, now_ms());
+        if (action != w737::WifiKeeper::Action::kNone) policy.stay_until(keeper.busy_until());
+        const bool lost = action == w737::WifiKeeper::Action::kScan;
+        if (lost || (wowlan_off && wifi == w737::Wifi::kConnected)) {
+            wowlan_off = lost;
+            LOG(INFO, "%s", lost ? "Wi-Fi lost: asking for a scan" : "Wi-Fi connected: WoWLAN on");
+            // The number makes every request a change of the property
+            const char* name = lost ? kWifiLost : kWifiBack;
+            if (__system_property_set(name, std::to_string(++wifi_requests).c_str()) != 0) LOG(ERROR, "cannot set %s", name);
+        }
         const bool allow = policy.may_sleep();
         const int64_t at = test.limit(policy.next_update());
         if (allow != gate.released()) {
@@ -205,8 +239,8 @@ int main(int argc, char** argv) {
         if (result == w737::SleepGate::Result::kBroken) disabled("the alarm does not work");
         if (result == w737::SleepGate::Result::kRetry) LOG(INFO, "awake, looking again");
 
-        epoll_event events[3];
-        const int n = epoll_wait(epoll, events, 3, -1);
+        epoll_event events[4];
+        const int n = epoll_wait(epoll, events, 4, -1);
         if (n < 0 && errno != EINTR) disabled("epoll");
         for (int i = 0; i < n; ++i) {
             const int fd = events[i].data.fd;
