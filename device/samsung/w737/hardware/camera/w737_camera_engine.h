@@ -129,6 +129,7 @@ public:
             return false;
         }
         int ret = camera_->configure(config.get());
+        if (ret != 0) ret = camera_->configure(config.get());  // the sensors refuse the very first format after a boot
         if (ret != 0) {
             CLOGE("configure %s: %d", stream.toString().c_str(), ret);
             return false;

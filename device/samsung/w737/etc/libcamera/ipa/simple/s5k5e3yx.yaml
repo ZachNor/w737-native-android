@@ -8,6 +8,18 @@ algorithms:
   - BlackLevel:
       blackLevel: 4096
   - Awb:
+  # Takes the crosstalk between the colour filters away. A moderate matrix whose rows add up to 1, so that grey stays
+  # grey; estimated by eye, there was no colour chart.
+  - Ccm:
+      ccms:
+        - ct: 2700
+          ccm: [ 1.50, -0.35, -0.15,
+                 -0.22, 1.40, -0.18,
+                 -0.05, -0.40, 1.45 ]
+        - ct: 6500
+          ccm: [ 1.50, -0.35, -0.15,
+                 -0.22, 1.40, -0.18,
+                 -0.05, -0.40, 1.45 ]
   - Adjust:
   - Agc:
 ...
