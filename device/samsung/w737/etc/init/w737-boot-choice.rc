@@ -1,5 +1,13 @@
-# Quick settings tiles "Windows" and "Debian": one start of the other system, see bin/w737-boot-choice.sh
+# What the tablet starts next, see bin/w737-boot-choice.sh. The quick settings tiles set vendor.w737.boot_choice to
+# windows or debian, which restarts; auto-on and auto-off are the switch for "Android again after Android".
 service vendor.w737-boot-choice /vendor/bin/w737-boot-choice.sh
+    user root
+    group root log
+    disabled
+    oneshot
+    seclabel u:r:init:s0
+
+service vendor.w737-boot-ok /vendor/bin/w737-boot-choice.sh ok
     user root
     group root log
     disabled
@@ -8,3 +16,6 @@ service vendor.w737-boot-choice /vendor/bin/w737-boot-choice.sh
 
 on property:vendor.w737.boot_choice=* && property:sys.boot_completed=1
     start vendor.w737-boot-choice
+
+on property:sys.boot_completed=1
+    start vendor.w737-boot-ok
