@@ -44,3 +44,6 @@ on property:debug.w737.camera_shot=front
 on boot
     chown cameraserver camera /sys/bus/i2c/devices/17-0037/power/control
     chown cameraserver camera /sys/bus/i2c/devices/18-0010/power/control
+    # With DisplayPort there is one more I2C bus, its AUX channel, and the cameras get the next numbers
+    chown cameraserver camera /sys/bus/i2c/devices/18-0037/power/control
+    chown cameraserver camera /sys/bus/i2c/devices/19-0010/power/control
