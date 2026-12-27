@@ -22,7 +22,7 @@ static int failures = 0;
 
 static void test_crop() {
     Rect r = output_crop(1624, 1224, 3264, 2448, {}, 1280, 720);  // 4:3 picture, 16:9 output: full width
-    CHECK(r.x == 0 && r.w == 1624 && r.h == 912 && r.y == 156);
+    CHECK(r.x == 0 && r.w == 1624 && r.h == 912 && r.y == 154);  // 913 rows and a 155 px margin, made even
     r = output_crop(3256, 2448, 3264, 2448, {0, 0, 3264, 2448}, 3264, 2448);
     CHECK(r.x == 0 && r.y >= 0 && r.w == 3256 && r.h >= 2440 && r.y + r.h <= 2448);
     r = output_crop(1624, 1224, 3264, 2448, {816, 612, 1632, 1224}, 640, 480);  // zoom 2x in the middle

@@ -319,6 +319,8 @@ install -m 0644 "$DEV_DIR/etc/init/w737-wifi.rc" "$STAGE/etc/init/w737-wifi.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-sleep.rc" "$STAGE/etc/init/w737-sleep.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-camera.rc" "$STAGE/etc/init/w737-camera.rc"
 install -m 0755 "$DEV_DIR/bin/w737-boot-tune.sh" "$STAGE/bin/w737-boot-tune.sh"
+install -m 0755 "$DEV_DIR/bin/w737-boot-choice.sh" "$STAGE/bin/w737-boot-choice.sh"
+install -m 0644 "$DEV_DIR/etc/init/w737-boot-choice.rc" "$STAGE/etc/init/w737-boot-choice.rc"
 install -m 0755 "$DEV_DIR/bin/w737-net-guard.sh" "$STAGE/bin/w737-net-guard.sh"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest.xml" "$STAGE/etc/vintf/manifest.xml"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-keymint.xml" "$STAGE/etc/vintf/manifest/w737-keymint.xml"
@@ -409,6 +411,32 @@ info = zipfile.ZipFile(sys.argv[1]).getinfo("resources.arsc")
 assert info.compress_type == zipfile.ZIP_STORED, "resources.arsc must not be compressed"
 PYAPK
 printf 'Built %s, sha256 %s\n' "$(basename "$OVERLAY_APK")" "$(sha256sum "$OVERLAY_APK" | cut -d' ' -f1)"
+
+# W737BootTiles.apk: the quick settings tiles "Windows" and "Debian"
+TILES_SRC="$DEV_DIR/apps/W737BootTiles"
+TILES_APK="$STAGE/app/W737BootTiles/W737BootTiles.apk"
+TILES_WORK="$WORK/boot-tiles"
+mkdir -p "$TILES_WORK/gen" "$TILES_WORK/classes" "$TILES_WORK/dex" "$(dirname "$TILES_APK")"
+"$AAPT2" compile --dir "$TILES_SRC/res" -o "$TILES_WORK/res.zip"
+"$AAPT2" link -I "$ANDROID_JAR" --manifest "$TILES_SRC/AndroidManifest.xml" --java "$TILES_WORK/gen" \
+	--min-sdk-version 36 --target-sdk-version 36 -0 arsc -o "$TILES_WORK/unaligned.apk" "$TILES_WORK/res.zip"
+find "$TILES_SRC/src" "$TILES_WORK/gen" -name '*.java' -print0 | sort -z |
+	xargs -0 javac --release 17 -encoding UTF-8 -classpath "$ANDROID_JAR" -d "$TILES_WORK/classes"
+find "$TILES_WORK/classes" -name '*.class' -print0 | sort -z |
+	xargs -0 "$SDK_TOOLS/d8" --release --min-api 36 --lib "$ANDROID_JAR" --output "$TILES_WORK/dex"
+python3 - "$TILES_WORK/unaligned.apk" "$TILES_WORK/dex/classes.dex" <<'PYDEX'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "a") as apk:
+    apk.write(sys.argv[2], "classes.dex", zipfile.ZIP_STORED)
+PYDEX
+"$SDK_TOOLS/zipalign" -f 4 "$TILES_WORK/unaligned.apk" "$TILES_WORK/unsigned.apk"
+"$SDK_TOOLS/apksigner" sign \
+	--key "$VENDOR_SOURCES_DIR/aosp-testkey.pk8" --cert "$VENDOR_SOURCES_DIR/aosp-testkey.x509.pem" \
+	--v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
+	--out "$TILES_APK" "$TILES_WORK/unsigned.apk"
+chmod 0644 "$TILES_APK"
+"$SDK_TOOLS/apksigner" verify --min-sdk-version 36 "$TILES_APK" || die "$TILES_APK does not verify"
+printf 'Built W737BootTiles.apk, %s bytes\n' "$(stat -c %s "$TILES_APK")"
 
 printf '=== [7/8] Validating XMLs, Codec2 rules, Native S Pen IDCs & zero-blob gate ===\n'
 python3 - "$STAGE" "$DEV_DIR" "$OUT_DIR/gralloc-handle-binaries.txt" <<'PYVALIDATE'

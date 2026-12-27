@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Two quick settings tiles, "Windows" and "Debian": ask, choose the system for ONE boot, restart. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.w737.boottiles"
+    android:versionCode="1"
+    android:versionName="1.0">
+    <uses-sdk android:minSdkVersion="36" android:targetSdkVersion="36" />
+    <application android:label="@string/app_name" android:icon="@drawable/ic_windows" android:allowBackup="false">
+        <service android:name=".WindowsTile" android:exported="true"
+            android:label="@string/windows" android:icon="@drawable/ic_windows"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+        <service android:name=".DebianTile" android:exported="true"
+            android:label="@string/debian" android:icon="@drawable/ic_debian"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+    </application>
+</manifest>

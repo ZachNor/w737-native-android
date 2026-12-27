@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Boot menu tiles</string>
+    <string name="windows">Windows</string>
+    <string name="debian">Debian</string>
+    <string name="restart">Restart</string>
+    <string name="cancel">Cancel</string>
+    <string name="question">Restart into %1$s?</string>
+    <string name="explain">The tablet restarts now. The choice counts for this one start.</string>
+</resources>

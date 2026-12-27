@@ -1,0 +1,10 @@
+# Quick settings tiles "Windows" and "Debian": one start of the other system, see bin/w737-boot-choice.sh
+service vendor.w737-boot-choice /vendor/bin/w737-boot-choice.sh
+    user root
+    group root log
+    disabled
+    oneshot
+    seclabel u:r:init:s0
+
+on property:vendor.w737.boot_choice=* && property:sys.boot_completed=1
+    start vendor.w737-boot-choice
