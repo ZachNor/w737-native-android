@@ -1,4 +1,8 @@
-**Tablet đang ở bản nào:** vendor 8df65d4. Dùng được ngay: có. Mọi thứ tối nay đều nằm trong bản này và đã qua hồi quy.
+1. **Tự ngủ hằng ngày: đang TẮT, chờ bạn bấm.** Bài ngủ 01:25-04:45 đạt. Muốn bật: vuốt cài đặt nhanh, bấm ô **Deep sleep** (ô đầu tiên). Bấm lại là tắt.
+2. **ADB qua Wi-Fi: đã TẮT lúc 04:50**, cổng 5555 đã đóng. Tự đóng theo Wi-Fi nhà thì chưa làm được. Chưa chắc nó có tự mở lại sau khi khởi động không; nếu mở thì vẫn chỉ nhận khóa của laptop này. Bật lại: Settings, About tablet, bấm Build number 7 lần, rồi System, Developer options, bật USB debugging.
+3. **Pin: 95 %** lúc 04:49. Mức tụt pin khi ngủ **chưa đo được** vì máy cắm sạc suốt bài. Sạc dừng ở 96 % là bình thường. Mang theo sạc.
+4. **Tránh khi mang đi:** đừng bấm ô Debian hay Windows. Máy treo thì giữ nút nguồn 15 giây rồi bật lại; lỡ vào Debian cũng không mất gì. Tự ngủ chưa thử ở nơi không có Wi-Fi quen; thấy lạ thì tắt ô Deep sleep.
+5. **Máy đang ở:** Android, vendor 8df65d4, kernel 73e8b90, tự nhớ Android bật, chống nháy bật, thoại Bluetooth tắt, âm lượng cũ đã trả (nhạc 25, chuông vẫn im). Ứng dụng GPS test mở được.
 
 # Báo cáo (mới nhất ở dưới)
 
@@ -95,3 +99,17 @@
 ### Bỏ hoặc chưa làm
 - **Nới /data: bỏ.** Đã ở mức tối đa 11,25 GB từ 26/12.
 - **Chia ổ:** mới có kế hoạch (`docs/PLAN-CHIA-O.md`). Chưa thử trên ảnh giả vì cài đặt quyền chặn công cụ chia ổ.
+
+## Đêm 28/12, 00:35-04:52
+
+### Đã đạt
+- **Bài ngủ dài 3 giờ 20 phút.** Ngủ thật khoảng 95 % thời gian, 103 lần ngủ được. Không treo, dậy đúng 04:45:06, Wi-Fi chạy ngay, 0 % mất gói, 0 lỗi sập.
+- Có 33 lần chưa ngủ được ngay ("alarmtimer"); máy tự thử lại và ngủ tiếp.
+- **Dò tính năng còn thiếu:** `docs/TINH-NANG-CON-THIEU.md`. Không có cảm biến ánh sáng; có cảm biến từ chưa dùng.
+- **Chuẩn bị chia ổ:** `docs/PLAN-CHIA-O.md`, `docs/USB-CUU-HO.md`. Không ghi GPT.
+- **Kế hoạch màn ngoài:** `docs/PLAN-DP-THU-HAI.md`. Màn ngoài vẫn CHƯA ra hình.
+
+### Chưa chắc hoặc chưa thử
+- **Lần khởi động cuối lúc 04:50 không xác nhận được** vì ADB đã tắt cùng lúc. Trước đó cờ tự nhớ đã đọc lại đúng (`android_ok=1`, tự nhớ bật).
+- USB cứu hộ chưa boot thử trên tablet.
+- Độ sáng còn để mức thấp của ban đêm; kéo thanh sáng lên khi cần.
