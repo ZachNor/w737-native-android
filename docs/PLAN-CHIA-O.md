@@ -13,17 +13,39 @@ Viết đêm 2026-12-27. **Chưa làm gì trên ổ thật.** Chỉ làm khi ng�
 
 Phân vùng 7 chứa `system.img` 3.287 MB, `vendor.img` 128 MB, `userdata.img` 11.520 MB (đã cấp 9.629 MB).
 
-## 2. Làm gọn Debian: từ 12,4 GB xuống khoảng 2 GB
+## 2. Làm gọn Debian: từ 12,4 GB xuống khoảng 2,7 GB
+
+Đo lại và chạy khô (`apt-get -s`, không gỡ gì) đêm 2026-12-28.
 
 | Phần | Bây giờ | Sau khi dọn |
 |---|---|---|
-| `/root` (bản sao lưu vendor, kernel cũ) | 6.925 MB | kernel đang chạy + một bản lùi, khoảng 200 MB |
-| `/var/tmp` (thư mục dựng cũ) | khoảng 2.200 MB | 0 |
-| `/usr` | 2.898 MB | khoảng 1.500 MB: bỏ trình biên dịch, mã nguồn kernel, header, firmware AMD, thư viện đồ họa |
-| kernel `6.12.118+deb13` | khoảng 175 MB | bỏ; giữ `6.12.118-w737-dmabuf` và một bản lùi |
+| `/root` (47 bản sao lưu, nhật ký thử) | 6.944 MB | khoảng 350 MB: kernel đang chạy và một vendor lùi |
+| `/var/tmp` (thư mục dựng cũ) | 2.223 MB | 0 |
+| `/var/cache`, danh sách `apt` | 191 MB | 0 |
+| `/usr` | 2.898 MB | khoảng 1.950 MB |
+| `/boot` | 152 MB | 152 MB |
 
-Phải giữ: kernel đang chạy và một bản lùi, firmware Qualcomm và ath10k, NetworkManager, SSH bằng khóa, GRUB, `w737-boot`,
-công cụ sửa hệ thống file, script nạp vendor.
+### Giữ
+- Kernel đang chạy `6.12.118-w737-dmabuf` và bản lùi `6.12.118+deb13` (mục "Debian (stock kernel)" trong menu dùng nó, đủ
+  driver Wi-Fi). Bản trước của kế hoạch này ghi bỏ nó: **sai**, bỏ thì mục menu đó hỏng.
+- `gb2-hw`, `rmtfs`, `tqftpserv`, `qrtr-tools`, `firmware-qcom-soc`, `firmware-atheros`: thiếu một cái là mất Wi-Fi.
+- NetworkManager, `wpasupplicant`, SSH và khóa, `sudo`, GRUB, `initramfs-tools`, `rsync`, `zstd`, công cụ sửa hệ thống file.
+- `w737-boot`, `/usr/local/lib/w737-boot-choice.sh`, `w737-firewall`, `w737-firmware-sync`, `w737-button-daemon`,
+  `gb2-modem` (Wi-Fi cần nó), `gb2-power-key`.
+- `/root/w737-gpt-baseline.txt`, và chỗ trống cho một lần nạp (khoảng 0,5 GB). UUID không đổi.
+
+### Bỏ
+- Gói: `linux-headers-6.12.118+deb13-common`, `linux-headers-6.12.118-w737-dmabuf`, `clang`, `clang-19`, `lld-19`,
+  `firmware-amd-graphics`, `mesa-vulkan-drivers`, `mesa-utils`, `cage`, `seatd`, `xwayland`, `libgtk-3-0t64`, `libqt6gui6`,
+  `gstreamer1.0-plugins-good`, `libcamera-tools`, kèm `--auto-remove`. Chạy khô: 162 gói, 611 MB, **không gói nào phải giữ bị mất.**
+- File `/usr/src/linux-source-6.12.tar.xz` (145 MB) và bốn thư mục `/lib/modules/6.12.107-*` (199 MB).
+- Dịch vụ giao diện cũ: splash, kiosk, bảng điều khiển web, camera, tự xoay, tự chỉnh sáng, `w737-hw-daemon`. Tắt trước,
+  khởi động lại, thấy Wi-Fi và SSH còn chạy rồi mới xóa file.
+- Nhật ký và bản sao lưu cũ trong `/root`, đồ Waydroid sót: `w737-waydroid-launch`, `w737-waydroid-init`, `w737-android-kiosk`.
+
+### Bẫy đã gặp
+- **Không gỡ `linux-source-6.12`, `gcc-14` hay `cpp-14` bằng `apt`.** Chúng kéo theo `gb2-hw`, rồi `rmtfs` và `tqftpserv`, tức là
+  mất Wi-Fi và SSH. Vì vậy trình biên dịch `gcc` ở lại, khoảng 150 MB. Vẫn dưới 4 GB.
 
 ## 3. Trình tự khi được phép
 
@@ -48,6 +70,7 @@ lui khi đó là USB cứu hộ, nên phải **chuẩn bị và boot thử USB n
 ## 5. Còn thiếu
 
 - **Chưa chạy thử trên ảnh giả.** Cài đặt quyền của phiên làm việc chặn mọi công cụ sửa bảng phân vùng, kể cả trên file ảnh.
-  Người dùng phải mở quyền này thì mới thử được.
-- Phần cuối yêu cầu 4b của người dùng bị cắt giữa chừng, đang chờ gửi lại.
-- USB cứu hộ: có workflow `rescue-usb.yml`, chưa kiểm lần gần đây.
+  Tối thứ Hai người dùng tự mở quyền này.
+- **USB cứu hộ:** ảnh đã dựng xong đêm 2026-12-28, **chưa boot thử trên tablet lần nào.** Xem `docs/USB-CUU-HO.md`.
+- Khi boot từ USB, ổ trong máy có thể không còn ở địa chỉ `0:0:0:0`. Phải tìm nó qua bộ điều khiển `1d84000.ufshc` và số hiệu
+  `KLUDG4U1EA`, rồi mới kiểm số sector, nhãn và UUID.
