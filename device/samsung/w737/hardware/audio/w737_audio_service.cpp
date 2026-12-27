@@ -8,6 +8,7 @@
 
 #include "w737_bt_provider.h"
 #include "w737_bt_session.h"
+#include "w737_sco_route.h"
 #include "w737_capture.h"
 #include "w737_fmq.h"
 #include "w737_playback.h"
@@ -794,6 +795,11 @@ public:
         : card_mixer_(std::make_shared<w737::CardMixer>()),
           mic_(std::make_shared<w737::MicCapture>(std::make_unique<w737::TinyAlsaMic>(card_mixer_),
                                                   w737::log_audio)) {
+        // Calls through a Bluetooth headset: a test, off by default (common/w737_sco.h)
+        char value[PROP_VALUE_MAX] = {};
+        if (__system_property_get("persist.vendor.w737.bt_call", value) > 0 && value[0] == '1') {
+            sco_ = std::make_shared<w737::ScoRoute>(w737::log_audio);
+        }
         initTopology();
     }
 
@@ -1126,7 +1132,9 @@ public:
         if (sr != w737::kCaptureRate || frame_bytes != w737::kCaptureFrameBytes) {
             return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
         }
-        return startInput(in_args, sr, frame_bytes, std::make_unique<w737::MicStream>(mic_), _aidl_return);
+        std::unique_ptr<w737::InputCapture> capture = std::make_unique<w737::MicStream>(mic_);
+        if (sco_) capture = std::make_unique<w737::ScoCapture>(std::move(capture), sco_);
+        return startInput(in_args, sr, frame_bytes, std::move(capture), _aidl_return);
     }
 
     ndk::ScopedAStatus openOutputStream(const IModule::OpenOutputStreamArguments& in_args,
@@ -1143,7 +1151,9 @@ public:
         if (sr != w737::kPlaybackRate || frame_bytes != w737::kPlaybackFrameBytes) {
             return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
         }
-        return startOutput(in_args, sr, frame_bytes, std::make_unique<CardPlayback>(card_mixer_), _aidl_return);
+        std::unique_ptr<w737::OutputPlayback> playback = std::make_unique<CardPlayback>(card_mixer_);
+        if (sco_) playback = std::make_unique<w737::ScoPlayback>(std::move(playback), sco_);
+        return startOutput(in_args, sr, frame_bytes, std::move(playback), _aidl_return);
     }
 
     ndk::ScopedAStatus getSupportedPlaybackRateFactors(
@@ -1354,6 +1364,20 @@ protected:
 
     // Follows the sinks of a playback patch. Patches of the microphone have no such sink.
     virtual void selectOutputLocked(const AudioPatch& patch) {
+        if (sco_) {
+            for (const auto& [ids, on_headset] : {std::pair{&patch.sinkPortConfigIds, &sco_->output},
+                                                  std::pair{&patch.sourcePortConfigIds, &sco_->input}}) {
+                for (const int32_t id : *ids) {
+                    AudioPortConfig config{};
+                    if (!findConfigLocked(id, &config)) continue;
+                    const auto port = std::find_if(ports_.begin(), ports_.end(),
+                                                   [&](const AudioPort& p) { return p.id == config.portId; });
+                    if (port == ports_.end() || port->ext.getTag() != AudioPortExt::Tag::device) continue;
+                    *on_headset = port->ext.get<AudioPortExt::Tag::device>().device.type.connection ==
+                                  AudioDeviceDescription::CONNECTION_BT_SCO;
+                }
+            }
+        }
         bool speaker = false;
         bool wired = false;
         for (const int32_t id : patch.sinkPortConfigIds) {
@@ -1476,6 +1500,19 @@ protected:
 
         AudioRoute route_in{};
         route_in.sourcePortIds = {mic.id};
+        if (sco_) {
+            AudioPort headset{};
+            headset.id = next_id_++;
+            headset.name = "BT SCO Headset Mic";
+            headset.flags = AudioIoFlags::make<AudioIoFlags::Tag::input>(0);
+            AudioPortDeviceExt headset_ext{};
+            headset_ext.device.type.type = AudioDeviceType::IN_HEADSET;
+            headset_ext.device.type.connection = AudioDeviceDescription::CONNECTION_BT_SCO;
+            headset.ext.set<AudioPortExt::Tag::device>(headset_ext);
+            ports_.push_back(headset);
+            connected_ports_.add_template(headset.id);
+            route_in.sourcePortIds.push_back(headset.id);
+        }
         route_in.sinkPortId = prim_in.id;
         routes_.push_back(route_in);
 
@@ -1519,6 +1556,7 @@ protected:
     std::vector<AudioPatch> patches_;
     std::shared_ptr<w737::CardMixer> card_mixer_;  // nullptr without the sound card
     std::shared_ptr<w737::MicCapture> mic_;
+    std::shared_ptr<w737::ScoRoute> sco_;  // nullptr: no calls through a Bluetooth headset
     std::shared_ptr<StreamRegistry> stream_registry_ = std::make_shared<StreamRegistry>();
 };
 

@@ -432,6 +432,8 @@
 (allow w737_keymint mnt_vendor_file (dir (read write getattr open search add_name remove_name)))
 (allow w737_keymint mnt_vendor_file (file (read write getattr open create unlink rename setattr)))
 (allow w737_bluetooth mnt_vendor_file (dir (search)))
+; Sound of calls, common/w737_sco_socket.h
+(allow w737_audio w737_bluetooth (unix_stream_socket (connectto)))
 (allow w737_bluetooth unlabeled (dir (read write getattr open search add_name remove_name)))
 (allow w737_bluetooth unlabeled (file (read write getattr open create unlink rename)))
 (allow w737_sleep self (capability2 (block_suspend)))

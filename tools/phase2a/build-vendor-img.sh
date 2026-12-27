@@ -65,6 +65,8 @@ for sanitizer in address,undefined thread; do
 	g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize="$sanitizer" -fno-sanitize-recover=all \
 		"$DEV_DIR/hardware/audio/w737_bt_session_test.cpp" -o "$WORK/host-bt-session-test-${sanitizer%%,*}"
 	g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize="$sanitizer" -fno-sanitize-recover=all \
+		"$DEV_DIR/hardware/common/w737_sco_test.cpp" -o "$WORK/host-sco-test-${sanitizer%%,*}"
+	g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize="$sanitizer" -fno-sanitize-recover=all \
 		"$DEV_DIR/hardware/audio/w737_submix_test.cpp" -o "$WORK/host-submix-test-${sanitizer%%,*}"
 	g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize="$sanitizer" -fno-sanitize-recover=all \
 		"$DEV_DIR/hardware/sensors/w737_sensors_test.cpp" -o "$WORK/host-sensors-test-${sanitizer%%,*}"
@@ -85,6 +87,7 @@ done
 "$WORK/host-sleep-test"
 "$WORK/host-bluetooth-test-address" 5
 "$WORK/host-bt-session-test-address"
+"$WORK/host-sco-test-address"
 "$WORK/host-submix-test-address"
 "$WORK/host-sensors-test-address"
 python3 "$SCRIPT_DIR/gen-venus-vectors.py" --check
@@ -92,6 +95,7 @@ python3 "$SCRIPT_DIR/gen-venus-vectors.py" --check
 # ThreadSanitizer cannot run with the address layout randomization of newer kernels.
 setarch "$(uname -m)" -R "$WORK/host-bluetooth-test-thread" 5
 setarch "$(uname -m)" -R "$WORK/host-bt-session-test-thread"
+setarch "$(uname -m)" -R "$WORK/host-sco-test-thread"
 setarch "$(uname -m)" -R "$WORK/host-submix-test-thread"
 setarch "$(uname -m)" -R "$WORK/host-sensors-test-thread"
 setarch "$(uname -m)" -R "$WORK/host-codec2-test-thread"

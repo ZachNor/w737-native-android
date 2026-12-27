@@ -17,6 +17,11 @@ on property:persist.bluetooth.system_audio_hal.enabled=true
 on post-fs-data
     setprop bluetooth.profile.hfp.ag.enabled false
 
+# TEST, off by default: calls through the headset with the sound over HCI (hardware/common/w737_sco.h). Switch it on with
+# "setprop persist.vendor.w737.bt_call 1" and restart the tablet, off with 0 and a restart.
+on property:ro.persistent_properties.ready=true && property:persist.vendor.w737.bt_call=1
+    setprop bluetooth.profile.hfp.ag.enabled true
+
 service vendor.w737-bluetooth /vendor/bin/hw/android.hardware.bluetooth-service.w737
     interface aidl android.hardware.bluetooth.IBluetoothHci/default
     class hal

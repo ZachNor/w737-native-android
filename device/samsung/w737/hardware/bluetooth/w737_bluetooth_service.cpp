@@ -4,6 +4,8 @@
 #include "w737_hci_linux.h"
 #include "w737_hci_session.h"
 
+#include "../common/w737_sco_socket.h"
+
 #include <aidl/android/hardware/bluetooth/BnBluetoothHci.h>
 #include <aidl/android/hardware/bluetooth/IBluetoothHciCallbacks.h>
 #include <aidl/android/hardware/bluetooth/Status.h>
@@ -11,6 +13,7 @@
 #include <android/binder_process.h>
 #include <android/binder_stability.h>
 #include <android/log.h>
+#include <sys/system_properties.h>
 
 #include <cstdlib>
 
@@ -21,6 +24,20 @@ using aidl::android::hardware::bluetooth::Status;
 namespace {
 
 constexpr char kAddressDirectory[] = "/mnt/vendor/persist/bluetooth";
+constexpr uid_t kAudioServer = 1041;
+
+// Calls through a headset, see w737_sco.h. Off by default; read once, so a change needs a restart.
+w737::ScoTap* start_sco() {
+    char value[PROP_VALUE_MAX] = {};
+    if (__system_property_get("persist.vendor.w737.bt_call", value) <= 0 || value[0] != '1') return nullptr;
+    auto& tap = *new w737::ScoTap;
+    auto& server = *new w737::ScoServer(tap, kAudioServer);
+    if (!server.start()) return nullptr;
+    tap.connect([&server](int rate) { server.rate(rate); },
+                [&server](const int16_t* samples, size_t count) { server.sound(samples, count); },
+                [](const std::string& text) { __android_log_write(ANDROID_LOG_INFO, "w737_sco", text.c_str()); });
+    return &tap;
+}
 
 void log_message(bool error, const std::string& message) {
     __android_log_write(error ? ANDROID_LOG_ERROR : ANDROID_LOG_INFO, "w737_bluetooth",
@@ -141,7 +158,10 @@ int main() {
 
     // Never destroyed: binder threads use them until the process ends.
     auto& kernel = *new w737::LinuxHciKernel;
-    auto& controller = *new w737::HciController(kernel, chosen.address, log_message);
+    w737::SessionConfig config;
+    config.sco = start_sco();
+    if (config.sco) log_message(false, "calls through a headset are on (test)");
+    auto& controller = *new w737::HciController(kernel, chosen.address, log_message, config);
     controller.warm_up();
 
     // A death notification can wait for the kernel while a new client already calls in.

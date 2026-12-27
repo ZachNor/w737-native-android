@@ -6,6 +6,8 @@
 #include "w737_h4.h"
 #include "w737_hci_setup.h"
 
+#include "../common/w737_sco.h"
+
 #include <condition_variable>
 #include <thread>
 #include <utility>
@@ -33,6 +35,8 @@ struct SessionConfig {
     // At boot hci0 can appear late.
     std::chrono::milliseconds warm_up_timeout{60000};
     std::chrono::milliseconds send_timeout{2000};
+    // Takes the sound of calls out of the packets; nullptr = off, everything goes to Android.
+    ScoTap* sco{nullptr};
 };
 
 // One use of hci0, from initialize() to close(). The worker thread sets hci0 up, then reads packets
@@ -96,6 +100,16 @@ public:
     enum class SendResult { kOk, kNotReady, kBadPacket, kFailed };
 
     SendResult send(PacketType type, const std::vector<uint8_t>& packet) {
+        if (config_.sco && type == PacketType::kCommand) {
+            std::vector<uint8_t> changed = packet;
+            config_.sco->on_command(&changed);
+            return send_now(type, changed);
+        }
+        return send_now(type, packet);
+    }
+
+private:
+    SendResult send_now(PacketType type, const std::vector<uint8_t>& packet) {
         const std::vector<uint8_t> frame = make_frame(type, packet);
         if (frame.empty()) {
             log_(true, "refused to send a damaged or oversized packet, type " +
@@ -112,7 +126,6 @@ public:
         return SendResult::kFailed;
     }
 
-private:
     static long long ms_since(Clock::time_point begin) {
         return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - begin).count();
     }
@@ -175,6 +188,7 @@ private:
             if (claim_report()) {
                 client_->initialization_complete(InitStatus::kSuccess);
                 read_packets(socket);
+                if (config_.sco) config_.sco->end();
             }
         }
         std::lock_guard<std::mutex> lock(send_mu_);
@@ -190,6 +204,12 @@ private:
             if (result == HciSocket::Result::kInterrupted) return;
             if (result == HciSocket::Result::kOk && split_frame(frame, &type, &packet)) {
                 if (type == PacketType::kEvent) clamp_acl_length(&packet);
+                if (config_.sco && type == PacketType::kEvent) config_.sco->on_event(packet);
+                if (std::vector<uint8_t> reply;
+                    config_.sco && type == PacketType::kSco && config_.sco->on_packet(packet, &reply)) {
+                    send_now(PacketType::kSco, reply);
+                    continue;
+                }
                 client_->packet_received(type, packet);
                 continue;
             }
