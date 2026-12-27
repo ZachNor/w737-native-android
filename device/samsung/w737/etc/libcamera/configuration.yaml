@@ -1,0 +1,5 @@
+# libcamera 0.7.2, Documentation/runtime_configuration.rst. Four threads: the Kryo 385 has four fast cores.
+version: 1
+configuration:
+  software_isp:
+    threads: 4

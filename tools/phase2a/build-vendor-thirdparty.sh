@@ -456,6 +456,7 @@ SRC="$WORK_DIR/src-libcamera"
 BLD="$WORK_DIR/bld-libcamera"
 INST="$WORK_DIR/inst-libcamera"
 extract_tar "$SOURCES_DIR/libcamera-0.7.2.tar.gz" "$SRC"
+patch -d "$SRC" -p1 --forward --fuzz=0 <"$SCRIPT_DIR/patches/libcamera-0.7.2-trust-vendor-ipa.patch"
 meson setup "$BLD" "$SRC" \
 	--cross-file "$CROSS_FILE" \
 	-Dbuildtype=release \
@@ -520,6 +521,15 @@ if [ -n "$IPA_PROXY_BIN" ]; then
 	"$STRIP" --strip-unneeded "$STAGE_DIR/libexec/libcamera/simple_ipa_proxy" 2>/dev/null || true
 	normalize_needed_versions "$STAGE_DIR/libexec/libcamera/simple_ipa_proxy"
 fi
+
+# For the camera service in build-vendor-components.sh: the public headers and AOSP's camera_metadata as shipped with
+# libcamera. libyuv and libjpeg are in the prefix already.
+[ -f "$INST/vendor/include/libcamera/libcamera/libcamera.h" ] || die "libcamera headers missing"
+cp -a "$INST/vendor/include/libcamera" "$CROSS_PREFIX/include/libcamera"
+mkdir -p "$CROSS_PREFIX/share/camera_metadata"
+cp -a "$SRC/include/android/metadata/." "$CROSS_PREFIX/share/camera_metadata/"
+cp -a "$SRC/include/android/system/core/include/cutils" "$CROSS_PREFIX/share/camera_metadata/"
+cp "$SRC"/src/android/metadata/*.c "$CROSS_PREFIX/share/camera_metadata/"
 
 # Bundle NDK libc++_shared.so for libcamera + libyuv C++ runtime
 install -m 0644 "$SYSROOT_LIB/libc++_shared.so" "$STAGE_DIR/lib64/libc++_shared.so"

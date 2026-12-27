@@ -1,0 +1,40 @@
+# Camera provider on libcamera (w737_camera_service.cpp). Not critical: if it fails, only the camera is gone. init waits
+# 30 s before it starts it again, so a crash loop cannot load the machine.
+# Off without flashing: "setprop persist.vendor.w737.camera.disable 1", then reboot.
+service vendor.w737-camera /vendor/bin/hw/android.hardware.camera.provider-service.w737
+    interface aidl android.hardware.camera.provider.ICameraProvider/internal/0
+    class hal
+    user cameraserver
+    group camera
+    setenv LIBCAMERA_LOG_FILE syslog
+    restart_period 30
+    seclabel u:r:vendor_init:s0
+
+on boot && property:persist.vendor.w737.camera.disable=1
+    stop vendor.w737-camera
+
+# One JPEG without Android's camera service: "setprop debug.w737.camera_shot back" or "front". The file is
+# /data/local/tmp/w737-shot-back.jpg or -front.jpg, the log has the tag w737_camera.
+service vendor.w737-camera-shot-back /vendor/bin/hw/android.hardware.camera.provider-service.w737 --shot back /data/local/tmp/w737-shot-back.jpg
+    user root
+    group root camera
+    setenv LIBCAMERA_LOG_FILE syslog
+    disabled
+    oneshot
+    seclabel u:r:vendor_init:s0
+
+service vendor.w737-camera-shot-front /vendor/bin/hw/android.hardware.camera.provider-service.w737 --shot front /data/local/tmp/w737-shot-front.jpg
+    user root
+    group root camera
+    setenv LIBCAMERA_LOG_FILE syslog
+    disabled
+    oneshot
+    seclabel u:r:vendor_init:s0
+
+on property:debug.w737.camera_shot=back
+    start vendor.w737-camera-shot-back
+    setprop debug.w737.camera_shot 0
+
+on property:debug.w737.camera_shot=front
+    start vendor.w737-camera-shot-front
+    setprop debug.w737.camera_shot 0

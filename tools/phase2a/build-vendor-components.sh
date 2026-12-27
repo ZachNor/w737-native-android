@@ -238,6 +238,38 @@ done
 "$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/android.hardware.audio-service.w737" 2>/dev/null || true
 normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.audio-service.w737"
 
+# 8b3b. Native AIDL camera provider V1 on libcamera. Its pure parts are tested on this host first. The service uses
+# the same shared C++ runtime as libcamera.so, because C++ objects cross between the two.
+CAMERA_META="$CROSS_PREFIX/share/camera_metadata"
+for cc in gcc "$CC64"; do
+	"$cc" -O2 -fPIC -w -I"$CAMERA_META" -c "$CAMERA_META/camera_metadata.c" \
+		-o "$WORK_DIR/camera_metadata-$(basename "$cc").o"
+done
+g++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+	-isystem "$CAMERA_META" \
+	"$DEV_DIR/hardware/camera/w737_camera_test.cpp" "$WORK_DIR/camera_metadata-gcc.o" \
+	-o "$WORK_DIR/host-camera-test"
+"$WORK_DIR/host-camera-test"
+"$CXX64" -std=c++20 -O2 -Wall -Wextra -Werror -Wno-deprecated-declarations -fPIE -pie \
+	-I"$DEV_DIR/hardware/include" \
+	-I"$AOSPLESS_INC" \
+	-I"$AIDL_GEN/include" \
+	-isystem "$CAMERA_META" \
+	-isystem "$CROSS_PREFIX/include/libcamera" \
+	-isystem "$CROSS_PREFIX/include" \
+	"$DEV_DIR/hardware/camera/w737_camera_service.cpp" \
+	"$WORK_DIR/camera_metadata-$(basename "$CC64").o" \
+	"$WORK_DIR/libw737_camera_aidl.a" \
+	"$CROSS_PREFIX/lib/libyuv.a" \
+	"$CROSS_PREFIX/lib/libjpeg.a" \
+	-L"$STAGE_DIR/lib64" -lcamera -lcamera-base -Wl,--allow-shlib-undefined \
+	-lbinder_ndk \
+	"$WORK_DIR/libw737_binder_shim.a" \
+	-llog -ldl -lm \
+	-o "$STAGE_DIR/bin/hw/android.hardware.camera.provider-service.w737"
+"$STRIP" --strip-unneeded "$STAGE_DIR/bin/hw/android.hardware.camera.provider-service.w737" 2>/dev/null || true
+normalize_needed_versions "$STAGE_DIR/bin/hw/android.hardware.camera.provider-service.w737"
+
 # 8b4. wpa_supplicant with the AIDL ISupplicant V4 control interface
 bash "$SCRIPT_DIR/build-wpa-supplicant.sh" "$NDK_BIN" "$API_LEVEL" "$SOURCES_DIR" "$STAGE_DIR" "$WORK_DIR"
 

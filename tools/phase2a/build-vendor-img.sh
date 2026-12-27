@@ -117,6 +117,7 @@ for bin64 in \
 	"$STAGE/bin/hw/android.hardware.sensors-service.w737" \
 	"$STAGE/bin/hw/android.hardware.wifi-service.w737" \
 	"$STAGE/bin/hw/android.hardware.media.c2-service.w737" \
+	"$STAGE/bin/hw/android.hardware.camera.provider-service.w737" \
 	"$STAGE/bin/hw/android.hardware.security.keymint-service.w737" \
 	"$STAGE/bin/hw/android.hardware.graphics.allocator-service.w737" \
 	"$STAGE/bin/hw/w737-camera-vcm-ctl" \
@@ -316,6 +317,7 @@ install -m 0644 "$DEV_DIR/etc/init/w737-bluetooth.rc" "$STAGE/etc/init/w737-blue
 install -m 0644 "$DEV_DIR/etc/init/w737-dt2w.rc" "$STAGE/etc/init/w737-dt2w.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-wifi.rc" "$STAGE/etc/init/w737-wifi.rc"
 install -m 0644 "$DEV_DIR/etc/init/w737-sleep.rc" "$STAGE/etc/init/w737-sleep.rc"
+install -m 0644 "$DEV_DIR/etc/init/w737-camera.rc" "$STAGE/etc/init/w737-camera.rc"
 install -m 0755 "$DEV_DIR/bin/w737-boot-tune.sh" "$STAGE/bin/w737-boot-tune.sh"
 install -m 0755 "$DEV_DIR/bin/w737-net-guard.sh" "$STAGE/bin/w737-net-guard.sh"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest.xml" "$STAGE/etc/vintf/manifest.xml"
@@ -324,6 +326,8 @@ install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-bluetooth.xml" "$STAGE/etc/vin
 install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-sensors.xml" "$STAGE/etc/vintf/manifest/w737-sensors.xml"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-codec2.xml" "$STAGE/etc/vintf/manifest/w737-codec2.xml"
 install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-wifi.xml" "$STAGE/etc/vintf/manifest/w737-wifi.xml"
+install -m 0644 "$DEV_DIR/etc/vintf/manifest/w737-camera.xml" "$STAGE/etc/vintf/manifest/w737-camera.xml"
+install -m 0644 "$DEV_DIR/etc/libcamera/configuration.yaml" "$STAGE/etc/libcamera/configuration.yaml"
 install -m 0644 "$DEV_DIR/etc/media_codecs.xml" "$STAGE/etc/media_codecs.xml"
 install -m 0644 "$DEV_DIR/etc/media_codecs_v4l2_c2_video.xml" "$STAGE/etc/media_codecs_v4l2_c2_video.xml"
 install -m 0644 "$DEV_DIR/etc/mixer_paths_w737.xml" "$STAGE/etc/mixer_paths_w737.xml"
@@ -424,6 +428,7 @@ xml_files = [
     stage / "etc/vintf/manifest/w737-sensors.xml",
     stage / "etc/vintf/manifest/w737-codec2.xml",
     stage / "etc/vintf/manifest/w737-wifi.xml",
+    stage / "etc/vintf/manifest/w737-camera.xml",
     stage / "etc/vintf/manifest/hwc3-drm.xml",
     stage / "etc/media_codecs.xml",
     stage / "etc/media_codecs_v4l2_c2_video.xml",
@@ -500,6 +505,21 @@ props = (stage / "build.prop").read_text(encoding="utf-8").splitlines()
 assert "debug.stagefright.c2-poolmask=0x50000" in props, "the Codec2 service needs c2-poolmask 0x50000"
 assert "debug.stagefright.c2inputsurface=-1" in props, "encoders with an input surface crash without c2inputsurface -1"
 
+camera = ET.parse(stage / "etc/vintf/manifest/w737-camera.xml").getroot().findall("hal")
+assert len(camera) == 1 and camera[0].get("format") == "aidl", "w737-camera.xml must declare one AIDL HAL"
+assert camera[0].findtext("name") == "android.hardware.camera.provider" and camera[0].findtext("version") == "1"
+assert camera[0].findtext("fqname") == "ICameraProvider/internal/0"
+camera_bin = (stage / "bin/hw/android.hardware.camera.provider-service.w737").read_bytes()
+for package, digest in (("device V1", b"ef5889d8da1473ff5dfc481b9ce32a3f173ea048"),
+                        ("provider V1", b"5904a53ea55472ca9b45b731cb148c65d1090ba5")):
+    assert digest in camera_bin, f"the camera service lacks the frozen hash of {package}"
+camera_rc = (stage / "etc/init/w737-camera.rc").read_text(encoding="utf-8")
+assert "critical" not in camera_rc and "interface aidl android.hardware.camera.provider.ICameraProvider/internal/0" in camera_rc
+known = {"BlackLevel", "Awb", "Ccm", "Adjust", "Agc"}  # libcamera 0.7.2; another name stops the camera with -EINVAL
+for tuning in sorted((stage / "etc/libcamera/ipa/simple").glob("*.yaml")):
+    used = re.findall(r"^  - (\w+):", tuning.read_text(encoding="utf-8"), re.M)
+    assert used and set(used) <= known, f"{tuning.name}: algorithms {used}"
+
 # All users of the gralloc buffer handle must come from one build: a library with another idea of the
 # handle refuses every buffer, and the screen stays black.
 handle_header = (Path(sys.argv[2]) / "hardware/gralloc/w737_gralloc_handle.h").read_text(encoding="utf-8")
@@ -507,6 +527,7 @@ abi_tag = re.search(r'kW737HandleAbiTag\[\] = "([^"]+)"', handle_header).group(1
 handle_users = [
     "bin/hw/android.hardware.graphics.allocator-service.w737",
     "bin/hw/android.hardware.media.c2-service.w737",
+    "bin/hw/android.hardware.camera.provider-service.w737",
     "lib64/hw/mapper.w737.so",
     "lib/hw/mapper.w737.so",
     "lib64/libhardware.so",

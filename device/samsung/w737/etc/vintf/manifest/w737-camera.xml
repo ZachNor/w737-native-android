@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- w737_camera_service.cpp registers also without a camera. Android 16 takes AIDL only (versions 1 to 3). -->
+<manifest version="1.0" type="device">
+    <hal format="aidl">
+        <name>android.hardware.camera.provider</name>
+        <version>1</version>
+        <fqname>ICameraProvider/internal/0</fqname>
+    </hal>
+</manifest>

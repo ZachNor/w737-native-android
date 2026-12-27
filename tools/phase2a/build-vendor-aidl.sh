@@ -82,6 +82,10 @@ if [ -x "$HOST_AIDL" ] && "$HOST_AIDL" --help 2>&1 | grep -q 'ndk'; then
 	gen_pkg_host "$AIDL_GEN" android/hardware/wifi/supplicant 4 b6b6f91847316363ec67aa204f584aa141692277
 	gen_pkg_host "$AIDL_GEN" android/hardware/wifi/hostapd 3 fb2f4630a3d927bb12642fc2fc2b85307963dbc5
 	gen_pkg_host "$AIDL_GEN" android/hardware/common/fmq 1
+	gen_pkg_host "$AIDL_GEN" android/hardware/camera/common 1 d1a423213d80e15de2b10e54d908ac5c29644fef
+	gen_pkg_host "$AIDL_GEN" android/hardware/camera/metadata 1 070719d32c4dd88360ee5ccc25f70280374a0a89
+	gen_pkg_host "$AIDL_GEN" android/hardware/camera/device 1 ef5889d8da1473ff5dfc481b9ce32a3f173ea048
+	gen_pkg_host "$AIDL_GEN" android/hardware/camera/provider 1 5904a53ea55472ca9b45b731cb148c65d1090ba5
 	gen_pkg_host "$AIDL_GEN" android/hardware/media/bufferpool2 2 c12818c51418fbfc76f1b81eba6678d75cf526c1
 	gen_pkg_host "$AIDL_GEN" android/hardware/media/c2 1 d4c3897135ef9475dee2021ac39a41ae79c7690e
 	gen_pkg_host "$AIDL_GEN" android/media/audio/common 4 af71e6ae2c6861fc2b09bb477e7285e6777cd41c
@@ -152,6 +156,10 @@ else
 			gen_pkg android/hardware/wifi/supplicant 4
 			gen_pkg android/hardware/wifi/hostapd 3
 			gen_pkg android/hardware/common/fmq 1
+			gen_pkg android/hardware/camera/common 1
+			gen_pkg android/hardware/camera/metadata 1
+			gen_pkg android/hardware/camera/device 1
+			gen_pkg android/hardware/camera/provider 1
 			gen_pkg android/media/audio/common 4
 			gen_pkg android/media/audio/eraser 1
 			gen_pkg android/hardware/audio/common 4
@@ -272,6 +280,12 @@ while IFS= read -r f; do AUDIO_AIDL_SRCS+=("$f"); done < <(find \
 	"$AIDL_GEN/src/android/hardware/audio" \
 	"$AIDL_GEN/src/android/hardware/bluetooth/audio" \
 	-name '*.cpp' | sort)
+CAMERA_AIDL_SRCS=()
+while IFS= read -r f; do CAMERA_AIDL_SRCS+=("$f"); done < <(find \
+	"$AIDL_GEN/src/android/hardware/common" \
+	"$AIDL_GEN/src/android/hardware/graphics/common" \
+	"$AIDL_GEN/src/android/hardware/camera" \
+	-name '*.cpp' | sort)
 WIFI_AIDL_SRCS=()
 while IFS= read -r f; do WIFI_AIDL_SRCS+=("$f"); done < <(find \
 	"$AIDL_GEN/src/android/hardware/wifi" \
@@ -285,6 +299,7 @@ build_aidl_lib "$LAYER_DIR/libw737_bluetooth_aidl.a" "$WORK_DIR/obj-bluetooth-ai
 build_aidl_lib "$LAYER_DIR/libw737_sensors_aidl.a" "$WORK_DIR/obj-sensors-aidl" "${SENSORS_AIDL_SRCS[@]}"
 build_aidl_lib "$LAYER_DIR/libw737_codec2_aidl.a" "$WORK_DIR/obj-codec2-aidl" "${CODEC2_AIDL_SRCS[@]}"
 build_aidl_lib "$LAYER_DIR/libw737_audio_aidl.a" "$WORK_DIR/obj-audio-aidl" "${AUDIO_AIDL_SRCS[@]}"
+build_aidl_lib "$LAYER_DIR/libw737_camera_aidl.a" "$WORK_DIR/obj-camera-aidl" "${CAMERA_AIDL_SRCS[@]}"
 build_aidl_lib "$LAYER_DIR/libw737_wifi_aidl.a" "$WORK_DIR/obj-wifi-aidl" "${WIFI_AIDL_SRCS[@]}"
 
 # Vendor runtime shims for drm_hwcomposer HWC3 (AOSP std::__1 ABI)

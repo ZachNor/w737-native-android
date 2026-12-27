@@ -76,6 +76,8 @@ log "Kernel: $(uname -r) | Cmdline: $CMDLINE"
 
 STORE_DEV=""
 NET_GUARD=""
+WATCHDOG=0
+CRASH_TEST=""
 SMOKE_MODE=0
 case " $CMDLINE " in
 *" w737.smoke=1 "*) SMOKE_MODE=1 ;;
@@ -87,8 +89,17 @@ for tok in $CMDLINE; do
 	case "$tok" in
 	w737.store=*) STORE_DEV="${tok#w737.store=}" ;;
 	w737.net_guard=*) NET_GUARD="${tok#w737.net_guard=}" ;;
+	w737.watchdog=1) WATCHDOG=1 ;;
+	w737.crash_test=*) CRASH_TEST="${tok#w737.crash_test=}" ;;
 	esac
 done
+
+# Test boots (GRUB entry with w737.watchdog=1): GRUB has started the watchdog of the CPUs already. With its driver the
+# kernel feeds it from now on; a kernel that hangs, here or later, is reset and Debian comes back.
+if [ "$WATCHDOG" -eq 1 ]; then
+	modprobe qcom_wdt 2>/dev/null || log "WARN: modprobe qcom_wdt returned non-zero"
+	log "Watchdog driver on: $(find /sys/bus/platform/drivers/qcom_wdt -name '*watchdog*' 2>/dev/null | tr '\n' ' ')"
+fi
 
 ext4_label() {
 	dev="$1"
@@ -517,6 +528,21 @@ case "$NET_GUARD" in
 		[ -e w737-net-guard-ok ] || echo b >&3
 	) &
 	log "Network guard: reboot in $((NET_GUARD + 60)) s without a sign of life"
+	;;
+esac
+
+# w737.crash_test=<s>: a kernel panic after <s> seconds, to prove the way back. With panic=10 the kernel restarts by
+# itself; with panic=0 it stays dead with all CPUs stopped, and only the hardware watchdog can end that.
+case "$CRASH_TEST" in
+'' | *[!0-9]*) ;;
+*)
+	(
+		cd /sysroot/dev || exit 0
+		exec 3>/proc/sysrq-trigger <&- >&- 2>&-
+		sleep "$CRASH_TEST"
+		echo c >&3
+	) &
+	log "Crash test: kernel panic in $CRASH_TEST s (panic=$(cat /proc/sys/kernel/panic))"
 	;;
 esac
 

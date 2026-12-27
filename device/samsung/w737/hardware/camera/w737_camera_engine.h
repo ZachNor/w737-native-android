@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: Apache-2.0
+// One camera of libcamera (simple pipeline, software ISP) as a source of XRGB8888 pictures. Always one stream with the
+// whole sensor picture: the software ISP cannot scale, it would cut a part out. Android gets its sizes from
+// w737_camera_convert.h.
+#pragma once
+
+#include <android/log.h>
+#include <libcamera/libcamera.h>
+
+#include <linux/dma-buf.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <vector>
+
+namespace w737::camera {
+
+#define CLOGI(...) __android_log_print(ANDROID_LOG_INFO, "w737_camera", __VA_ARGS__)
+#define CLOGE(...) __android_log_print(ANDROID_LOG_ERROR, "w737_camera", __VA_ARGS__)
+
+// A DMA-BUF in this process. The heap is cached: every access by the CPU is bracketed by begin() and end().
+class DmaMap {
+public:
+    DmaMap(int fd, size_t length, bool write) : write_(write), length_(length) {
+        fd_ = ::dup(fd);
+        if (fd_ < 0) return;
+        void* p = ::mmap(nullptr, length_, write ? PROT_READ | PROT_WRITE : PROT_READ, MAP_SHARED, fd_, 0);
+        if (p != MAP_FAILED) base_ = static_cast<uint8_t*>(p);
+    }
+    ~DmaMap() {
+        if (base_) ::munmap(base_, length_);
+        if (fd_ >= 0) ::close(fd_);
+    }
+    DmaMap(const DmaMap&) = delete;
+    DmaMap& operator=(const DmaMap&) = delete;
+
+    uint8_t* data() const { return base_; }
+    size_t size() const { return length_; }
+    void begin() const { sync(DMA_BUF_SYNC_START); }
+    void end() const { sync(DMA_BUF_SYNC_END); }
+
+private:
+    void sync(uint64_t phase) const {
+        dma_buf_sync arg{};
+        arg.flags = phase | (write_ ? DMA_BUF_SYNC_RW : DMA_BUF_SYNC_READ);
+        while (::ioctl(fd_, DMA_BUF_IOCTL_SYNC, &arg) < 0 && (errno == EINTR || errno == EAGAIN)) {
+        }
+    }
+    bool write_;
+    size_t length_;
+    int fd_{-1};
+    uint8_t* base_{nullptr};
+};
+
+struct SourceFrame {
+    libcamera::Request* request{nullptr};
+    const DmaMap* map{nullptr};
+    size_t offset{0};
+    uint64_t number{0};  // counts from 1 after every start
+    int64_t timestamp_ns{0};
+    int64_t exposure_ns{0};
+    float gain{0.0f};
+};
+
+class Engine {
+public:
+    explicit Engine(std::shared_ptr<libcamera::Camera> camera) : camera_(std::move(camera)) {}
+    ~Engine() { close(); }
+
+    bool open() {
+        if (opened_) return true;
+        const int ret = camera_->acquire();
+        if (ret != 0) {
+            CLOGE("acquire %s: %d", camera_->id().c_str(), ret);
+            return false;
+        }
+        camera_->requestCompleted.connect(this, &Engine::completed);
+        opened_ = true;
+        return true;
+    }
+
+    void close() {
+        if (!opened_) return;
+        stop();
+        camera_->requestCompleted.disconnect(this, &Engine::completed);
+        camera_->release();
+        opened_ = false;
+    }
+
+    // Starts the smallest sensor mode with at least min_w x min_h, or the largest one. Restarts if it is another one.
+    bool start(int min_w, int min_h) {
+        if (running() && min_w == asked_w_ && min_h == asked_h_) return true;
+        stop();
+        auto config = camera_->generateConfiguration({libcamera::StreamRole::Viewfinder});
+        if (!config || config->empty()) {
+            CLOGE("no configuration");
+            return false;
+        }
+        libcamera::StreamConfiguration& stream = config->at(0);
+        stream.pixelFormat = libcamera::formats::XRGB8888;
+        stream.size = libcamera::Size(static_cast<unsigned int>(min_w), static_cast<unsigned int>(min_h));
+        stream.bufferCount = 4;
+        if (config->validate() == libcamera::CameraConfiguration::Invalid ||
+            stream.pixelFormat != libcamera::formats::XRGB8888) {
+            CLOGE("configuration refused: %s", stream.toString().c_str());
+            return false;
+        }
+        int ret = camera_->configure(config.get());
+        if (ret != 0) {
+            CLOGE("configure %s: %d", stream.toString().c_str(), ret);
+            return false;
+        }
+        width_ = static_cast<int>(stream.size.width);
+        height_ = static_cast<int>(stream.size.height);
+        stride_ = static_cast<int>(stream.stride);
+        config_ = std::move(config);
+        libcamera::Stream* const s = config_->at(0).stream();
+        allocator_ = std::make_unique<libcamera::FrameBufferAllocator>(camera_);
+        if (allocator_->allocate(s) < 0) {
+            CLOGE("no frame buffers");
+            clear();
+            return false;
+        }
+        for (const auto& buffer : allocator_->buffers(s)) {
+            const libcamera::FrameBuffer::Plane& plane = buffer->planes()[0];
+            auto map = std::make_unique<DmaMap>(plane.fd.get(), plane.offset + plane.length, false);
+            auto request = camera_->createRequest(maps_.size());
+            if (!map->data() || plane.length < static_cast<size_t>(stride_) * static_cast<size_t>(height_) || !request ||
+                request->addBuffer(s, buffer.get()) < 0) {
+                CLOGE("cannot use a frame buffer");
+                clear();
+                return false;
+            }
+            offsets_.push_back(plane.offset);
+            maps_.push_back(std::move(map));
+            requests_.push_back(std::move(request));
+        }
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            number_ = 0;
+            ready_ = {};
+            running_ = true;
+        }
+        ret = camera_->start();
+        if (ret != 0) {
+            CLOGE("start: %d", ret);
+            stop();
+            return false;
+        }
+        for (const auto& request : requests_) camera_->queueRequest(request.get());
+        asked_w_ = min_w;
+        asked_h_ = min_h;
+        CLOGI("streaming %s", config_->at(0).toString().c_str());
+        return true;
+    }
+
+    void stop() {
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            running_ = false;
+            ready_ = {};
+        }
+        arrived_.notify_all();
+        if (config_) camera_->stop();
+        clear();
+    }
+
+    bool running() {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return running_;
+    }
+
+    // The newest picture with a number above `after`. The caller gives it back with release().
+    bool wait(uint64_t after, int timeout_ms, SourceFrame* out) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        const auto have = [&] { return !running_ || (ready_.request && ready_.number > after); };
+        if (!arrived_.wait_for(lock, std::chrono::milliseconds(timeout_ms), have) || !running_) return false;
+        *out = ready_;
+        ready_ = {};
+        return true;
+    }
+
+    void release(const SourceFrame& frame) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        requeue(frame.request);
+    }
+
+    int width() const { return width_; }
+    int height() const { return height_; }
+    int stride() const { return stride_; }
+
+private:
+    void requeue(libcamera::Request* request) {  // with mutex_
+        if (!running_ || !request) return;
+        request->reuse(libcamera::Request::ReuseBuffers);
+        camera_->queueRequest(request);
+    }
+
+    void completed(libcamera::Request* request) {  // on the thread of libcamera
+        const std::lock_guard<std::mutex> lock(mutex_);
+        if (!running_ || request->status() == libcamera::Request::RequestCancelled) return;
+        const auto& [stream, buffer] = *request->buffers().begin();
+        static_cast<void>(stream);
+        if (buffer->metadata().status != libcamera::FrameMetadata::FrameSuccess) {
+            requeue(request);
+            return;
+        }
+        SourceFrame frame;
+        frame.request = request;
+        frame.map = maps_[request->cookie()].get();
+        frame.offset = offsets_[request->cookie()];
+        frame.number = ++number_;
+        const libcamera::ControlList& facts = request->metadata();
+        frame.timestamp_ns = facts.get(libcamera::controls::SensorTimestamp)
+                                     .value_or(static_cast<int64_t>(buffer->metadata().timestamp));
+        frame.exposure_ns = static_cast<int64_t>(facts.get(libcamera::controls::ExposureTime).value_or(10000)) * 1000;
+        frame.gain = facts.get(libcamera::controls::AnalogueGain).value_or(1.0f);
+        libcamera::Request* const unused = ready_.request;  // nobody took the last one
+        ready_ = frame;
+        requeue(unused);
+        arrived_.notify_all();
+    }
+
+    void clear() {
+        requests_.clear();
+        maps_.clear();
+        offsets_.clear();
+        if (allocator_ && config_) allocator_->free(config_->at(0).stream());
+        allocator_.reset();
+        config_.reset();
+        asked_w_ = asked_h_ = 0;
+        const std::lock_guard<std::mutex> lock(mutex_);
+        running_ = false;
+    }
+
+    const std::shared_ptr<libcamera::Camera> camera_;
+    std::unique_ptr<libcamera::CameraConfiguration> config_;
+    std::unique_ptr<libcamera::FrameBufferAllocator> allocator_;
+    std::vector<std::unique_ptr<libcamera::Request>> requests_;
+    std::vector<std::unique_ptr<DmaMap>> maps_;
+    std::vector<size_t> offsets_;
+    int width_{0}, height_{0}, stride_{0};
+    int asked_w_{0}, asked_h_{0};
+    bool opened_{false};
+
+    std::mutex mutex_;
+    std::condition_variable arrived_;
+    bool running_{false};
+    uint64_t number_{0};
+    SourceFrame ready_;
+};
+
+}  // namespace w737::camera
