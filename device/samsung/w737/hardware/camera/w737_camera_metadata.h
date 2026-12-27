@@ -43,7 +43,8 @@ struct PictureSize {
 
 // Largest first. Sizes up to 1920 wide come from the small sensor mode or from halved pictures.
 inline std::vector<PictureSize> picture_sizes(const CameraInfo& info) {
-    std::vector<PictureSize> out{{info.full_w, info.full_h}};
+    // The whole picture, and its full width in 16:9 for photos of an application that is set to that shape
+    std::vector<PictureSize> out{{info.full_w, info.full_h}, {info.full_w, info.full_w * 9 / 16 & ~1}};
     for (const PictureSize s : {PictureSize{1920, 1080}, PictureSize{1600, 1200}, PictureSize{1280, 960},
                                 PictureSize{1280, 720}, PictureSize{1024, 768}, PictureSize{800, 600},
                                 PictureSize{640, 480}, PictureSize{640, 360}, PictureSize{352, 288},

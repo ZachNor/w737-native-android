@@ -417,7 +417,7 @@ printf 'Built %s, sha256 %s\n' "$(basename "$OVERLAY_APK")" "$(sha256sum "$OVERL
 
 # W737BootTiles.apk: the quick settings tiles "Windows" and "Debian"
 TILES_SRC="$DEV_DIR/apps/W737BootTiles"
-TILES_APK="$STAGE/app/W737BootTiles/W737BootTiles.apk"
+TILES_APK="$STAGE/priv-app/W737BootTiles/W737BootTiles.apk"
 TILES_WORK="$WORK/boot-tiles"
 mkdir -p "$TILES_WORK/gen" "$TILES_WORK/classes" "$TILES_WORK/dex" "$(dirname "$TILES_APK")"
 "$AAPT2" compile --dir "$TILES_SRC/res" -o "$TILES_WORK/res.zip"

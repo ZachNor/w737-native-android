@@ -70,6 +70,8 @@ static void test_metadata() {
         CHECK(needs_full_mode(info, info.full_w, info.full_h, true) && !needs_full_mode(info, 1280, 720, true));
         CHECK(!needs_full_mode(info, 1920, 1080, false));
     }
+    CHECK(picture_sizes(kCameras[0])[1].w == 3264 && picture_sizes(kCameras[0])[1].h == 1836);
+    CHECK(picture_sizes(kCameras[1])[1].h == 1448);
     CHECK(kCameras[0].small_is_cut && !kCameras[1].small_is_cut);
     CHECK(Metadata(std::vector<uint8_t>(100, 0xff)).entries() == 0);  // garbage from another process
 

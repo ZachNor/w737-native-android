@@ -49,6 +49,17 @@ selinux)
 		echo "w737-boot-tune: SELinux is $(getenforce)" >/dev/kmsg
 		;;
 	esac
+	# w737.audit=all: the whole boot without the limit of 5 denials per second that the system sets
+	case " $(cat /proc/cmdline) " in
+	*" w737.audit=all "*)
+		until [ "$(getprop sys.boot_completed)" = 1 ]; do
+			auditctl -r 0
+			sleep 1
+		done
+		sleep 5
+		auditctl -r 0
+		;;
+	esac
 	;;
 
 selinux-test)
@@ -59,6 +70,7 @@ selinux-test)
 	esac
 	{ [ "${#SECS}" -le 3 ] && [ "$SECS" -ge 10 ] && [ "$SECS" -le 900 ]; } || exit 1
 	trap 'setenforce 0' EXIT
+	auditctl -r 0 # every denial counts, the system logs only 5 per second
 	setenforce 1
 	echo "w737-boot-tune: SELinux is $(getenforce) for $SECS s" >/dev/kmsg
 	sleep "$SECS"
