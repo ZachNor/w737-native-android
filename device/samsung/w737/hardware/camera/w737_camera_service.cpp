@@ -9,6 +9,8 @@
 
 #include "w737_camera_convert.h"
 #include "w737_camera_engine.h"
+#include "w737_camera_focus.h"
+#include "w737_camera_lens.h"
 #include "w737_camera_metadata.h"
 
 #include "../audio/w737_fmq.h"
@@ -349,6 +351,7 @@ private:
         if (!worker_.joinable()) return;
         drop_requests(true);
         worker_.join();
+        lens_.park();
         engine_.close();
         CLOGI("closed");
     }
@@ -381,19 +384,93 @@ private:
         const int w = full ? info_.full_w : info_.small_w;
         const int h = full ? info_.full_h : info_.small_h;
         if (changed) {
+            lens_.park();  // the sensor takes the supply of the lens away
             if (!engine_.start(w - 16, h - 16)) return false;
             full_ = full;
             last_ = kWarmUpFrames;
+            steady_ = 0;
+            if (!raise_lens()) return false;
         }
         if (!engine_.wait(last_, kFrameTimeoutMs, frame)) return false;
         last_ = frame->number;
         return true;
     }
 
+    // After a start of the sensor: opens the lens with the first picture and puts it where it was.
+    bool raise_lens() {
+        if (info_.front) return true;
+        SourceFrame first;
+        if (!engine_.wait(0, kFrameTimeoutMs, &first)) return false;
+        engine_.release(first);
+        if (!lens_.open()) return true;
+        for (int i = 0; i < 100 && !lens_.step(hold_); ++i) ::usleep(8000);
+        return true;
+    }
+
+    // One step of the autofocus per picture. Continuous modes sweep once, when the exposure has settled, and then hold.
+    uint8_t focus(const Metadata& settings, const ArgbView& source, const SourceFrame& frame) {
+        if (info_.front || !lens_.open()) return ANDROID_CONTROL_AF_STATE_INACTIVE;
+        const uint8_t mode = settings.u8(ANDROID_CONTROL_AF_MODE, ANDROID_CONTROL_AF_MODE_OFF);
+        const uint8_t trigger = settings.u8(ANDROID_CONTROL_AF_TRIGGER, ANDROID_CONTROL_AF_TRIGGER_IDLE);
+        const bool touch = mode == ANDROID_CONTROL_AF_MODE_AUTO || mode == ANDROID_CONTROL_AF_MODE_MACRO;
+        const bool continuous = mode == ANDROID_CONTROL_AF_MODE_CONTINUOUS_PICTURE ||
+                                mode == ANDROID_CONTROL_AF_MODE_CONTINUOUS_VIDEO;
+        const float light = static_cast<float>(frame.exposure_ns) * frame.gain;
+        steady_ = light > 0.98f * light_ && light < 1.02f * light_ ? steady_ + 1 : 0;
+        light_ = light;
+        if (trigger == ANDROID_CONTROL_AF_TRIGGER_CANCEL) {
+            locked_ = false;
+            if (touch) sweep_.cancel();
+        } else if (trigger == ANDROID_CONTROL_AF_TRIGGER_START) {
+            locked_ = true;
+            if (touch && !full_) begin_sweep(settings, source);
+        }
+        if (continuous && !swept_ && !full_ && (steady_ >= 10 || frame.number > 90)) begin_sweep(settings, source);
+        if (sweep_.active() && !full_) {
+            if (lens_.step(sweep_.target()) && lens_.still_during(frame.timestamp_ns, frame.exposure_ns)) {
+                const double value = sharpness(source.data, source.stride, area_.x, area_.y, area_.w, area_.h);
+                const int at = sweep_.target();
+                sweep_.measured(value);
+                CLOGI("focus: %d -> %.1f", at, value);
+                if (!sweep_.active()) {
+                    hold_ = sweep_.target();
+                    CLOGI("focus: %s, lens at %d", sweep_.focused() ? "sharp" : "nothing to focus on", hold_);
+                }
+            }
+        } else {
+            lens_.step(hold_);
+        }
+        if (sweep_.active()) {
+            return touch ? ANDROID_CONTROL_AF_STATE_ACTIVE_SCAN : ANDROID_CONTROL_AF_STATE_PASSIVE_SCAN;
+        }
+        if (locked_ && (touch || continuous)) {
+            return sweep_.focused() ? ANDROID_CONTROL_AF_STATE_FOCUSED_LOCKED : ANDROID_CONTROL_AF_STATE_NOT_FOCUSED_LOCKED;
+        }
+        if (!continuous || !swept_) return ANDROID_CONTROL_AF_STATE_INACTIVE;
+        return sweep_.focused() ? ANDROID_CONTROL_AF_STATE_PASSIVE_FOCUSED : ANDROID_CONTROL_AF_STATE_PASSIVE_UNFOCUSED;
+    }
+
+    // Around the touched point, otherwise the middle third.
+    void begin_sweep(const Metadata& settings, const ArgbView& source) {
+        area_ = {source.w / 3, source.h / 3, source.w / 3, source.h / 3};
+        camera_metadata_ro_entry_t r{};
+        if (settings.find(ANDROID_CONTROL_AF_REGIONS, &r) && r.count >= 5 && r.data.i32[4] > 0 &&
+            r.data.i32[2] > r.data.i32[0] && r.data.i32[3] > r.data.i32[1]) {
+            const int w = std::clamp((r.data.i32[2] - r.data.i32[0]) * source.w / info_.full_w, source.w / 8, source.w / 2);
+            const int h = std::clamp((r.data.i32[3] - r.data.i32[1]) * source.h / info_.full_h, source.h / 8, source.h / 2);
+            const int cx = (r.data.i32[0] + r.data.i32[2]) / 2 * source.w / info_.full_w;
+            const int cy = (r.data.i32[1] + r.data.i32[3]) / 2 * source.h / info_.full_h;
+            area_ = {std::clamp(cx - w / 2, 0, source.w - w), std::clamp(cy - h / 2, 0, source.h - h), w, h};
+        }
+        swept_ = true;
+        sweep_.begin();
+    }
+
     void handle(Pending& p) {
         SourceFrame frame;
         if (!get_frame(p, &frame)) {
             CLOGE("no picture for request %d", p.frame);
+            lens_.park();
             engine_.stop();
             fail(p);
             return;
@@ -420,6 +497,9 @@ private:
         const ArgbView source{frame.map->data(), engine_.stride(), engine_.width(), engine_.height()};
         std::vector<bool> good;
         frame.map->begin();
+        facts.af_state = focus(settings, source, frame);
+        facts.lens_moving = sweep_.active();
+        facts.lens_position = lens_.position();
         for (const Output& o : p.outputs) good.push_back(wait_fence(o.fence) && make(source, zoom, settings, o));
         frame.map->end();
         engine_.release(frame);
@@ -499,6 +579,14 @@ private:
     Converter converter_;
     bool full_{false};
     uint64_t last_{0};
+    Lens lens_;
+    FocusSweep sweep_;
+    Rect area_;
+    int hold_{0};         // where the lens stays
+    bool swept_{false};   // the one sweep of the continuous modes is done or running
+    bool locked_{false};  // by a trigger of the application
+    float light_{0};
+    int steady_{0};  // pictures in a row with the same exposure
 };
 
 // The CSID and the VFE lines are shared, so only one camera runs at a time.

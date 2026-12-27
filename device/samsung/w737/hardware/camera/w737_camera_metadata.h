@@ -28,6 +28,7 @@ inline constexpr CameraInfo kCameras[2] = {
         {"s5k5e3yx", true, 2576, 1932, 1288, 966, 2.2f, 2.4f, 2.885f, 2.164f},
 };
 
+inline constexpr float kNearestDioptres = 10.0f;
 inline constexpr int64_t kFrameNs = 33333333;
 inline constexpr int64_t kSlowFrameNs = 200000000;
 inline constexpr int64_t kStillStallNs = 1000000000;
@@ -157,7 +158,9 @@ inline Metadata default_request(const CameraInfo& info, int32_t template_id) {
     m.set<uint8_t>(ANDROID_CONTROL_AE_PRECAPTURE_TRIGGER, {ANDROID_CONTROL_AE_PRECAPTURE_TRIGGER_IDLE});
     m.set<int32_t>(ANDROID_CONTROL_AE_EXPOSURE_COMPENSATION, {0});
     m.set<int32_t>(ANDROID_CONTROL_AE_TARGET_FPS_RANGE, {video ? 30 : 15, 30});
-    m.set<uint8_t>(ANDROID_CONTROL_AF_MODE, {ANDROID_CONTROL_AF_MODE_OFF});
+    const uint8_t continuous = video ? ANDROID_CONTROL_AF_MODE_CONTINUOUS_VIDEO : ANDROID_CONTROL_AF_MODE_CONTINUOUS_PICTURE;
+    m.set<uint8_t>(ANDROID_CONTROL_AF_MODE, {info.front ? static_cast<uint8_t>(ANDROID_CONTROL_AF_MODE_OFF) : continuous});
+    if (!info.front) m.set<int32_t>(ANDROID_CONTROL_AF_REGIONS, {0, 0, 0, 0, 0});
     m.set<uint8_t>(ANDROID_CONTROL_AF_TRIGGER, {ANDROID_CONTROL_AF_TRIGGER_IDLE});
     m.set<uint8_t>(ANDROID_CONTROL_AWB_MODE, {ANDROID_CONTROL_AWB_MODE_AUTO});
     m.set<uint8_t>(ANDROID_CONTROL_AWB_LOCK, {ANDROID_CONTROL_AWB_LOCK_OFF});
@@ -187,16 +190,26 @@ struct FrameFacts {
     int64_t timestamp_ns{0};
     int64_t exposure_ns{10000000};
     int32_t iso{100};
+    uint8_t af_state{0};
+    bool lens_moving{false};
+    int lens_position{0};
 };
+
+// Dioptres from the position of the lens. Only an estimate: about 280 is far away, 800 the nearest.
+inline float focus_distance(int position) {
+    return std::clamp(static_cast<float>(position - 280) / 52.0f, 0.0f, kNearestDioptres);
+}
 
 // The result of a request: its own settings plus what the camera did.
 inline Metadata capture_result(const CameraInfo& info, const std::vector<uint8_t>& settings, const FrameFacts& facts) {
     Metadata m(settings);
     m.set<uint8_t>(ANDROID_CONTROL_AE_STATE, {ANDROID_CONTROL_AE_STATE_CONVERGED});
     m.set<uint8_t>(ANDROID_CONTROL_AWB_STATE, {ANDROID_CONTROL_AWB_STATE_CONVERGED});
-    m.set<uint8_t>(ANDROID_CONTROL_AF_STATE, {ANDROID_CONTROL_AF_STATE_INACTIVE});
+    m.set<uint8_t>(ANDROID_CONTROL_AF_STATE, {facts.af_state});
+    m.set<float>(ANDROID_LENS_FOCUS_DISTANCE, {info.front ? 0.0f : focus_distance(facts.lens_position)});
     m.set<uint8_t>(ANDROID_FLASH_STATE, {ANDROID_FLASH_STATE_UNAVAILABLE});
-    m.set<uint8_t>(ANDROID_LENS_STATE, {ANDROID_LENS_STATE_STATIONARY});
+    m.set<uint8_t>(ANDROID_LENS_STATE, {static_cast<uint8_t>(facts.lens_moving ? ANDROID_LENS_STATE_MOVING
+                                                                              : ANDROID_LENS_STATE_STATIONARY)});
     m.set<float>(ANDROID_LENS_APERTURE, {info.aperture});
     m.set<float>(ANDROID_LENS_FOCAL_LENGTH, {info.focal_mm});
     m.set<uint8_t>(ANDROID_REQUEST_PIPELINE_DEPTH, {2});
@@ -230,13 +243,19 @@ inline Metadata characteristics(const CameraInfo& info) {
     const camera_metadata_rational_t step{0, 1};
     m.set(ANDROID_CONTROL_AE_COMPENSATION_STEP, &step, 1);
     m.set<uint8_t>(ANDROID_CONTROL_AE_LOCK_AVAILABLE, {ANDROID_CONTROL_AE_LOCK_AVAILABLE_FALSE});
-    m.set<uint8_t>(ANDROID_CONTROL_AF_AVAILABLE_MODES, {ANDROID_CONTROL_AF_MODE_OFF});
+    if (info.front) {
+        m.set<uint8_t>(ANDROID_CONTROL_AF_AVAILABLE_MODES, {ANDROID_CONTROL_AF_MODE_OFF});
+    } else {
+        m.set<uint8_t>(ANDROID_CONTROL_AF_AVAILABLE_MODES,
+                       {ANDROID_CONTROL_AF_MODE_OFF, ANDROID_CONTROL_AF_MODE_AUTO, ANDROID_CONTROL_AF_MODE_CONTINUOUS_VIDEO,
+                        ANDROID_CONTROL_AF_MODE_CONTINUOUS_PICTURE});
+    }
     m.set<uint8_t>(ANDROID_CONTROL_AWB_AVAILABLE_MODES, {ANDROID_CONTROL_AWB_MODE_AUTO});
     m.set<uint8_t>(ANDROID_CONTROL_AWB_LOCK_AVAILABLE, {ANDROID_CONTROL_AWB_LOCK_AVAILABLE_FALSE});
     m.set<uint8_t>(ANDROID_CONTROL_AVAILABLE_EFFECTS, {ANDROID_CONTROL_EFFECT_MODE_OFF});
     m.set<uint8_t>(ANDROID_CONTROL_AVAILABLE_SCENE_MODES, {ANDROID_CONTROL_SCENE_MODE_DISABLED});
     m.set<uint8_t>(ANDROID_CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES, {ANDROID_CONTROL_VIDEO_STABILIZATION_MODE_OFF});
-    m.set<int32_t>(ANDROID_CONTROL_MAX_REGIONS, {0, 0, 0});
+    m.set<int32_t>(ANDROID_CONTROL_MAX_REGIONS, {0, 0, info.front ? 0 : 1});
 
     m.set<uint8_t>(ANDROID_COLOR_CORRECTION_AVAILABLE_ABERRATION_MODES, {ANDROID_COLOR_CORRECTION_ABERRATION_MODE_OFF});
     m.set<uint8_t>(ANDROID_NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES, {ANDROID_NOISE_REDUCTION_MODE_OFF});
@@ -247,8 +266,8 @@ inline Metadata characteristics(const CameraInfo& info) {
 
     m.set<float>(ANDROID_LENS_INFO_AVAILABLE_APERTURES, {info.aperture});
     m.set<float>(ANDROID_LENS_INFO_AVAILABLE_FOCAL_LENGTHS, {info.focal_mm});
-    m.set<float>(ANDROID_LENS_INFO_HYPERFOCAL_DISTANCE, {0.0f});
-    m.set<float>(ANDROID_LENS_INFO_MINIMUM_FOCUS_DISTANCE, {0.0f});  // fixed focus until autofocus exists
+    m.set<float>(ANDROID_LENS_INFO_HYPERFOCAL_DISTANCE, {info.front ? 0.0f : 0.4f});
+    m.set<float>(ANDROID_LENS_INFO_MINIMUM_FOCUS_DISTANCE, {info.front ? 0.0f : kNearestDioptres});  // 0 = fixed focus
     m.set<uint8_t>(ANDROID_LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION, {ANDROID_LENS_OPTICAL_STABILIZATION_MODE_OFF});
     m.set<uint8_t>(ANDROID_LENS_INFO_FOCUS_DISTANCE_CALIBRATION, {ANDROID_LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED});
 

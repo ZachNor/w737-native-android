@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Host test of the pure parts of the camera service: crop, EXIF, metadata packets.
+#include "w737_camera_focus.h"
 #include "w737_camera_image.h"
 #include "w737_camera_metadata.h"
 
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <set>
 #include <utility>
 #include <vector>
@@ -73,7 +76,44 @@ static void test_metadata() {
     CHECK(!grow.set<int32_t>(ANDROID_LENS_FACING, {1}));  // wrong type
 }
 
+// A lens with its sharpest position at `peak`: how many pictures does the sweep need, and where does it end?
+static void test_focus() {
+    for (const double noise : {0.0, 0.03}) {
+        for (int peak = 200; peak <= 760; peak += 40) {
+            FocusSweep s;
+            s.begin();
+            int pictures = 0, last = 0;
+            while (s.active() && pictures < 50) {
+                CHECK(std::abs(s.target() - last) <= 160 && s.target() >= 0 && s.target() <= 1023);
+                last = s.target();
+                const double d = (s.target() - peak) / 90.0;
+                s.measured((1.0 + 3.0 / (1.0 + d * d)) * (1.0 + noise * ((pictures * 7) % 5 - 2) / 2.0));
+                ++pictures;
+            }
+            CHECK(!s.active() && s.focused() && pictures <= 9);
+            CHECK(std::abs(s.target() - peak) <= FocusSweep::kStep / 2);  // at the ends there is nothing to interpolate
+        }
+    }
+    FocusSweep flat;  // a white wall
+    flat.begin();
+    for (int i = 0; i < 50 && flat.active(); ++i) flat.measured(1.0 + 0.01 * (i % 3));
+    CHECK(!flat.active() && !flat.focused() && flat.target() == 320);
+
+    std::vector<uint8_t> image(64 * 48 * 4);
+    const auto paint = [&](int period, int low, int high) {
+        for (int i = 0; i < 64 * 48; ++i) image[static_cast<size_t>(i) * 4 + 1] = static_cast<uint8_t>(i % 64 / period % 2 ? high : low);
+    };
+    paint(4, 40, 200);
+    const double strong = sharpness(image.data(), 256, 0, 0, 64, 48);
+    paint(4, 20, 100);  // the same scene with half the light
+    CHECK(std::abs(sharpness(image.data(), 256, 0, 0, 64, 48) / strong - 1) < 0.01);
+    paint(4, 110, 130);
+    CHECK(sharpness(image.data(), 256, 0, 0, 64, 48) < strong / 10);
+    CHECK(sharpness(image.data(), 256, 60, 40, 4, 8) == 0);  // too small: nothing, and nothing read outside
+}
+
 int main() {
+    test_focus();
     test_crop();
     test_exif();
     test_metadata();

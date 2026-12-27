@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Rear and front camera. No autofocus and no flash feature until they exist. -->
+<!-- Rear and front camera. The rear camera has autofocus. There is no flash. -->
 <permissions>
     <feature name="android.hardware.camera" />
     <feature name="android.hardware.camera.any" />
+    <feature name="android.hardware.camera.autofocus" />
     <feature name="android.hardware.camera.front" />
 </permissions>

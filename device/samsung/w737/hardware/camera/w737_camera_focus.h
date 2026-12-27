@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: Apache-2.0
+// Autofocus of the rear camera: ONE sweep after opening or after a touch, then the lens stays. No continuous search: the
+// old camera hunted all the time. FocusSweep is pure and runs in the host test; Lens drives the dw9807.
+//
+// Rules for the lens, which shares its supply with the sensor: open it only after the first real picture, at most 96
+// steps per 32 ms (otherwise it clicks), back to 0 before the sensor stops.
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace w737::camera {
+
+class FocusSweep {
+public:
+    static constexpr int kFirst = 160, kLast = 800, kStep = 80;  // one move of the lens per position
+    static constexpr double kMinContrast = 1.15;                 // best / worst; below it nothing was in focus
+
+    void begin() {
+        seen_.clear();
+        target_ = kFirst;
+        active_ = true;
+        focused_ = false;
+    }
+    void cancel() { active_ = false; }
+    bool active() const { return active_; }
+    bool focused() const { return focused_; }
+    int target() const { return target_; }
+
+    // The sharpness of a picture taken with the lens at rest at target().
+    void measured(double sharpness) {
+        if (!active_) return;
+        seen_.push_back({target_, sharpness});
+        size_t best = 0;
+        for (size_t i = 1; i < seen_.size(); ++i) {
+            if (seen_[i].sharpness > seen_[best].sharpness) best = i;
+        }
+        // Two positions clearly worse than the best one: the peak is behind us
+        const bool past = seen_.size() >= best + 3 && seen_[seen_.size() - 1].sharpness < 0.8 * seen_[best].sharpness &&
+                          seen_[seen_.size() - 2].sharpness < 0.9 * seen_[best].sharpness && contrast() >= 1.5;
+        if (!past && target_ + kStep <= kLast) {
+            target_ += kStep;
+            return;
+        }
+        active_ = false;
+        focused_ = contrast() >= kMinContrast;
+        target_ = focused_ ? peak(best) : kFirst + 2 * kStep;
+    }
+
+private:
+    struct Point {
+        int position;
+        double sharpness;
+    };
+    double contrast() const {
+        double low = seen_[0].sharpness, high = low;
+        for (const Point& p : seen_) {
+            low = std::min(low, p.sharpness);
+            high = std::max(high, p.sharpness);
+        }
+        return high / std::max(low, 1e-9);
+    }
+    // Top of the parabola through the best position and its neighbours
+    int peak(size_t best) const {
+        const Point& b = seen_[best];
+        if (best == 0 || best + 1 >= seen_.size()) return b.position;
+        const double left = seen_[best - 1].sharpness, right = seen_[best + 1].sharpness;
+        const double curve = left - 2 * b.sharpness + right;
+        if (curve >= 0) return b.position;
+        const double shift = std::clamp(0.5 * (left - right) / curve, -0.5, 0.5);
+        return b.position + static_cast<int>(shift * kStep);
+    }
+
+    std::vector<Point> seen_;
+    int target_{0};
+    bool active_{false};
+    bool focused_{false};
+};
+
+// Contrast of the green channel inside a rectangle of an XRGB8888 picture, independent of the brightness.
+inline double sharpness(const uint8_t* argb, int stride, int x, int y, int w, int h) {
+    uint64_t squares = 0, sum = 0, count = 0;
+    const int rows = std::max(1, h / 120);
+    for (int row = y; row < y + h; row += rows) {
+        const uint8_t* const line = argb + static_cast<ptrdiff_t>(row) * stride + 1;  // green of B, G, R, X
+        for (int i = x; i + 5 < x + w; i += 4) {
+            const int a = line[i * 4] + line[(i + 1) * 4], b = line[(i + 2) * 4] + line[(i + 3) * 4];
+            squares += static_cast<uint64_t>((a - b) * (a - b));
+            sum += static_cast<uint64_t>(a + b);
+            ++count;
+        }
+    }
+    if (count == 0 || sum == 0) return 0;
+    const double mean = static_cast<double>(sum) / static_cast<double>(count);
+    return static_cast<double>(squares) / static_cast<double>(count) / (mean * mean) * 1e4;
+}
+
+}  // namespace w737::camera

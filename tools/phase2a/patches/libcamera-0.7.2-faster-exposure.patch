@@ -1,0 +1,28 @@
+--- a/src/ipa/simple/algorithms/agc.cpp
++++ b/src/ipa/simple/algorithms/agc.cpp
+@@ -45,6 +45,9 @@
+  *
+  *   factor = 1.0 + kExpProportionalGain * error
+  *
++ * W737: 0.15 instead of 0.04. The statistics come with every 4th picture, more than the delay of the sensor, so a
++ * larger step cannot swing, and the picture is bright after about half a second instead of several.
++ *
+  * With kExpProportionalGain = 0.04:
+  *   - max error ~2.5 -> factor 1.10 (~10% step, same as before)
+  *   - error 1.0      -> factor 1.04 (~4% step)
+@@ -53,13 +56,13 @@
+  * This replaces the fixed 10% bang-bang step with a proportional correction
+  * that converges smoothly and avoids overshooting near the target.
+  */
+-static constexpr float kExpProportionalGain = 0.04;
++static constexpr float kExpProportionalGain = 0.15;
+ 
+ /*
+  * Maximum multiplicative step per frame, to bound the correction when the
+  * scene changes dramatically.
+  */
+-static constexpr float kExpMaxStep = 0.15;
++static constexpr float kExpMaxStep = 0.4;
+ 
+ Agc::Agc()
+ {
