@@ -124,6 +124,19 @@ uint32_t read_lock(Modem& modem) {
     return 0;
 }
 
+// The modem does one request of this kind after the other: until the indication has come it refuses the next one, also a
+// question for the lock.
+bool set_lock(Modem& modem, uint32_t lock) {
+    modem.send(modem.message(0x3A).tlv(0x01, lock));
+    const int64_t end = now_ms() + 3000;
+    w737::QmiReply r;
+    uint32_t result = 0;
+    while (now_ms() < end) {
+        if (modem.receive(&r, 200) && r.type == 4 && r.message == 0x3A && r.get(0x01, &result)) return result == 0;
+    }
+    return false;
+}
+
 bool keep_lock(uint32_t lock) {
     std::FILE* const f = std::fopen(kOldLock, "we");
     if (f == nullptr) return false;
@@ -140,8 +153,7 @@ bool restore_lock(Modem& modem) {
     std::fclose(f);
     if (!readable) lock = 4;  // cut off while it was written: all sessions, as the modem came
     for (int i = 0; i < 3; ++i) {
-        modem.send(modem.message(0x3A).tlv(0x01, uint32_t{lock}));
-        if (read_lock(modem) == lock) {
+        if (set_lock(modem, lock) && read_lock(modem) == lock) {
             ::unlink(kOldLock);
             note("# engine lock is %u again", lock);
             __android_log_print(ANDROID_LOG_INFO, "w737_gps", "engine lock is %u again", lock);
@@ -208,7 +220,12 @@ int main(int argc, char** argv) {
         status("error|cannot read the lock of the modem");
         return 1;
     }
-    if (lock > kLockNone) modem.send(modem.message(0x3A).tlv(0x01, kLockNone));
+    if (lock > kLockNone && !set_lock(modem, kLockNone)) {
+        note("# the modem keeps its lock");
+        restore_lock(modem);
+        status("error|the modem keeps its lock");
+        return 1;
+    }
     // position, satellites, NMEA, engine state, session state
     modem.send(modem.message(0x21).tlv(0x01, uint64_t{0x1 | 0x2 | 0x4 | 0x80 | 0x100}));
     if (start_time > 1700000000) {

@@ -33,6 +33,7 @@ public class GpsActivity extends Activity {
         text = new TextView(this);
         text.setTextSize(26);
         text.setGravity(Gravity.CENTER);
+        text.setLines(3);  // the button must not move when the text changes
         text.setPadding(0, 0, 0, space);
         button = new Button(this);
         button.setTextSize(30);
