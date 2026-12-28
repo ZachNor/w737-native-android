@@ -1,8 +1,8 @@
-1. **Tự ngủ hằng ngày: đang TẮT, chờ bạn bấm.** Bài ngủ 01:25-04:45 đạt. Muốn bật: vuốt cài đặt nhanh, bấm ô **Deep sleep** (ô đầu tiên). Bấm lại là tắt.
-2. **ADB qua Wi-Fi: đã TẮT lúc 04:50**, cổng 5555 đã đóng. Tự đóng theo Wi-Fi nhà thì chưa làm được. Chưa chắc nó có tự mở lại sau khi khởi động không; nếu mở thì vẫn chỉ nhận khóa của laptop này. Bật lại: Settings, About tablet, bấm Build number 7 lần, rồi System, Developer options, bật USB debugging.
-3. **Pin: 95 %** lúc 04:49. Mức tụt pin khi ngủ **chưa đo được** vì máy cắm sạc suốt bài. Sạc dừng ở 96 % là bình thường. Mang theo sạc.
-4. **Tránh khi mang đi:** đừng bấm ô Debian hay Windows. Máy treo thì giữ nút nguồn 15 giây rồi bật lại; lỡ vào Debian cũng không mất gì. Tự ngủ chưa thử ở nơi không có Wi-Fi quen; thấy lạ thì tắt ô Deep sleep.
-5. **Máy đang ở:** Android, vendor 8df65d4, kernel 73e8b90, tự nhớ Android bật, chống nháy bật, thoại Bluetooth tắt, âm lượng cũ đã trả (nhạc 25, chuông vẫn im). Ứng dụng GPS test mở được.
+1. **Tự ngủ (Deep sleep): đang BẬT**, do bạn bấm lúc 00:10 ngày 29/12. Tắt: bấm lại ô Deep sleep.
+2. **ADB qua Wi-Fi: đang BẬT**, chỉ laptop này nối được. Mang đi thì nên tắt: Settings, System, Developer options, USB debugging.
+3. **Pin:** màn sáng tốn 9-12 % mỗi giờ. Tắt màn mà không ngủ tốn khoảng 5 % mỗi giờ. Quét Wi-Fi không phải thủ phạm (0,5 % thời gian).
+4. **Khi mang đi:** lỡ vào Debian thì **để yên 3 phút**, máy tự về Android. Wi-Fi hỏng thì khởi động lại tablet. Chi tiết: `HUONG-DAN.md`.
+5. **Máy đang ở:** Android, vendor f110bf0, kernel 73e8b90. KHOI-PHUC-TABLET nạp lại đúng bản này. Bản lùi: 8df65d4.
 
 # Báo cáo (mới nhất ở dưới)
 
@@ -131,3 +131,46 @@
 | `w737-vp9-test/batch1` | 84 | đo cũ |
 | kernel e826be9, 921b646, 73e8b90 | 72 mỗi bản | giữ |
 | `w737-vp9-test/batch3-sleep` | 64 | nhật ký ngủ |
+
+## Đêm 29/12, sau ngày tablet đi học
+
+### Vì sao tự vào Debian
+Máy chỉ ghi "Android chạy tốt" sau khi chạy khoảng một phút. Chưa kịp ghi thì lần sau vào Debian.
+
+| Lúc (28/12) | Chuyện gì |
+|---|---|
+| 04:47 | Cờ trống: Android lên lúc tự nhớ còn tắt, bật tự nhớ sau đó không ghi bù. Lỗi của tôi |
+| khoảng 06:48 | Android bị cắt ở giây 35 sau khi bật. Không có dấu lỗi kernel; không phân biệt được treo hay giữ nút nguồn |
+| khoảng 06:55 | Debian lên ba lần liền; lần ba chạy 21 phút, bạn vào bằng SSH từ điện thoại |
+| khoảng 09:30 | Android tắt đúng cách chỉ 41 giây sau khi bật |
+| 13:35 | Vì vậy lại vào Debian |
+
+**Đã sửa và thử trên máy:**
+- Khởi động lại ở giây 40-45 với cờ trống: về thẳng Android. **Đạt.**
+- Android bị cắt giữa lúc boot, rồi Debian không có Wi-Fi, không ai chạm: tự về Android sau 5 phút. **Đạt.** Cắt bằng lệnh ở giây 18, chưa phải rút nguồn thật.
+- Chọn Debian bằng ô: Debian ở lại. **Đạt.**
+- Giới hạn tự về 2 lần: đã thử phần tính toán trên file giả, chưa thử trọn trên máy.
+
+### Wi-Fi ở trường
+**Đã chắc:**
+- Không phải sai mật khẩu. 18 lần thử hỏng (07:21-07:26 và 13:46-13:47), hầu hết dừng ở bước xác thực sau khoảng 3 giây, trước khi mật khẩu được dùng tới.
+- Lần khởi động lại lúc 13:48 thì vào được trong 0,5 giây.
+- Kênh 5 GHz không bị khóa trên Android, kể cả 100-144.
+
+**Chưa chứng minh được:**
+- **WPA3:** firmware Wi-Fi không khai báo tính năng mà WPA3 cần, và Android không tự lùi về WPA2. Bản mới luôn dùng WPA2 ở mạng WPA2/WPA3 lẫn lộn. Đây là phòng ngừa; laptop không phát được WPA3 để thử.
+- **Công suất:** hotspot điện thoại báo mức công suất sai, máy tự hạ về 0 dBm. Thử 0 dBm ở nhà với sóng tốt thì vẫn vào mạng, nên chưa kết luận.
+- Vì sao firmware không trả lời. Tắt bật Wi-Fi có chữa được không cũng chưa rõ.
+
+**Đã thêm:**
+- Log giữ 8 lần khởi động (trước đây xóa mỗi lần bật máy), log Wi-Fi riêng, và báo cáo tự động mỗi lần bị từ chối. Đã thử với mật khẩu sai: có báo cáo, không lộ mật khẩu.
+- Màn tắt mà mất Wi-Fi: máy tự nối lại (thử: 44 giây). Bản cũ 38 phút vẫn không nối.
+
+### AP thử
+Laptop phát WPA2 ở 2,4 và 5 GHz, tablet vào được cả hai. Mạng nhà không bị đụng, cài đặt hotspot của laptop đã trả như cũ.
+
+### Hồi quy bản f110bf0
+Wi-Fi, giải mã và mã hóa video, luồng âm thanh, đổi camera 10 lần: đạt, không có lỗi sập. **Chưa thử:** loa nghe bằng tai.
+
+### Khi bạn lên trường
+Không vào được Wi-Fi thì cứ thử vài lần, khởi động lại, rồi về nhà chép `/mnt/vendor/bootlogs/wifi`. Lần này sẽ có đủ bằng chứng.
