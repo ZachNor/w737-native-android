@@ -191,7 +191,8 @@ wifi-heal)
 				NOW="$(up_s)"
 				RECENT=""
 				N=0
-				for t in $(cat "$TIMES" 2>/dev/null); do
+				OLD="$(cat "$TIMES" 2>/dev/null)"
+				for t in $OLD; do
 					if [ "$t" -le "$NOW" ] && [ $((NOW - t)) -lt 600 ]; then
 						RECENT="$RECENT $t"
 						N=$((N + 1))
