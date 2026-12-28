@@ -39,7 +39,7 @@ ok)
 	# "Ran well": 60 s after the end of the boot the same system_server is still there.
 	first="$(pidof system_server)"
 	sleep "${BOOT_OK_DELAY:-60}"
-	[ -n "$first" ] && [ "$(pidof system_server)" = "$first" ] || fail "system_server restarted, no android_ok"
+	if [ -z "$first" ] || [ "$(pidof system_server)" != "$first" ]; then fail "system_server restarted, no android_ok"; fi
 	;;
 *) exit 0 ;;
 esac
@@ -73,7 +73,7 @@ ok)
 	good=1 stay="" back=""
 	;;
 ok-now)
-	[ "$auto" = on ] && [ -z "$stay" ] || exit 0 # stay: on the way to Debian
+	if [ "$auto" != on ] || [ -n "$stay" ]; then exit 0; fi # stay: on the way to Debian
 	good=1 back=""
 	;;
 seen) # Debian has read "stay": it counts for one start
