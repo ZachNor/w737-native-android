@@ -35,6 +35,18 @@ Việc phải làm, theo thứ tự:
 
 Ước lượng: bước 1 một buổi; bước 2 và 3 khoảng hai buổi nữa nếu bước 1 đạt.
 
+### Kết quả đo 28/12 trong nhà ở trường (đọc file lưu trên tablet, 29/12)
+- Hai lần chạy: 13:51 dài 600 giây, 14:47 dài 146 giây. Cả hai không có vị trí, không có giờ từ vệ tinh.
+- Lần 1: GPS số 8 (trung bình 28, cao nhất 35 dB-Hz) và GLONASS số 19 (31, cao nhất 36), nghe gần như liên tục cả 10 phút. App đếm theo GPS nên chỉ báo 1.
+- Lần 2: GPS số 2 (23, cao nhất 27) và GPS số 8 (24, cao nhất 29).
+- Ăng-ten: có nối và thu được, vì trong nhà mà có vệ tinh tới 36 dB-Hz. Độ nhạy đủ tốt hay chưa thì chỉ đo ngoài trời mới biết (mong đợi từ 4 vệ tinh trở lên, khoảng 35-45).
+- Không có vị trí là bình thường: cần ít nhất 4 vệ tinh giải mã được, ở đây chỉ có 2.
+- Ngoài trời (ước lượng, chưa đo): đứng yên chỗ thoáng, thường 1-3 phút; để 5 phút, tối đa 10 phút cho lần đầu.
+- Dữ liệu hỗ trợ: không bắt buộc. Modem đã nhận giờ của máy; có thêm quỹ đạo tải từ mạng thì lần đầu nhanh hơn, nhất là chỗ khuất. Để sau.
+- Google Maps còn thiếu: HAL `IGnss`, khai báo VINTF và feature `android.hardware.location.gps`, miền SELinux, và việc mở khóa định vị khi có app dùng rồi khóa lại.
+- Khóa định vị: cả hai file ghi "engine lock is 4 again", không còn file chờ trả khóa. Đã về giá trị cũ.
+- Bước tiếp: chạy app GPS test ngoài trời 5-10 phút; có vị trí thì mới viết HAL.
+
 ## 3. LTE: nên hoãn
 
 - Chứng cứ: modem có các dịch vụ QMI cho mạng, SIM, tin nhắn, thoại (1, 2, 3, 5, 9, 11, 12).
