@@ -87,8 +87,10 @@ kmsg-log)
 	# Event-driven blocking stream of /proc/kmsg onto persistent W737_A16 bootlogs dir
 	# The logs of the last boots stay: bootlogs/boots/<n>-kmsg.log and <n>-logcat.log, list.txt says when. This service is
 	# the first of the two, so it moves the files of both.
+	umask 022 # adb reads them without root
 	BOOTS=/mnt/vendor/bootlogs/boots
 	mkdir -p "$BOOTS"
+	chmod 0755 "$BOOTS"
 	N="$(sed -n '$s/ .*//p' "$BOOTS/list.txt" 2>/dev/null)"
 	case "$N" in '' | *[!0-9]*) N=100 ;; esac
 	[ ! -s /mnt/vendor/bootlogs/kmsg.log ] || mv /mnt/vendor/bootlogs/kmsg.log "$BOOTS/$N-kmsg.log"
@@ -108,7 +110,9 @@ logcat-log)
 	rm -f /mnt/vendor/bootlogs/logcat.log.*
 	: >/mnt/vendor/bootlogs/logcat.log
 	# Those of the boots before, about 10 times smaller
-	(for f in /mnt/vendor/bootlogs/boots/*.log /mnt/vendor/bootlogs/boots/*.log.1; do [ ! -f "$f" ] || nice -n 19 gzip -f "$f"; done) &
+	(for f in /mnt/vendor/bootlogs/boots/*.log /mnt/vendor/bootlogs/boots/*.log.1; do
+		[ ! -f "$f" ] || { nice -n 19 gzip -f "$f" && chmod 0644 "$f.gz"; }
+	done) &
 	# Rotate at 4 MiB and keep 3 old files: at most ~16 MiB per boot
 	exec /system/bin/logcat -b all -v threadtime -r 4096 -n 3 -f /mnt/vendor/bootlogs/logcat.log
 	;;
@@ -116,11 +120,13 @@ logcat-log)
 wifi-log)
 	# Everything about joining networks, over many boots: bootlogs/wifi/wifi.log and 4 older files of about 4 MiB. Names
 	# of networks are in there, passwords are not (wpa_supplicant leaves keys out).
+	umask 022
 	DIR=/mnt/vendor/bootlogs/wifi
 	mkdir -p "$DIR"
 	chmod 0755 "$DIR"
 	TAGS='wpa_supplicant|hostapd|wificond|WifiClientModeImpl[^ ]*|WifiConnectivityManager|WifiConfigManager|WifiBlocklistMonitor|WifiLastResortWatchdog|WifiNetworkSelector|SupplicantSta[A-Za-z]*|SupplicantStateTracker|WifiNative|WifiMonitor|WifiCountryCode|WifiService|IpClient[^ ]*|DhcpClient|NetworkMonitor[^ ]*'
 	echo "=== boot, rtc $(cat /sys/class/rtc/rtc0/since_epoch), clock $(date '+%F %T')" >>"$DIR/wifi.log"
+	chmod 0644 "$DIR"/wifi.log*
 	FROM=""
 	while true; do
 		if [ "$(stat -c %s "$DIR/wifi.log")" -gt 4194304 ]; then
@@ -132,6 +138,17 @@ wifi-log)
 		chmod 0644 "$DIR"/wifi.log*
 		FROM="-T 1"
 		sleep 1
+	done
+	;;
+
+wifi-back)
+	# With the screen off Android wants a scheduled scan (PNO) to find a lost network, which ath10k does not have, and
+	# stays away for good. On battery the sleep service asks for scans; this is for a tablet that is awake, for example
+	# on the charger. "sleep" does not wake a sleeping machine.
+	while sleep 240; do
+		[ "$(cat /sys/class/net/wlan0/operstate 2>/dev/null)" = down ] || [ "$(cat /sys/class/net/wlan0/operstate 2>/dev/null)" = dormant ] || continue
+		[ "$(($(cat /sys/class/net/wlan0/flags) & 1))" = 1 ] || continue
+		start vendor.w737-wifi-scan
 	done
 	;;
 
