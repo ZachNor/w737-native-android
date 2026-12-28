@@ -2,7 +2,7 @@
 2. **ADB qua Wi-Fi: BẬT**, chỉ laptop này nối được. Mang đi thì nên tắt.
 3. **Bộ nhớ Android: 20 GB**, trống khoảng 13 GB.
 4. **Wi-Fi kẹt thì tắt 5 giây rồi bật lại.** Lỡ vào Debian thì để yên 3 phút. Chi tiết: `HUONG-DAN.md`.
-5. **Máy đang ở:** Android, vendor 74828c4, kernel 73e8b90. KHOI-PHUC-TABLET nạp lại đúng bản này. Bản lùi: f110bf0.
+5. **Máy đang ở:** Android, vendor 4d9c008, kernel 73e8b90. KHOI-PHUC-TABLET nạp lại đúng bản này. Bản lùi: 74828c4.
 
 # Báo cáo (mới nhất ở dưới)
 
@@ -185,3 +185,4 @@ Không vào được Wi-Fi thì cứ thử vài lần, khởi động lại, r�
 - **Hỏng: tự chữa khi kẹt.** Đổi kênh 5 lần thì nối được 4; lần 5 bị kẹt mà phần tự chữa không chạy, do tôi viết sai. Đã quay về bản trước.
 - **Chưa biết:** vì sao chưa vào được mạng trường lần nào. Bài thử: `BAI-THU-TRUONG.md`.
 - **Chưa thử:** loa bằng tai, chạy KHOI-PHUC-TABLET từ đầu tới cuối với chỗ dữ liệu mới, USB cứu hộ.
+- **Chống nháy: đã sửa theo số đo, chờ bạn nhìn.** Trước đây kéo sáng xuống thấp thì hình không tối thêm, vì phần làm tối bị bỏ khi GPU ghép hình. Giờ hình tối dần từ 100 % xuống 15 %, ba màu giảm đều.
