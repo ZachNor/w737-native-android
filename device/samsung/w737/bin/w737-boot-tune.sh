@@ -124,7 +124,7 @@ wifi-log)
 	DIR=/mnt/vendor/bootlogs/wifi
 	mkdir -p "$DIR"
 	chmod 0755 "$DIR"
-	TAGS='wpa_supplicant|hostapd|wificond|WifiClientModeImpl[^ ]*|WifiConnectivityManager|WifiConfigManager|WifiBlocklistMonitor|WifiLastResortWatchdog|WifiNetworkSelector|SupplicantSta[A-Za-z]*|SupplicantStateTracker|WifiNative|WifiMonitor|WifiCountryCode|WifiService|IpClient[^ ]*|DhcpClient|NetworkMonitor[^ ]*'
+	TAGS='wpa_supplicant|hostapd|wificond|WifiClientModeImpl[^ ]*|WifiConnectivityManager|WifiConfigManager|WifiBlocklistMonitor|WifiLastResortWatchdog|WifiNetworkSelector|SupplicantSta[A-Za-z]*|SupplicantStateTracker|WifiNative|WifiMonitor|WifiCountryCode|IpClient[^ ]*|DhcpClient|NetworkMonitor[^ ]*'
 	echo "=== boot, rtc $(cat /sys/class/rtc/rtc0/since_epoch), clock $(date '+%F %T')" >>"$DIR/wifi.log"
 	chmod 0644 "$DIR"/wifi.log*
 	FROM=""
@@ -138,6 +138,34 @@ wifi-log)
 		chmod 0644 "$DIR"/wifi.log*
 		FROM="-T 1"
 		sleep 1
+	done
+	;;
+
+wifi-heal)
+	# Seen away from home: every try to join ends without any answer to the authentication, until the tablet is
+	# restarted. Three of those within two minutes, or a scan that does not end: switch Wi-Fi off and on, which starts the
+	# firmware again (only with wifi_scan_always_enabled 0, see post-boot). Never while connected, and at most every 5 min.
+	COUNT=0
+	FIRST=0
+	LAST=-300
+	while true; do
+		WHY="$(logcat -b kernel,main -v brief -T 1 | grep -aE -m 1 'wlan0: authentication with .* timed out|failed to receive scan abortion|wpa_supplicant.*Scan timeout')"
+		[ -n "$WHY" ] || { sleep 5; continue; }
+		NOW="$(cut -d. -f1 /proc/uptime)"
+		if [ "$COUNT" = 0 ] || [ $((NOW - FIRST)) -gt 120 ]; then COUNT=0 FIRST=$NOW; fi
+		COUNT=$((COUNT + 1))
+		case "$WHY" in *[Ss]can*) COUNT=3 ;; esac
+		[ "$COUNT" -ge 3 ] || continue
+		COUNT=0
+		[ $((NOW - LAST)) -ge 300 ] || continue
+		[ "$(cat /sys/class/net/wlan0/operstate)" != up ] || continue
+		[ "$(settings get global wifi_on)" != 0 ] || continue
+		LAST=$NOW
+		log -t w737_wifi_heal "no answer three times or a scan that hangs: Wi-Fi off and on"
+		echo "$(date '+%F %T') up $NOW s: Wi-Fi restarted by itself: $WHY" >>/mnt/vendor/bootlogs/wifi/heal.txt
+		svc wifi disable
+		sleep 4
+		svc wifi enable
 	done
 	;;
 
@@ -158,19 +186,22 @@ wifi-fail)
 	DIR=/mnt/vendor/bootlogs/wifi
 	mkdir -p "$DIR"
 	while true; do
-		WHY="$(logcat -b main,system -v brief -T 1 | grep -aE -m 1 'CTRL-EVENT-(AUTH-REJECT|ASSOC-REJECT|SSID-TEMP-DISABLED|NETWORK-NOT-FOUND)|WRONG_KEY|4-Way Handshake failed|SAE: .*(fail|reject|mismatch)|AUTHENTICATION_FAILURE')"
+		WHY="$(logcat -b main,system -v brief -T 1 | grep -aE -m 1 'CTRL-EVENT-(AUTH-REJECT|ASSOC-REJECT|SSID-TEMP-DISABLED|NETWORK-NOT-FOUND)|SME: Authentication request to the driver failed|WRONG_KEY|4-Way Handshake failed|SAE: .*(fail|reject|mismatch)|AUTHENTICATION_FAILURE')"
 		[ -n "$WHY" ] || { sleep 5; continue; }
 		sleep 2
 		OUT="$DIR/fail-$(cat /sys/class/rtc/rtc0/since_epoch).txt"
 		{
 			echo "clock $(date '+%F %T'), up $(cut -d. -f1 /proc/uptime) s"
+			echo "Bluetooth scans or links: $(dumpsys bluetooth_manager 2>/dev/null | grep -cE 'STATE_CONNECTED|isScanning: true')"
 			echo "$WHY"
 			echo "=== kernel"
 			dmesg | grep -E 'wlan0|ath10k|cfg80211' | grep -v 'avc:' | tail -n 40
 			echo "=== channels"
 			/system/bin/iw reg get
-			echo "=== around"
+			echo "=== around, Android"
 			cmd wifi list-scan-results
+			echo "=== around, kernel: frequency, age, name"
+			/system/bin/iw dev wlan0 scan dump | awk '/freq:/ { f = $2 } /last seen: [0-9]+ ms/ { a = $3 } /SSID:/ { print f, a " ms", $0 }'
 			echo "=== state"
 			cmd wifi status
 		} >"$OUT" 2>&1
@@ -591,6 +622,9 @@ post-boot)
 	fi
 	settings put secure stylus_handwriting_enabled 1 >/dev/null 2>&1 || true
 	device_config put activity_manager max_phantom_processes 64 >/dev/null 2>&1 || true
+	# With scans while Wi-Fi is off, "off" leaves wlan0 up and the firmware running, so a radio that hangs was not cured
+	# by switching Wi-Fi off and on, only by a restart of the tablet
+	settings put global wifi_scan_always_enabled 0 >/dev/null 2>&1 || true
 	CUR_TIMEOUT="$(settings get system screen_off_timeout 2>/dev/null || true)"
 	case "$CUR_TIMEOUT" in
 	'' | null | *[!0-9]*)
