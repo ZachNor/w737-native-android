@@ -155,11 +155,13 @@ wifi-heal)
 	up_s() { cut -d. -f1 /proc/uptime; }
 	online() { [ "$(cat /sys/class/net/wlan0/operstate 2>/dev/null)" = up ]; }
 	wanted() { case "$(settings get global wifi_on </dev/null)" in 1 | 2) ;; *) return 1 ;; esac }
-	# logcat makes "wlan0" the tag of a kernel line: "I/wlan0   (    0): authentication with <address> timed out"
+	# From wpa_supplicant, not from the kernel: /proc/kmsg gives each line to one reader only, and kmsg-log reads it too,
+	# so logcat -b kernel has only some of the lines (2026-12-29: 6 of 14)
+	WORDS='SME: Authentication timed out|: Trying to associate with |: Associated with |CTRL-EVENT-AUTH-REJECT'
 	auth_word() {
 		case "$1" in
-		*': authentication with '*' timed out'*) echo stuck ;;
-		*': authenticated'* | *': associated'* | *' denied authentication '*) echo answer ;;
+		*'SME: Authentication timed out'*) echo stuck ;;
+		*': Trying to associate with '* | *': Associated with '* | *CTRL-EVENT-AUTH-REJECT*) echo answer ;;
 		esac
 	}
 	wifi_back_on() {
@@ -175,7 +177,7 @@ wifi-heal)
 	[ ! -e "$MARK" ] || wifi_back_on
 	while true; do
 		COUNT=0
-		logcat -b kernel -v brief -T 1 wlan0:V '*:S' | while read -r LINE; do
+		logcat -b main -v brief -T 1 -e "$WORDS" wpa_supplicant:V '*:S' | while read -r LINE; do
 			case "$(auth_word "$LINE")" in
 			answer) COUNT=0 ;;
 			stuck)
@@ -201,6 +203,7 @@ wifi-heal)
 				[ "$N" -lt 3 ] || continue
 				echo "$RECENT $NOW" >"$TIMES"
 				echo "$(date '+%F %T') up $NOW s: Wi-Fi off and on, number $((N + 1)) in ten minutes" >>"$DIR/heal.txt"
+				chmod 0644 "$DIR/heal.txt"
 				echo w737_wifi_heal >/sys/power/wake_lock
 				: >"$MARK"
 				svc wifi disable </dev/null
