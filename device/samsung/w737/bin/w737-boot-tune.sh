@@ -124,7 +124,7 @@ wifi-log)
 	DIR=/mnt/vendor/bootlogs/wifi
 	mkdir -p "$DIR"
 	chmod 0755 "$DIR"
-	TAGS='wpa_supplicant|hostapd|wificond|WifiClientModeImpl[^ ]*|WifiConnectivityManager|WifiConfigManager|WifiBlocklistMonitor|WifiLastResortWatchdog|WifiNetworkSelector|SupplicantSta[A-Za-z]*|SupplicantStateTracker|WifiNative|WifiMonitor|WifiCountryCode|IpClient[^ ]*|DhcpClient|NetworkMonitor[^ ]*'
+	TAGS='wpa_supplicant|hostapd|wificond|WifiClientModeImpl[^ ]*|WifiConnectivityManager|WifiConfigManager|WifiBlocklistMonitor|WifiLastResortWatchdog|WifiNetworkSelector|SupplicantSta[A-Za-z]*|SupplicantStateTracker|WifiNative|WifiMonitor|WifiCountryCode|WifiService|IpClient[^ ]*|DhcpClient|NetworkMonitor[^ ]*'
 	echo "=== boot, rtc $(cat /sys/class/rtc/rtc0/since_epoch), clock $(date '+%F %T')" >>"$DIR/wifi.log"
 	chmod 0644 "$DIR"/wifi.log*
 	FROM=""
@@ -138,63 +138,6 @@ wifi-log)
 		chmod 0644 "$DIR"/wifi.log*
 		FROM="-T 1"
 		sleep 1
-	done
-	;;
-
-wifi-heal)
-	# The radio can go deaf for sending: scans still show every network, but no authentication gets an answer, on any
-	# network, until wlan0 goes down and up (proven 2026-12-29: 14 minutes, then 1.3 s after switching Wi-Fi off and on).
-	# It starts when the tablet leaves a network while a scan runs. Three of those within two minutes, or a scan that
-	# does not end: Wi-Fi off and on. Needs wifi_scan_always_enabled 0, see post-boot.
-	# Limits: not while connected, not if the user has switched Wi-Fi off, 2, 10 and 30 minutes between the restarts, and
-	# after three without a connection no more until there was one.
-	MARK=/mnt/vendor/bootlogs/wifi/.healing
-	up_s() { cut -d. -f1 /proc/uptime; }
-	online() { [ "$(cat /sys/class/net/wlan0/operstate 2>/dev/null)" = up ]; }
-	wifi_back_on() {
-		for i in 1 2 3 4 5; do
-			svc wifi enable
-			sleep 2
-			case "$(settings get global wifi_on)" in 1 | 2) break ;; esac
-		done
-		rm -f "$MARK"
-	}
-	# This service ended between off and on
-	[ ! -e "$MARK" ] || wifi_back_on
-	COUNT=0
-	FIRST=0
-	TRIES=0
-	NEXT=0
-	while true; do
-		WHY="$(logcat -b kernel,main -v brief -T 1 | grep -aE -m 1 'wlan0: (associated|authentication with .* timed out)|failed to receive scan abortion|wpa_supplicant.*Scan timeout')"
-		case "$WHY" in
-		'')
-			sleep 5
-			continue
-			;;
-		*associated*)
-			COUNT=0
-			TRIES=0
-			sleep 1
-			continue
-			;;
-		esac
-		NOW="$(up_s)"
-		if [ "$COUNT" = 0 ] || [ $((NOW - FIRST)) -gt 120 ]; then COUNT=0 FIRST=$NOW; fi
-		COUNT=$((COUNT + 1))
-		case "$WHY" in *[Ss]can*) COUNT=3 ;; esac
-		sleep 1
-		[ "$COUNT" -ge 3 ] || continue
-		COUNT=0
-		if [ "$TRIES" -ge 3 ] || [ "$NOW" -lt "$NEXT" ] || online; then continue; fi
-		case "$(settings get global wifi_on)" in 1 | 2) ;; *) continue ;; esac
-		TRIES=$((TRIES + 1))
-		case "$TRIES" in 1) NEXT=$((NOW + 120)) ;; 2) NEXT=$((NOW + 600)) ;; *) NEXT=$((NOW + 1800)) ;; esac
-		echo "$(date '+%F %T') up $NOW s: Wi-Fi off and on, number $TRIES: $WHY" >>/mnt/vendor/bootlogs/wifi/heal.txt
-		: >"$MARK"
-		svc wifi disable
-		sleep 4
-		wifi_back_on
 	done
 	;;
 
@@ -215,22 +158,19 @@ wifi-fail)
 	DIR=/mnt/vendor/bootlogs/wifi
 	mkdir -p "$DIR"
 	while true; do
-		WHY="$(logcat -b main,system -v brief -T 1 | grep -aE -m 1 'CTRL-EVENT-(AUTH-REJECT|ASSOC-REJECT|SSID-TEMP-DISABLED|NETWORK-NOT-FOUND)|SME: Authentication request to the driver failed|WRONG_KEY|4-Way Handshake failed|SAE: .*(fail|reject|mismatch)|AUTHENTICATION_FAILURE')"
+		WHY="$(logcat -b main,system -v brief -T 1 | grep -aE -m 1 'CTRL-EVENT-(AUTH-REJECT|ASSOC-REJECT|SSID-TEMP-DISABLED|NETWORK-NOT-FOUND)|WRONG_KEY|4-Way Handshake failed|SAE: .*(fail|reject|mismatch)|AUTHENTICATION_FAILURE')"
 		[ -n "$WHY" ] || { sleep 5; continue; }
 		sleep 2
 		OUT="$DIR/fail-$(cat /sys/class/rtc/rtc0/since_epoch).txt"
 		{
 			echo "clock $(date '+%F %T'), up $(cut -d. -f1 /proc/uptime) s"
-			echo "Bluetooth scans or links: $(dumpsys bluetooth_manager 2>/dev/null | grep -cE 'STATE_CONNECTED|isScanning: true')"
 			echo "$WHY"
 			echo "=== kernel"
 			dmesg | grep -E 'wlan0|ath10k|cfg80211' | grep -v 'avc:' | tail -n 40
 			echo "=== channels"
 			/system/bin/iw reg get
-			echo "=== around, Android"
+			echo "=== around"
 			cmd wifi list-scan-results
-			echo "=== around, kernel: frequency, age, name"
-			/system/bin/iw dev wlan0 scan dump | awk '/freq:/ { f = $2 } /last seen: [0-9]+ ms/ { a = $3 } /SSID:/ { print f, a " ms", $0 }'
 			echo "=== state"
 			cmd wifi status
 		} >"$OUT" 2>&1
@@ -651,9 +591,6 @@ post-boot)
 	fi
 	settings put secure stylus_handwriting_enabled 1 >/dev/null 2>&1 || true
 	device_config put activity_manager max_phantom_processes 64 >/dev/null 2>&1 || true
-	# With scans while Wi-Fi is off, "off" leaves wlan0 up and the firmware running, so a radio that hangs was not cured
-	# by switching Wi-Fi off and on, only by a restart of the tablet
-	settings put global wifi_scan_always_enabled 0 >/dev/null 2>&1 || true
 	CUR_TIMEOUT="$(settings get system screen_off_timeout 2>/dev/null || true)"
 	case "$CUR_TIMEOUT" in
 	'' | null | *[!0-9]*)

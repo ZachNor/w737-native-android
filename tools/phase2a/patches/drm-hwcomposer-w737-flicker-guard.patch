@@ -1,32 +1,89 @@
+diff --git a/drm/DrmHwc.cpp b/drm/DrmHwc.cpp
+--- a/drm/DrmHwc.cpp
++++ b/drm/DrmHwc.cpp
+@@ -71,7 +71,7 @@
+                              const CompositionStats &delta) {
+   std::stringstream ss;
+   ss << "- Display on: " << display->GetDisplayName() << "\n"
+-     << "Statistics since system boot:\n"
++     << display->DumpGuard() << "Statistics since system boot:\n"
+      << DumpStats(stats) << "\n\n"
+      << "Statistics since last dumpsys request:\n"
+      << DumpStats(delta) << "\n\n";
 diff --git a/hwc/HwcDisplay.cpp b/hwc/HwcDisplay.cpp
-index 1ea0e0b..ebad9ba 100644
 --- a/hwc/HwcDisplay.cpp
 +++ b/hwc/HwcDisplay.cpp
-@@ -1087,13 +1087,36 @@ auto HwcDisplay::StopHdcp() -> bool {
+@@ -73,6 +73,7 @@
+ #include "utils/EdidWrapper.h"
+ #include "utils/SysfsBacklightController.h"
+ #include "utils/fd.h"
++#include "utils/w737_flicker_guard.h"
+ #include "utils/log.h"
+ #include "utils/properties.h"
+ 
+@@ -1087,13 +1088,74 @@
    return true;
  }
  
-+auto HwcDisplay::GuardedColorMatrix() const
++auto HwcDisplay::GuardedColorMatrix(
++    const std::shared_ptr<HalColorTransforMatrix> &base) const
 +    -> std::shared_ptr<HalColorTransforMatrix> {
 +  if (!backlight_controller_ || brightness_ < 0.0F) {
-+    return color_matrix_;
++    return base;
 +  }
 +  // The switch and the floor are properties, a change counts from the next frame
 +  if (backlight_controller_->SettingsChanged()) {
 +    backlight_controller_->SetBrightness(std::optional<float>(brightness_));
 +  }
 +  const float gain = backlight_controller_->GetGain();
-+  if (gain >= 1.0F || !color_matrix_) {
-+    return color_matrix_;
++  if (gain >= 1.0F) {
++    return base;
 +  }
-+  auto matrix = std::make_shared<HalColorTransforMatrix>(*color_matrix_);
-+  // Column-major 4x4: everything that ends up in R, G and B
-+  for (size_t column = 0; column < 4; ++column) {
-+    for (size_t row = 0; row < 3; ++row) {
-+      (*matrix)[(column * 4) + row] *= gain;
++  return std::make_shared<HalColorTransforMatrix>(
++      w737::matrix_with_gain(base.get(), gain));
++}
++
++auto HwcDisplay::DumpGuard() const -> std::string {
++  if (!backlight_controller_ || !pipeline_ || pipeline_->crtc == nullptr) {
++    return {};
++  }
++  std::stringstream ss;
++  ss << "Anti-flicker: brightness " << brightness_ << ", gain "
++     << backlight_controller_->GetGain() << ", CTM on the CRTC:";
++  // Read back from the kernel, not what was asked for
++  const auto *crtc = pipeline_->crtc->Get();
++  const int fd = *pipeline_->device->GetFd();
++  auto *props = drmModeObjectGetProperties(fd, crtc->GetId(),
++                                           DRM_MODE_OBJECT_CRTC);
++  uint64_t blob_id = 0;
++  if (props != nullptr) {
++    for (uint32_t i = 0; i < props->count_props; ++i) {
++      if (props->props[i] == crtc->GetCtmProperty().GetId()) {
++        blob_id = props->prop_values[i];
++      }
 +    }
++    drmModeFreeObjectProperties(props);
 +  }
-+  return matrix;
++  auto *blob = blob_id != 0
++                   ? drmModeGetPropertyBlob(fd, static_cast<uint32_t>(blob_id))
++                   : nullptr;
++  if (blob != nullptr && blob->length >= sizeof(drm_color_ctm)) {
++    drm_color_ctm ctm{};
++    memcpy(&ctm, blob->data, sizeof(ctm));
++    constexpr double kOne = 4294967296.0;  // sign and magnitude, 31.32
++    constexpr uint64_t kSign = 1ULL << 63;
++    for (const uint64_t raw : ctm.matrix) {
++      const double value = static_cast<double>(raw & ~kSign) / kOne;
++      ss << " " << ((raw & kSign) != 0 ? -value : value);
++    }
++  } else {
++    ss << " none";
++  }
++  if (blob != nullptr) {
++    drmModeFreePropertyBlob(blob);
++  }
++  ss << "\n";
++  return ss.str();
 +}
 +
  AtomicCommitArgs HwcDisplay::CreateModesetCommit(
@@ -36,20 +93,22 @@ index 1ea0e0b..ebad9ba 100644
  
    args.brightness = brightness_;
 -  args.color_matrix = color_matrix_;
-+  args.color_matrix = GuardedColorMatrix();
++  args.color_matrix = GuardedColorMatrix(color_matrix_);
    args.content_type = content_type_;
    args.colorspace = colorspace_;
    args.transfer_func = transfer_func_;
-@@ -1251,7 +1274,7 @@ std::optional<AtomicCommitArgs> HwcDisplay::CreateFrameUpdateCommit(
+@@ -1302,6 +1364,10 @@
+     a_args.color_matrix = identity_color_matrix_;
+   }
  
-   AtomicCommitArgs a_args;
-   a_args.brightness = brightness_;
--  a_args.color_matrix = color_matrix_;
-+  a_args.color_matrix = GuardedColorMatrix();
-   a_args.content_type = content_type_;
-   a_args.colorspace = colorspace_;
-   a_args.transfer_func = transfer_func_;
-@@ -1712,8 +1735,14 @@ auto HwcDisplay::SetBrightness(float brightness) -> bool {
++  // Last, because the matrix above is the identity whenever the GPU has composed
++  // the whole picture, and the GPU knows nothing of the backlight floor
++  a_args.color_matrix = GuardedColorMatrix(a_args.color_matrix);
++
+   if (pipeline_->writeback_connector) {
+     if (!writeback_layer_->IsLayerUsableAsDevice()) {
+       ALOGE("Writeback layer not usable by DRM/KMS - no valid buffer set");
+@@ -1712,8 +1778,14 @@
  
    if (brightness >= 0.0F && GetPipe().connector->Get()->IsInternal()) {
      brightness_ = brightness;
@@ -66,24 +125,24 @@ index 1ea0e0b..ebad9ba 100644
  
    brightness_ = kBrightnessUnset;
 diff --git a/hwc/HwcDisplay.h b/hwc/HwcDisplay.h
-index 885880e..27cd1f9 100644
 --- a/hwc/HwcDisplay.h
 +++ b/hwc/HwcDisplay.h
-@@ -207,6 +207,9 @@ class HwcDisplay : public ICompositorDisplay {
+@@ -207,6 +207,11 @@
    }
  
    auto SetBrightness(float brightness) -> bool;
-+  // color_matrix_, darker while the backlight is held at its floor
-+  auto GuardedColorMatrix() const
-+      -> std::shared_ptr<HalColorTransforMatrix>;
++  // The matrix of a frame, darker while the backlight is held at its floor
++  auto GuardedColorMatrix(const std::shared_ptr<HalColorTransforMatrix> &base)
++      const -> std::shared_ptr<HalColorTransforMatrix>;
++  // One line for dumpsys, with the matrix that the kernel really has
++  auto DumpGuard() const -> std::string;
  
    auto SetContentType(ContentType content_type) {
      content_type_ = content_type;
 diff --git a/utils/BacklightController.h b/utils/BacklightController.h
-index a1c8481..a4842e3 100644
 --- a/utils/BacklightController.h
 +++ b/utils/BacklightController.h
-@@ -26,6 +26,14 @@ class BacklightController {
+@@ -26,6 +26,14 @@
    static auto HlgOetf(float linear) -> float;
    virtual bool SetBrightness(std::optional<float> brightness) = 0;
    virtual auto GetName() const -> std::string = 0;
@@ -99,7 +158,6 @@ index a1c8481..a4842e3 100644
  
    static const float kMin;
 diff --git a/utils/SysfsBacklightController.cpp b/utils/SysfsBacklightController.cpp
-index 0170b9c..3eaf077 100644
 --- a/utils/SysfsBacklightController.cpp
 +++ b/utils/SysfsBacklightController.cpp
 @@ -34,6 +34,8 @@
@@ -111,7 +169,7 @@ index 0170b9c..3eaf077 100644
  #include "utils/log.h"
  
  // NOLINTNEXTLINE(cert-err58-cpp,warnings-as-errors)
-@@ -156,6 +158,11 @@ auto SysfsBacklightController::CreateInstanceFromName(
+@@ -156,6 +158,11 @@
                                     std::move(file_intf)));
  }
  
@@ -123,7 +181,7 @@ index 0170b9c..3eaf077 100644
  auto SysfsBacklightController::SetBrightness(std::optional<float> brightness)
      -> bool {
    std::string power_path(sysfs_path_);
-@@ -187,11 +194,16 @@ auto SysfsBacklightController::SetBrightness(std::optional<float> brightness)
+@@ -187,11 +194,16 @@
      powered_ = true;
    }
  
@@ -146,10 +204,9 @@ index 0170b9c..3eaf077 100644
    brightness_path += "brightness";
    if (!file_intf_->WriteStringToFile(std::to_string(normalized),
 diff --git a/utils/SysfsBacklightController.h b/utils/SysfsBacklightController.h
-index 0aacca3..221e108 100644
 --- a/utils/SysfsBacklightController.h
 +++ b/utils/SysfsBacklightController.h
-@@ -52,6 +52,10 @@ class SysfsBacklightController : public BacklightController {
+@@ -52,6 +52,10 @@
    auto GetName() const -> std::string override {
      return name_;
    }
@@ -160,7 +217,7 @@ index 0aacca3..221e108 100644
  
   private:
    SysfsBacklightController(std::string name, std::string path, bool powered,
-@@ -70,6 +74,9 @@ class SysfsBacklightController : public BacklightController {
+@@ -70,6 +74,9 @@
    bool powered_;
    float max_;
    bool hw_handles_encoding_;
@@ -171,10 +228,9 @@ index 0aacca3..221e108 100644
  };
  
 diff --git a/utils/properties.cpp b/utils/properties.cpp
-index 060bf67..de46b5e 100644
 --- a/utils/properties.cpp
 +++ b/utils/properties.cpp
-@@ -218,4 +218,12 @@ auto Properties::ShortCircuitIgnoreCtm() -> bool {
+@@ -218,4 +218,12 @@
                              kDefault) != 0);
  }
  
@@ -188,10 +244,9 @@ index 060bf67..de46b5e 100644
 +
  }  // namespace android::drm_hwcomposer
 diff --git a/utils/properties.h b/utils/properties.h
-index 50c8b86..3010416 100644
 --- a/utils/properties.h
 +++ b/utils/properties.h
-@@ -43,6 +43,8 @@ class Properties {
+@@ -43,6 +43,8 @@
    static auto ValidationShortCircuiting() -> bool;
    static auto ShortCircuitIgnoreGeometry() -> bool;
    static auto ShortCircuitIgnoreCtm() -> bool;

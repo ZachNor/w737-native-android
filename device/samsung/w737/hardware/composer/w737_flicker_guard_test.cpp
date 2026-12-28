@@ -49,6 +49,15 @@ int main() {
     CHECK(below.raw == 250 && below.gain > 0.99F && below.gain < 1 && above.raw >= 250 && above.gain == 1);
     const auto dark = split_backlight(0, kMax, 250, true, false);
     CHECK(dark.raw == 250 && dark.gain == 0.15F);
+    // No matrix at all: grey stays grey, only darker
+    const auto none = matrix_with_gain(nullptr, 0.5F);
+    CHECK(none[0] == 0.5F && none[5] == 0.5F && none[10] == 0.5F && none[15] == 1);
+    for (const int i : {1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 13, 14}) CHECK(none[i] == 0);
+    // With Night Light: the same factor for all three colours, their ratio stays
+    const std::array<float, 16> warm{1, 0, 0, 0, 0, 0.8F, 0, 0, 0, 0, 0.5F, 0, 0, 0, 0, 1};
+    const auto both = matrix_with_gain(&warm, 0.5F);
+    CHECK(both[0] == 0.5F && both[5] == 0.4F && both[10] == 0.25F && both[15] == 1);
+    CHECK(matrix_with_gain(&warm, 1) == warm);
     std::printf("w737_flicker_guard_test: %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;
 }

@@ -8,7 +8,9 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 
 namespace w737 {
 
@@ -43,6 +45,16 @@ inline BacklightSplit split_backlight(float brightness, int max, int floor, bool
     const double b_floor = linear ? at_floor : hlg_inverse(at_floor);
     const double k = std::pow(std::min(b / b_floor, 1.0), 1 / kPanelGamma);
     return {floor, static_cast<float>(kLeastGain + (1 - kLeastGain) * k)};
+}
+
+// The colour matrix of the frame (column-major 4x4, nullptr: none) with everything that ends up in R, G and B times gain
+inline std::array<float, 16> matrix_with_gain(const std::array<float, 16>* base, float gain) {
+    std::array<float, 16> m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    if (base != nullptr) m = *base;
+    for (size_t column = 0; column < 4; ++column) {
+        for (size_t row = 0; row < 3; ++row) m[(column * 4) + row] *= gain;
+    }
+    return m;
 }
 
 }  // namespace w737
