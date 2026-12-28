@@ -1,8 +1,8 @@
-1. **Tự ngủ (Deep sleep): đang BẬT**, do bạn bấm lúc 00:10 ngày 29/12. Tắt: bấm lại ô Deep sleep.
-2. **ADB qua Wi-Fi: đang BẬT**, chỉ laptop này nối được. Mang đi thì nên tắt: Settings, System, Developer options, USB debugging.
-3. **Pin:** màn sáng tốn 9-12 % mỗi giờ. Tắt màn mà không ngủ tốn khoảng 5 % mỗi giờ. Quét Wi-Fi không phải thủ phạm (0,5 % thời gian).
-4. **Khi mang đi:** lỡ vào Debian thì **để yên 3 phút**, máy tự về Android. Wi-Fi hỏng thì khởi động lại tablet. Chi tiết: `HUONG-DAN.md`.
-5. **Máy đang ở:** Android, vendor f110bf0, kernel 73e8b90. KHOI-PHUC-TABLET nạp lại đúng bản này. Bản lùi: 8df65d4.
+1. **Tự ngủ (Deep sleep): BẬT.** Tắt bằng ô Deep sleep.
+2. **ADB qua Wi-Fi: BẬT**, chỉ laptop này nối được. Mang đi thì nên tắt.
+3. **Bộ nhớ Android: 20 GB**, trống khoảng 13 GB.
+4. **Wi-Fi kẹt thì tắt 5 giây rồi bật lại.** Lỡ vào Debian thì để yên 3 phút. Chi tiết: `HUONG-DAN.md`.
+5. **Máy đang ở:** Android, vendor 74828c4, kernel 73e8b90. KHOI-PHUC-TABLET nạp lại đúng bản này. Bản lùi: f110bf0.
 
 # Báo cáo (mới nhất ở dưới)
 
@@ -174,3 +174,14 @@ Wi-Fi, giải mã và mã hóa video, luồng âm thanh, đổi camera 10 lần:
 
 ### Khi bạn lên trường
 Không vào được Wi-Fi thì cứ thử vài lần, khởi động lại, rồi về nhà chép `/mnt/vendor/bootlogs/wifi`. Lần này sẽ có đủ bằng chứng.
+
+## Đêm 29/12, đợt hai
+
+- **Đạt: /data từ 11 lên 20 GB**, không sửa bảng phân vùng. App, file, đăng nhập còn đủ; boot 4 lần, ngủ thức được. Mất ảnh dữ liệu thì máy về Debian.
+- **Đạt: Debian gọn** từ 12,5 GB còn 2,9 GB, Wi-Fi, SSH và công cụ cứu máy còn đủ.
+- **Đạt: địa chỉ Wi-Fi cố định**, là địa chỉ gốc của máy. Trước đó Android đổi mỗi lần khởi động, còn Debian dùng nhầm địa chỉ của máy khác.
+- **Đã tái hiện lỗi Wi-Fi ở nhà:** nối mạng đúng lúc đang quét thì phần sóng có thể kẹt, mọi mạng đều hỏng. Một lần kẹt 14 phút, tắt bật Wi-Fi thì nối lại sau 1,3 giây.
+- **Đã sửa:** trước đây tắt Wi-Fi không tắt hẳn phần sóng nên tắt bật vô ích. Giờ tắt là tắt hẳn.
+- **Hỏng: tự chữa khi kẹt.** Đổi kênh 5 lần thì nối được 4; lần 5 bị kẹt mà phần tự chữa không chạy, do tôi viết sai. Đã quay về bản trước.
+- **Chưa biết:** vì sao chưa vào được mạng trường lần nào. Bài thử: `BAI-THU-TRUONG.md`.
+- **Chưa thử:** loa bằng tai, chạy KHOI-PHUC-TABLET từ đầu tới cuối với chỗ dữ liệu mới, USB cứu hộ.

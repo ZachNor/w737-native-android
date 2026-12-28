@@ -21,12 +21,15 @@ Vuốt cài đặt nhanh, bấm ô **Windows** hoặc **Debian**, rồi **Restar
 - Từ Windows: Restart là về Android.
 - Từ Debian: `sudo w737-boot android`.
 
-## 4. Wi-Fi ở trường không vào được
-Ngày 28/12 lỗi nằm ở phần sóng, không phải mật khẩu. Khởi động lại máy là vào được.
-1. Tắt Wi-Fi 5 giây rồi bật lại, thử lại một lần.
-2. Chưa được: **khởi động lại tablet**, để màn sáng, chờ 1 phút.
+## 4. Wi-Fi không vào được
+Lỗi hay gặp: máy vẫn thấy mạng nhưng nối mạng nào cũng hỏng, dù đúng mật khẩu. Đó là phần sóng bị kẹt.
+1. **Tắt Wi-Fi 5 giây rồi bật lại.** Từ ngày 29/12 cách này chữa được kẹt.
+2. Chưa được: khởi động lại tablet, để màn sáng, chờ 1 phút.
 3. Chưa được: vào mạng đó, chọn **Forget**, nhập lại mật khẩu.
-4. Vẫn chưa được: phát hotspot từ điện thoại bằng **dữ liệu di động**, băng tần **2,4 GHz**, để điện thoại sát tablet.
+4. Vẫn chưa được: phát hotspot từ điện thoại bằng **dữ liệu di động**, băng tần **2,4 GHz**.
+
+Để ít bị kẹt: mở trang Wi-Fi, chờ danh sách đứng yên vài giây rồi hãy bấm nối.
+Ở trường thì làm theo `BAI-THU-TRUONG.md`, 3 phút.
 
 Máy tự ghi lại mỗi lần bị từ chối, bạn không phải làm gì. Khi về nhà, chép ra PC:
 
@@ -41,6 +44,10 @@ Cần laptop ở nhà, cùng Wi-Fi. Dữ liệu của bạn giữ nguyên.
 2. Báo KHÔNG THẤY TABLET: giữ nút nguồn 15 giây cho tắt hẳn, bật lại, chờ 1 phút, bấm đúp lần nữa. Nên bấm trong vòng 3 phút, trước khi
    Debian tự về Android.
 3. Không có laptop: vẫn dùng được Windows trên tablet. Vào Debian rồi `sudo w737-boot windows`.
+
+### Dữ liệu Android nằm ở đâu
+Từ 29/12, dữ liệu Android (20 GB) là một file trong Debian: `/srv/w737-data/userdata.img`. **Đừng xóa file này, đừng cài lại Debian.**
+Không thấy file thì máy không vào Android mà về Debian, để khỏi tạo dữ liệu trống. Bản cũ vẫn còn ở phân vùng Android, dừng ở lúc 02:05 ngày 29/12.
 
 ## 6. Pin
 - Bật ô **Deep sleep** trong cài đặt nhanh. Máy ngủ sâu 10 phút sau khi tắt màn, chỉ khi không cắm sạc.
