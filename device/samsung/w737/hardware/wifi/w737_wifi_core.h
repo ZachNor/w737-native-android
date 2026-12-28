@@ -48,6 +48,35 @@ class WifiCore {
     WifiCore(NetworkLink& link, std::string iface_name) : link_(link), name_(std::move(iface_name)) {}
 
     const std::string& name() const { return name_; }
+    // The address of this tablet. The firmware does not know it, so ath10k makes up another one at every boot.
+    void UseFactoryMac(const MacAddress& mac) { factory_mac_ = mac; }
+    // "aa:bb:cc:dd:ee:ff", nothing else; no multicast and no zero address
+    static std::optional<MacAddress> ParseMac(const std::string& text) {
+        const std::string t = text.substr(0, text.find_last_not_of(" \r\n") + 1);
+        if (t.size() != 17) return std::nullopt;
+        MacAddress mac{};
+        for (size_t i = 0; i < t.size(); ++i) {
+            const char c = t[i];
+            if (i % 3 == 2) {
+                if (c != ':') return std::nullopt;
+                continue;
+            }
+            int digit;
+            if (c >= '0' && c <= '9') {
+                digit = c - '0';
+            } else if (c >= 'a' && c <= 'f') {
+                digit = c - 'a' + 10;
+            } else if (c >= 'A' && c <= 'F') {
+                digit = c - 'A' + 10;
+            } else {
+                return std::nullopt;
+            }
+            mac[i / 3] = static_cast<uint8_t>(mac[i / 3] * 16 + digit);
+        }
+        if ((mac[0] & 1) != 0 || mac == MacAddress{}) return std::nullopt;
+        return mac;
+    }
+
     bool started() const { return started_; }
     uint64_t chip() const { return chip_; }
 
@@ -89,6 +118,8 @@ class WifiCore {
         if (!configured_ || iface_ || !link_.Exists(name_)) return Status::kNotAvailable;
         // The hotspot leaves its random address on the interface
         if (kind == IfaceKind::kStation) RestoreMac();
+        // Wi-Fi also works with the address of the driver, so a failure is no reason to do without it
+        if (factory_mac_ && link_.GetMac(name_) != factory_mac_) link_.SetMac(name_, *factory_mac_);
         iface_ = Iface{++last_iface_, kind};
         *id = iface_->id;
         return Status::kOk;
@@ -156,6 +187,7 @@ class WifiCore {
     uint64_t chip_{0};
     uint64_t last_iface_{0};
     std::optional<Iface> iface_;
+    std::optional<MacAddress> factory_mac_;
     std::optional<MacAddress> own_mac_;  // Set while the interface has another address
 };
 

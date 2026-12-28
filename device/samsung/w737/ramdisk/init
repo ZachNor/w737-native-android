@@ -75,6 +75,7 @@ log "Booting W737 Android 16 UEFI first-stage initramfs"
 log "Kernel: $(uname -r) | Cmdline: $CMDLINE"
 
 STORE_DEV=""
+DATA_SPEC=""
 NET_GUARD=""
 WATCHDOG=0
 CRASH_TEST=""
@@ -88,6 +89,7 @@ esac
 for tok in $CMDLINE; do
 	case "$tok" in
 	w737.store=*) STORE_DEV="${tok#w737.store=}" ;;
+	w737.data=*) DATA_SPEC="${tok#w737.data=}" ;;
 	w737.net_guard=*) NET_GUARD="${tok#w737.net_guard=}" ;;
 	w737.watchdog=1) WATCHDOG=1 ;;
 	w737.crash_test=*) CRASH_TEST="${tok#w737.crash_test=}" ;;
@@ -270,7 +272,38 @@ mount_img "$SYS_IMG" /sysroot ro || panic_shell "Failed to mount $SYS_IMG"
 # Android 16 GSI uses system-as-root layout: /sysroot/system + /sysroot/vendor
 mount_img "$VND_IMG" /sysroot/vendor ro || panic_shell "Failed to mount $VND_IMG"
 
-if [ -f "$DATA_IMG" ]; then
+# w737.data=LABEL=<label>:<path>: userdata.img lives on another partition of the same disk, which has more room (the
+# root file system of Debian). Android would fill an empty /data with a new, empty system, so without this image there
+# is no Android: restart, and GRUB starts Debian.
+no_data() {
+	log "FATAL: /data: $*. Back to Debian."
+	sync
+	umount /sysroot/data 2>/dev/null
+	umount /mnt/data_store 2>/dev/null
+	mount -o remount,ro /mnt/store 2>/dev/null
+	reboot -f
+	sleep 5
+	echo b >/proc/sysrq-trigger
+	sleep 60
+}
+if [ -n "$DATA_SPEC" ]; then
+	case "$DATA_SPEC" in
+	LABEL=?*:/?*) ;;
+	*) no_data "cannot read w737.data=$DATA_SPEC" ;;
+	esac
+	DATA_LABEL="${DATA_SPEC#LABEL=}"
+	DATA_IMG="/mnt/data_store${DATA_LABEL#*:}"
+	DATA_LABEL="${DATA_LABEL%%:*}"
+	DATA_DEV="$(find_by_label "$DATA_LABEL")"
+	[ -b "$DATA_DEV" ] || no_data "no partition $DATA_LABEL"
+	# A stick or card with the same label must not take its place
+	[ "$(basename "$DATA_DEV" | sed 's/p*[0-9]*$//')" = "$BASE_BLK" ] || no_data "$DATA_DEV is not on $BASE_BLK"
+	mkdir -p /mnt/data_store
+	mount -t ext4 -o rw,noatime "$DATA_DEV" /mnt/data_store || no_data "cannot mount $DATA_DEV"
+	[ -f "$DATA_IMG" ] || no_data "no $DATA_IMG"
+	mount_img "$DATA_IMG" /sysroot/data rw || no_data "cannot mount $DATA_IMG"
+	{ [ -s /sysroot/data/system/packages.xml ] && [ -d /sysroot/data/system/users ]; } || no_data "$DATA_IMG holds no Android data"
+elif [ -f "$DATA_IMG" ]; then
 	mount_img "$DATA_IMG" /sysroot/data rw || log "WARN: failed to mount $DATA_IMG; continuing"
 fi
 

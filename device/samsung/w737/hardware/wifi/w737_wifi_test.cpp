@@ -131,7 +131,35 @@ static void TestMac() {
     CHECK(f.core.Create(f.core.chip(), IfaceKind::kStation, &f.id) == Status::kOk && f.link.mac == kOwn);
 }
 
+static void TestFactoryMac() {
+    const MacAddress factory{0x10, 0x20, 0x30, 0xab, 0xcd, 0xef};
+    CHECK(WifiCore::ParseMac("10:20:30:ab:CD:ef\n") == factory);
+    for (const char* bad : {"", "10:20:30:ab:cd", "10:20:30:ab:cd:ef:01", "10-20-30-ab-cd-ef", "10:20:30:ab:cd:eg",
+                            "11:20:30:ab:cd:ef", "00:00:00:00:00:00"}) {
+        CHECK(!WifiCore::ParseMac(bad));
+    }
+    Fixture f;
+    f.core.UseFactoryMac(factory);
+    f.Up();
+    const uint64_t chip = f.core.chip();
+    CHECK(f.core.Create(chip, IfaceKind::kStation, &f.id) == Status::kOk && f.link.mac == factory && f.link.sets == 1);
+    CHECK(f.core.Remove(chip, IfaceKind::kStation, "wlan0") == Status::kOk);
+    // The hotspot has a random address, the station after it the own one again
+    CHECK(f.core.Create(chip, IfaceKind::kAccessPoint, &f.id) == Status::kOk);
+    CHECK(f.core.SetApMac(f.id, kRandom) == Status::kOk && f.link.mac == kRandom);
+    CHECK(f.core.Remove(chip, IfaceKind::kAccessPoint, "wlan0") == Status::kOk);
+    CHECK(f.core.Create(chip, IfaceKind::kStation, &f.id) == Status::kOk && f.link.mac == factory);
+
+    // The driver refuses: Wi-Fi still comes up
+    Fixture g;
+    g.link.fail_set = true;
+    g.core.UseFactoryMac(factory);
+    g.Up();
+    CHECK(g.core.Create(g.core.chip(), IfaceKind::kStation, &g.id) == Status::kOk && g.link.mac == kOwn);
+}
+
 int main() {
+    TestFactoryMac();
     TestStartStop();
     TestOneInterface();
     TestMac();

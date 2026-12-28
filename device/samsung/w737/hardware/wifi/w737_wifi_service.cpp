@@ -26,6 +26,7 @@
 #include <sys/system_properties.h>
 #include <unistd.h>
 
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -42,6 +43,9 @@ using ::ndk::ScopedAStatus;
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "w737_wifi", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "w737_wifi", __VA_ARGS__)
+
+// One line with the address of this tablet, written once from its provisioning data. Never in git.
+static constexpr const char* kMacFile = "/mnt/vendor/persist/wlan/mac";
 
 static_assert(static_cast<int32_t>(Status::kOk) == static_cast<int32_t>(aw::WifiStatusCode::SUCCESS));
 static_assert(static_cast<int32_t>(Status::kChipInvalid) ==
@@ -135,7 +139,18 @@ class KernelLink : public NetworkLink {
 // Shared by all binder objects and never destroyed. The callbacks are oneway, so calling them with the
 // lock held cannot block, and the framework sees them in the right order.
 struct Hal {
-    explicit Hal(std::string iface_name) : core(link, std::move(iface_name)) {}
+    explicit Hal(std::string iface_name) : core(link, std::move(iface_name)) {
+        std::ifstream file(kMacFile);
+        std::string line;
+        if (!file || !std::getline(file, line)) {
+            LOGE("no %s, the driver chooses an address", kMacFile);
+        } else if (const auto mac = WifiCore::ParseMac(line)) {
+            core.UseFactoryMac(*mac);
+            LOGI("own address from %s", kMacFile);  // Not the address itself: logs are shared
+        } else {
+            LOGE("%s holds no address", kMacFile);
+        }
+    }
 
     template <typename Callback>
     static void Notify(std::vector<std::shared_ptr<Callback>>* callbacks,
