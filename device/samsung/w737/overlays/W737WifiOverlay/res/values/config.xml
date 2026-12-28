@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Networks with WPA2 and WPA3 at the same time: use WPA2. The firmware of the WCN3990 does not announce management
+         frame protection, which WPA3 needs, and Android never falls back to WPA2 by itself. Networks with WPA3 only are
+         not changed. -->
+    <bool name="config_wifiSaeUpgradeEnabled">false</bool>
+</resources>

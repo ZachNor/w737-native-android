@@ -399,41 +399,47 @@ else
 	cp -a "$DEV_DIR/overlays/W737ApertureOverlay" "$STAGE/overlay/"
 fi
 
-# Build and sign W737FrameworkOverlay.apk. Unlike the overlay above it must work: without it Android
-# never sees the headphone jack. Android ignores overlays without a signature, and needs an
-# uncompressed, 4-byte aligned resources.arsc.
+# Build and sign the other two overlays. Unlike the overlay above they must work: without W737FrameworkOverlay Android
+# never sees the headphone jack. Android ignores overlays without a signature, and needs an uncompressed, 4-byte aligned
+# resources.arsc.
 if [ ! -x "$AAPT2" ] || [ ! -f "$ANDROID_JAR" ]; then die "aapt2/android.jar not found"; fi
 SDK_TOOLS="$(dirname "$AAPT2")"
-OVERLAY_SRC="$DEV_DIR/overlays/W737FrameworkOverlay"
-OVERLAY_APK="$STAGE/overlay/W737FrameworkOverlay.apk"
-OVERLAY_WORK="$WORK/framework-overlay"
-mkdir -p "$OVERLAY_WORK"
-"$AAPT2" compile --dir "$OVERLAY_SRC/res" -o "$OVERLAY_WORK/res.zip"
-"$AAPT2" link -I "$ANDROID_JAR" --manifest "$OVERLAY_SRC/AndroidManifest.xml" \
-	--min-sdk-version 36 --target-sdk-version 36 -0 arsc \
-	-o "$OVERLAY_WORK/unaligned.apk" "$OVERLAY_WORK/res.zip"
-"$SDK_TOOLS/zipalign" -f 4 "$OVERLAY_WORK/unaligned.apk" "$OVERLAY_WORK/unsigned.apk"
-"$SDK_TOOLS/apksigner" sign \
-	--key "$VENDOR_SOURCES_DIR/aosp-testkey.pk8" --cert "$VENDOR_SOURCES_DIR/aosp-testkey.x509.pem" \
-	--v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
-	--out "$OVERLAY_APK" "$OVERLAY_WORK/unsigned.apk"
-chmod 0644 "$OVERLAY_APK"
-"$SDK_TOOLS/zipalign" -c 4 "$OVERLAY_APK" || die "$OVERLAY_APK is not aligned"
-"$SDK_TOOLS/apksigner" verify --verbose --min-sdk-version 36 "$OVERLAY_APK" >"$OVERLAY_WORK/verify.txt" ||
-	die "$OVERLAY_APK does not verify"
-grep -E '^Verified using v[23] scheme.*true' "$OVERLAY_WORK/verify.txt" || die "$OVERLAY_APK has no v2/v3 signature"
-"$AAPT2" dump resources "$OVERLAY_APK" >"$OVERLAY_WORK/resources.txt"
+build_overlay() { # <name>: sets OVERLAY_WORK, with resources.txt in it
+	OVERLAY_SRC="$DEV_DIR/overlays/$1"
+	OVERLAY_APK="$STAGE/overlay/$1.apk"
+	OVERLAY_WORK="$WORK/$1"
+	mkdir -p "$OVERLAY_WORK"
+	"$AAPT2" compile --dir "$OVERLAY_SRC/res" -o "$OVERLAY_WORK/res.zip"
+	"$AAPT2" link -I "$ANDROID_JAR" --manifest "$OVERLAY_SRC/AndroidManifest.xml" \
+		--min-sdk-version 36 --target-sdk-version 36 -0 arsc \
+		-o "$OVERLAY_WORK/unaligned.apk" "$OVERLAY_WORK/res.zip"
+	"$SDK_TOOLS/zipalign" -f 4 "$OVERLAY_WORK/unaligned.apk" "$OVERLAY_WORK/unsigned.apk"
+	"$SDK_TOOLS/apksigner" sign \
+		--key "$VENDOR_SOURCES_DIR/aosp-testkey.pk8" --cert "$VENDOR_SOURCES_DIR/aosp-testkey.x509.pem" \
+		--v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
+		--out "$OVERLAY_APK" "$OVERLAY_WORK/unsigned.apk"
+	chmod 0644 "$OVERLAY_APK"
+	"$SDK_TOOLS/zipalign" -c 4 "$OVERLAY_APK" || die "$OVERLAY_APK is not aligned"
+	"$SDK_TOOLS/apksigner" verify --verbose --min-sdk-version 36 "$OVERLAY_APK" >"$OVERLAY_WORK/verify.txt" ||
+		die "$OVERLAY_APK does not verify"
+	grep -E '^Verified using v[23] scheme.*true' "$OVERLAY_WORK/verify.txt" || die "$OVERLAY_APK has no v2/v3 signature"
+	"$AAPT2" dump resources "$OVERLAY_APK" >"$OVERLAY_WORK/resources.txt"
+	python3 - "$OVERLAY_APK" <<'PYAPK'
+import sys, zipfile
+info = zipfile.ZipFile(sys.argv[1]).getinfo("resources.arsc")
+assert info.compress_type == zipfile.ZIP_STORED, "resources.arsc must not be compressed"
+PYAPK
+	printf 'Built %s, sha256 %s\n' "$1.apk" "$(sha256sum "$OVERLAY_APK" | cut -d' ' -f1)"
+}
+build_overlay W737WifiOverlay
+grep -A1 'bool/config_wifiSaeUpgradeEnabled' "$OVERLAY_WORK/resources.txt" | grep -q 'false' ||
+	die "$OVERLAY_APK does not switch the WPA3 upgrade off"
+build_overlay W737FrameworkOverlay
 grep -A1 'bool/config_useDevInputEventForAudioJack' "$OVERLAY_WORK/resources.txt" | grep -q 'true' ||
 	die "$OVERLAY_APK does not enable the headphone jack"
 for spot in pointer_spot_hover_vector pointer_spot_touch_vector; do
 	grep -q "drawable/$spot" "$OVERLAY_WORK/resources.txt" || die "$OVERLAY_APK has no $spot"
 done
-python3 - "$OVERLAY_APK" <<'PYAPK'
-import sys, zipfile
-info = zipfile.ZipFile(sys.argv[1]).getinfo("resources.arsc")
-assert info.compress_type == zipfile.ZIP_STORED, "resources.arsc must not be compressed"
-PYAPK
-printf 'Built %s, sha256 %s\n' "$(basename "$OVERLAY_APK")" "$(sha256sum "$OVERLAY_APK" | cut -d' ' -f1)"
 
 # W737BootTiles.apk: the quick settings tiles
 TILES_SRC="$DEV_DIR/apps/W737BootTiles"

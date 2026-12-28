@@ -1,0 +1,9 @@
+# Debian: /etc/systemd/system/w737-debian-back.service, with w737-debian-back.sh as /usr/local/sbin/w737-debian-back
+[Unit]
+Description=Back to Android if nobody chose Debian
+After=local-fs.target systemd-udevd.service
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/w737-debian-back
+[Install]
+WantedBy=multi-user.target

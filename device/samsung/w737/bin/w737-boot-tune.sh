@@ -85,7 +85,18 @@ selinux-test)
 
 kmsg-log)
 	# Event-driven blocking stream of /proc/kmsg onto persistent W737_A16 bootlogs dir
-	mkdir -p /mnt/vendor/bootlogs
+	# The logs of the last boots stay: bootlogs/boots/<n>-kmsg.log and <n>-logcat.log, list.txt says when. This service is
+	# the first of the two, so it moves the files of both.
+	BOOTS=/mnt/vendor/bootlogs/boots
+	mkdir -p "$BOOTS"
+	N="$(sed -n '$s/ .*//p' "$BOOTS/list.txt" 2>/dev/null)"
+	case "$N" in '' | *[!0-9]*) N=100 ;; esac
+	[ ! -s /mnt/vendor/bootlogs/kmsg.log ] || mv /mnt/vendor/bootlogs/kmsg.log "$BOOTS/$N-kmsg.log"
+	[ ! -s /mnt/vendor/bootlogs/logcat.log.1 ] || mv /mnt/vendor/bootlogs/logcat.log.1 "$BOOTS/$N-logcat.log.1"
+	[ ! -s /mnt/vendor/bootlogs/logcat.log ] || mv /mnt/vendor/bootlogs/logcat.log "$BOOTS/$N-logcat.log"
+	rm -f "$BOOTS/$((N - 8))"-*
+	# The clock is wrong until there is a network, the RTC runs through: its seconds put the boots in order
+	echo "$((N + 1)) rtc $(cat /sys/class/rtc/rtc0/since_epoch), clock $(date '+%F %T'), $(uname -r)" >>"$BOOTS/list.txt"
 	: >/mnt/vendor/bootlogs/kmsg.log
 	/system/bin/dmesg >/mnt/vendor/bootlogs/dmesg-early.log 2>&1 || true
 	/system/bin/sync 2>/dev/null || true
@@ -96,8 +107,62 @@ logcat-log)
 	mkdir -p /mnt/vendor/bootlogs
 	rm -f /mnt/vendor/bootlogs/logcat.log.*
 	: >/mnt/vendor/bootlogs/logcat.log
+	# Those of the boots before, about 10 times smaller
+	(for f in /mnt/vendor/bootlogs/boots/*.log /mnt/vendor/bootlogs/boots/*.log.1; do [ ! -f "$f" ] || nice -n 19 gzip -f "$f"; done) &
 	# Rotate at 4 MiB and keep 3 old files: at most ~16 MiB per boot
 	exec /system/bin/logcat -b all -v threadtime -r 4096 -n 3 -f /mnt/vendor/bootlogs/logcat.log
+	;;
+
+wifi-log)
+	# Everything about joining networks, over many boots: bootlogs/wifi/wifi.log and 4 older files of about 4 MiB. Names
+	# of networks are in there, passwords are not (wpa_supplicant leaves keys out).
+	DIR=/mnt/vendor/bootlogs/wifi
+	mkdir -p "$DIR"
+	chmod 0755 "$DIR"
+	TAGS='wpa_supplicant|hostapd|wificond|WifiClientModeImpl[^ ]*|WifiConnectivityManager|WifiConfigManager|WifiBlocklistMonitor|WifiLastResortWatchdog|WifiNetworkSelector|SupplicantSta[A-Za-z]*|SupplicantStateTracker|WifiNative|WifiMonitor|WifiCountryCode|WifiService|IpClient[^ ]*|DhcpClient|NetworkMonitor[^ ]*'
+	echo "=== boot, rtc $(cat /sys/class/rtc/rtc0/since_epoch), clock $(date '+%F %T')" >>"$DIR/wifi.log"
+	FROM=""
+	while true; do
+		if [ "$(stat -c %s "$DIR/wifi.log")" -gt 4194304 ]; then
+			for i in 3 2 1; do [ ! -f "$DIR/wifi.log.$i" ] || mv "$DIR/wifi.log.$i" "$DIR/wifi.log.$((i + 1))"; done
+			mv "$DIR/wifi.log" "$DIR/wifi.log.1"
+		fi
+		# shellcheck disable=SC2086
+		logcat -b main,system -v threadtime $FROM | grep -aE --line-buffered -m 20000 " ($TAGS) *: " >>"$DIR/wifi.log"
+		chmod 0644 "$DIR"/wifi.log*
+		FROM="-T 1"
+		sleep 1
+	done
+	;;
+
+wifi-fail)
+	# A network refuses us: what is around, with frequency and security, and what the kernel says. For one kind of fault
+	# there is one report a minute; 40 reports stay.
+	DIR=/mnt/vendor/bootlogs/wifi
+	mkdir -p "$DIR"
+	while true; do
+		WHY="$(logcat -b main,system -v brief -T 1 | grep -aE -m 1 'CTRL-EVENT-(AUTH-REJECT|ASSOC-REJECT|SSID-TEMP-DISABLED|NETWORK-NOT-FOUND)|WRONG_KEY|4-Way Handshake failed|SAE: .*(fail|reject|mismatch)|AUTHENTICATION_FAILURE')"
+		[ -n "$WHY" ] || { sleep 5; continue; }
+		sleep 2
+		OUT="$DIR/fail-$(cat /sys/class/rtc/rtc0/since_epoch).txt"
+		{
+			echo "clock $(date '+%F %T'), up $(cut -d. -f1 /proc/uptime) s"
+			echo "$WHY"
+			echo "=== kernel"
+			dmesg | grep -E 'wlan0|ath10k|cfg80211' | grep -v 'avc:' | tail -n 40
+			echo "=== channels"
+			/system/bin/iw reg get
+			echo "=== around"
+			cmd wifi list-scan-results
+			echo "=== state"
+			cmd wifi status
+		} >"$OUT" 2>&1
+		chmod 0644 "$OUT"
+		# shellcheck disable=SC2012
+		ls -r "$DIR"/fail-*.txt | tail -n +41 | while read -r f; do rm -f "$f"; done
+		sync
+		sleep 60
+	done
 	;;
 
 dmesg-snap)

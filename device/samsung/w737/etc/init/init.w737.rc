@@ -52,6 +52,7 @@ on post-fs
     # a USB device controller it then tries to bind the gadget every second forever
     exec u:r:w737_script:s0 root root -- /vendor/bin/w737-boot-tune.sh usb-ffs
     start vendor.w737-logcat-log
+    start vendor.w737-wifi-log
     exec_background u:r:w737_script:s0 root root -- /vendor/bin/w737-boot-tune.sh dmesg-snap post-fs
 
 on post-fs-data
@@ -115,6 +116,7 @@ on property:sys.usb.ffs.ready=1
 
 on property:sys.boot_completed=1
     exec_background u:r:w737_script:s0 root root -- /vendor/bin/w737-boot-tune.sh post-boot
+    start vendor.w737-wifi-fail
 
 on property:ro.persistent_properties.ready=true
     setprop persist.traced.enable 0
@@ -132,6 +134,18 @@ service vendor.w737-logcat-log /vendor/bin/w737-boot-tune.sh logcat-log
     group root log
     disabled
     oneshot
+    seclabel u:r:w737_script:s0
+
+service vendor.w737-wifi-log /vendor/bin/w737-boot-tune.sh wifi-log
+    user root
+    group root log
+    disabled
+    seclabel u:r:w737_script:s0
+
+service vendor.w737-wifi-fail /vendor/bin/w737-boot-tune.sh wifi-fail
+    user root
+    group root log
+    disabled
     seclabel u:r:w737_script:s0
 
 # Test boots without anybody at the tablet: reboots into Debian if Android does not get onto the network. Only with
