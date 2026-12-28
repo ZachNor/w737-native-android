@@ -1,3 +1,10 @@
+**Tóm tắt sáng 29/12 (04:48-06:35)**
+- **Máy đang chạy 4d9c008**, cũng là bản khôi phục. Phần màn hình đã chốt. Âm lượng, độ sáng, tắt màn 10 phút như cũ.
+- **Tự chữa Wi-Fi: CHƯA ĐẠT, không cài.** Phát hiện đúng sau 3 lần kẹt (13 giây) và có tắt bật Wi-Fi, nhưng chỉ 1 trên 3 lần về mạng trong 1 phút (37 giây), hai lần kia hơn 2 phút.
+- **Lý do chậm:** khi màn hình tắt, Android không tự quét sau khi bật lại Wi-Fi. Cách sửa: cho dịch vụ tự ra lệnh quét. Chưa làm vì đã hết 3 bản build. Tới lúc đó, Wi-Fi kẹt thì tắt rồi bật bằng tay.
+- **GPS:** ăng-ten thu được (3 vệ tinh khác nhau, mạnh nhất 36 dB-Hz), chưa có vị trí, chưa có giờ vệ tinh. Khóa định vị đã về cũ. Cần chạy app GPS test ngoài trời 5-10 phút.
+- **Để sau:** Android luôn ghép hình bằng GPU, có thể đang tốn pin lúc sáng màn. Xong trễ vài phút vì tablet mất mạng trong bài thử.
+
 1. **Tự ngủ (Deep sleep): BẬT.** Tắt bằng ô Deep sleep.
 2. **ADB qua Wi-Fi: BẬT**, chỉ laptop này nối được. Mang đi thì nên tắt.
 3. **Bộ nhớ Android: 20 GB**, trống khoảng 13 GB.
