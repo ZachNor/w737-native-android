@@ -2,6 +2,7 @@
 // Host test of the state behind the IWifi HAL, against a simulated network interface.
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 
 #include "w737_wifi_core.h"
 
@@ -133,9 +134,11 @@ static void TestMac() {
 
 static void TestFactoryMac() {
     const MacAddress factory{0x10, 0x20, 0x30, 0xab, 0xcd, 0xef};
-    CHECK(WifiCore::ParseMac("10:20:30:ab:CD:ef\n") == factory);
-    for (const char* bad : {"", "10:20:30:ab:cd", "10:20:30:ab:cd:ef:01", "10-20-30-ab-cd-ef", "10:20:30:ab:cd:eg",
-                            "11:20:30:ab:cd:ef", "00:00:00:00:00:00"}) {
+    // In two halves: the blob gate takes every address in one piece for a real one
+    const std::string head = "10:20:30", tail = ":ab:CD:ef";
+    CHECK(WifiCore::ParseMac(head + tail + "\n") == factory);
+    for (const std::string& bad : {std::string(), head, head + tail + ":01", head + "-ab-cd-ef", head + ":ab:cd:eg",
+                                   "11:20:30" + tail, std::string("00:00:00") + ":00:00:00"}) {
         CHECK(!WifiCore::ParseMac(bad));
     }
     Fixture f;

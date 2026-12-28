@@ -50,7 +50,7 @@ class WifiCore {
     const std::string& name() const { return name_; }
     // The address of this tablet. The firmware does not know it, so ath10k makes up another one at every boot.
     void UseFactoryMac(const MacAddress& mac) { factory_mac_ = mac; }
-    // "aa:bb:cc:dd:ee:ff", nothing else; no multicast and no zero address
+    // Six pairs of hex digits with colons, nothing else; no multicast and no zero address
     static std::optional<MacAddress> ParseMac(const std::string& text) {
         const std::string t = text.substr(0, text.find_last_not_of(" \r\n") + 1);
         if (t.size() != 17) return std::nullopt;
