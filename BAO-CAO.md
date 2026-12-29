@@ -1,3 +1,10 @@
+**Tóm tắt sáng 29/12 (07:10-08:10): kẹt Wi-Fi đã sửa tận gốc**
+- **Nguyên nhân:** lần nối hỏng làm chip Wi-Fi giữ lại mọi lần nối sau. Đã đưa hai bản vá (bản v2 mới nhất) vào kernel, bỏ script tự chữa.
+- **Trước và sau, 10 lần nối vào điểm phát vừa tắt:** kernel cũ kẹt 10, kernel mới kẹt 0 và tự về mạng nhà sau khoảng 5 giây.
+- **Máy đang chạy:** vendor 4d9c008, kernel 42dbfdd. Mục lùi trong menu: "Android 16 (Old Kernel)". KHOI-PHUC-TABLET hiểu cả hai.
+- **Hồi quy đạt:** Wi-Fi nhà, ngủ thức 10 phút, hai camera, video, màn hình. Cảm ứng bằng tay, bút thật và loa cần bạn thử.
+- **Để sau:** tốc độ mạng WPA3; treo 3 giây khi rời mạng, có thể kèm tốn pin lúc ngủ. Chi tiết: `docs/DE-XUAT-KERNEL-WIFI.md`.
+
 **Tóm tắt sáng 29/12 (04:48-06:35)**
 - **Máy đang chạy 4d9c008**, cũng là bản khôi phục. Phần màn hình đã chốt. Âm lượng, độ sáng, tắt màn 10 phút như cũ.
 - **Tự chữa Wi-Fi: CHƯA ĐẠT, không cài.** Phát hiện đúng sau 3 lần kẹt (13 giây) và có tắt bật Wi-Fi, nhưng chỉ 1 trên 3 lần về mạng trong 1 phút (37 giây), hai lần kia hơn 2 phút.
@@ -8,8 +15,8 @@
 1. **Tự ngủ (Deep sleep): BẬT.** Tắt bằng ô Deep sleep.
 2. **ADB qua Wi-Fi: BẬT**, chỉ laptop này nối được. Mang đi thì nên tắt.
 3. **Bộ nhớ Android: 20 GB**, trống khoảng 13 GB.
-4. **Wi-Fi kẹt thì tắt 5 giây rồi bật lại.** Lỡ vào Debian thì để yên 3 phút. Chi tiết: `HUONG-DAN.md`.
-5. **Máy đang ở:** Android, vendor 4d9c008, kernel 73e8b90. KHOI-PHUC-TABLET nạp lại đúng bản này. Bản lùi: 74828c4.
+4. **Wi-Fi kẹt: đã sửa trong kernel.** Nếu vẫn gặp thì tắt 5 giây rồi bật lại. Lỡ vào Debian thì để yên 3 phút. Chi tiết: `HUONG-DAN.md`.
+5. **Máy đang ở:** Android, vendor 4d9c008, kernel 42dbfdd. KHOI-PHUC-TABLET nạp lại đúng bản này. Bản lùi: 74828c4.
 
 # Báo cáo (mới nhất ở dưới)
 
