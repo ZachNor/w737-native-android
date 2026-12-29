@@ -35,11 +35,15 @@ layer-c/0210-arm64-dts-qcom-w737-v2-ramoops-layout-like-debian.patch
 layer-c/0211-arm64-dts-qcom-w737-v2-cpu-cooling-maps.patch
 layer-c/0212-wifi-ath10k-htt-survive-a-cut-off-amsdu.patch
 layer-c/0213-pm-sleep-revert-use-complete-in-device_pm_sleep_init.patch
-layer-c/0214-usb-typec-gb2-usbc-displayport-on-port0.patch
-layer-c/0215-drm-msm-dp-w737-do-not-hold-up-the-panel.patch
-layer-c/0216-arm64-dts-qcom-w737-add-v2-dp-dts.patch
-layer-c/0217-drm-bridge-w737-send-the-first-brightness-early.patch
-layer-c/0218-drm-bridge-ti-sn65dsi86-w737-restart-a-failed-panel.patch
-layer-c/0219-drm-msm-dpu-w737-dither-to-8-bits.patch
-layer-c/0220-drm-msm-dp-no-wide-bus-on-sdm845.patch
-layer-c/0221-drm-msm-dp-w737-log-the-link.patch
+# Trial of 2026-12-27, NOT in the daily kernel: DisplayPort (0214-0216, 0220, 0221) and the panel (0217-0219). Built last
+# in e826be9; the v2-dp DTB also needs tools/kernel/{build-kernel,dt-compare}.sh from there.
+# layer-c/0214-usb-typec-gb2-usbc-displayport-on-port0.patch
+# layer-c/0215-drm-msm-dp-w737-do-not-hold-up-the-panel.patch
+# layer-c/0216-arm64-dts-qcom-w737-add-v2-dp-dts.patch
+# layer-c/0217-drm-bridge-w737-send-the-first-brightness-early.patch
+# layer-c/0218-drm-bridge-ti-sn65dsi86-w737-restart-a-failed-panel.patch
+# layer-c/0219-drm-msm-dpu-w737-dither-to-8-bits.patch
+# layer-c/0220-drm-msm-dp-no-wide-bus-on-sdm845.patch
+# layer-c/0221-drm-msm-dp-w737-log-the-link.patch
+layer-c/0222-wifi-ath10k-skip-disassoc-down-for-a-vdev-that-is-not-up.patch
+layer-c/0223-wifi-ath10k-bring-down-a-station-vdev-that-never-came-up.patch

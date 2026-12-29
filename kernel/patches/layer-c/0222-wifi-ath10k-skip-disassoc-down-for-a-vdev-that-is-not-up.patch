@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shunsuke Nagashima <shunsuke@nagashi.ma>
+Date: Wed, 9 Dec 2026 12:00:00 +0000
+Subject: [PATCH ath-next v2 1/2] wifi: ath10k: skip disassociation down for a station vdev that is not up
+
+When mac80211 replays the station state during reconfiguration, it can call
+ath10k_bss_disassoc() for a vdev that is started but not up while the AP peer
+exists. A VDEV_DOWN then makes WCN3990 firmware assert. Send it only if the
+vdev is up.
+
+Tested-by: Michael Auer (OnePlus 6, WCN3990)
+Origin: https://lkml.iu.edu/2612.1/03793.html (v2, code unchanged, context of 6.12.107)
+---
+ drivers/net/wireless/ath/ath10k/mac.c | 19 +++++++++++++++----
+ 1 file changed, 15 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/net/wireless/ath/ath10k/mac.c b/drivers/net/wireless/ath/ath10k/mac.c
+index 97e0a75..9960529 100644
+--- a/drivers/net/wireless/ath/ath10k/mac.c
++++ b/drivers/net/wireless/ath/ath10k/mac.c
+@@ -3198,10 +3198,21 @@ static void ath10k_bss_disassoc(struct ieee80211_hw *hw,
+ 	ath10k_dbg(ar, ATH10K_DBG_MAC, "mac vdev %i disassoc bssid %pM\n",
+ 		   arvif->vdev_id, arvif->bssid);
+ 
+-	ret = ath10k_wmi_vdev_down(ar, arvif->vdev_id);
+-	if (ret)
+-		ath10k_warn(ar, "failed to down vdev %i: %d\n",
+-			    arvif->vdev_id, ret);
++	/* During hw restart reconfiguration, mac80211 replays disassociation
++	 * for a station with a pending connection attempt. The vdev is started
++	 * but not up, and the AP peer exists. A down then asserts at least
++	 * WCN3990 firmware.
++	 */
++	if (arvif->is_up) {
++		ret = ath10k_wmi_vdev_down(ar, arvif->vdev_id);
++		if (ret)
++			ath10k_warn(ar, "failed to down vdev %i: %d\n",
++				    arvif->vdev_id, ret);
++	} else {
++		ath10k_dbg(ar, ATH10K_DBG_MAC,
++			   "mac vdev %i disassoc bssid %pM skip down (not up)\n",
++			   arvif->vdev_id, arvif->bssid);
++	}
+ 
+ 	arvif->def_wep_key_idx = -1;
+ 

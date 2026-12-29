@@ -118,7 +118,6 @@ on property:sys.boot_completed=1
     exec_background u:r:w737_script:s0 root root -- /vendor/bin/w737-boot-tune.sh post-boot
     start vendor.w737-wifi-fail
     start vendor.w737-wifi-back
-    start vendor.w737-wifi-heal
 
 on property:ro.persistent_properties.ready=true
     setprop persist.traced.enable 0
@@ -145,12 +144,6 @@ service vendor.w737-wifi-log /vendor/bin/w737-boot-tune.sh wifi-log
     seclabel u:r:w737_script:s0
 
 service vendor.w737-wifi-fail /vendor/bin/w737-boot-tune.sh wifi-fail
-    user root
-    group root log
-    disabled
-    seclabel u:r:w737_script:s0
-
-service vendor.w737-wifi-heal /vendor/bin/w737-boot-tune.sh wifi-heal
     user root
     group root log
     disabled

@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Shunsuke Nagashima <shunsuke@nagashi.ma>
+Date: Wed, 9 Dec 2026 12:00:00 +0000
+Subject: [PATCH ath-next v2 2/2] wifi: ath10k: bring down a station vdev that never came up
+
+After a connection attempt that failed before the vdev came up, ath10k stopped
+the vdev but never brought it down. WCN3990 firmware then holds the Auth frames
+of the next attempts, to any network. On the tablet: join an AP that has just
+been switched off, then the home AP does not answer either until Wi-Fi is
+switched off and on (2026-12-29). Send the down after the stop.
+
+Tested-by: Michael Auer (OnePlus 6, WCN3990)
+Origin: https://lkml.iu.edu/2612.1/03794.html (v2, code unchanged, context of 6.12.107)
+---
+ drivers/net/wireless/ath/ath10k/core.h |  2 ++
+ drivers/net/wireless/ath/ath10k/mac.c  | 21 +++++++++++++++++++++
+ 2 files changed, 23 insertions(+)
+
+diff --git a/drivers/net/wireless/ath/ath10k/core.h b/drivers/net/wireless/ath/ath10k/core.h
+index 4026cc4..0c1ba5a 100644
+--- a/drivers/net/wireless/ath/ath10k/core.h
++++ b/drivers/net/wireless/ath/ath10k/core.h
+@@ -605,6 +605,8 @@ struct ath10k_vif {
+ 	union {
+ 		struct {
+ 			u32 uapsd;
++			/* vdev was brought up since it was last started */
++			bool was_up;
+ 		} sta;
+ 		struct {
+ 			/* 512 stations */
+diff --git a/drivers/net/wireless/ath/ath10k/mac.c b/drivers/net/wireless/ath/ath10k/mac.c
+index 9960529..ecdbc2d 100644
+--- a/drivers/net/wireless/ath/ath10k/mac.c
++++ b/drivers/net/wireless/ath/ath10k/mac.c
+@@ -3169,6 +3169,7 @@ static void ath10k_bss_assoc(struct ieee80211_hw *hw,
+ 	}
+ 
+ 	arvif->is_up = true;
++	arvif->u.sta.was_up = true;
+ 
+ 	ath10k_mac_set_sar_power(ar);
+ 
+@@ -9004,6 +9005,9 @@ ath10k_mac_op_assign_vif_chanctx(struct ieee80211_hw *hw,
+ 
+ 	arvif->is_started = true;
+ 
++	if (arvif->vdev_type == WMI_VDEV_TYPE_STA)
++		arvif->u.sta.was_up = false;
++
+ 	ret = ath10k_mac_vif_setup_ps(arvif);
+ 	if (ret) {
+ 		ath10k_warn(ar, "failed to update vdev %i ps: %d\n",
+@@ -9087,6 +9091,23 @@ ath10k_mac_op_unassign_vif_chanctx(struct ieee80211_hw *hw,
+ 		ath10k_warn(ar, "failed to stop vdev %i: %d\n",
+ 			    arvif->vdev_id, ret);
+ 
++	/* A connection attempt that fails before the vdev is up never reaches
++	 * ath10k_bss_disassoc(), so the station vdev would be stopped without
++	 * ever being brought down. At least WCN3990 firmware then holds the
++	 * Auth frames of the next attempt for about 20 seconds. Bring it down
++	 * here, after the peer is gone and the vdev is stopped: a down while
++	 * the peer still exists asserts the firmware.
++	 */
++	if (arvif->vdev_type == WMI_VDEV_TYPE_STA && !arvif->u.sta.was_up) {
++		ath10k_dbg(ar, ATH10K_DBG_MAC, "mac vdev %i down (never up)\n",
++			   arvif->vdev_id);
++
++		ret = ath10k_wmi_vdev_down(ar, arvif->vdev_id);
++		if (ret)
++			ath10k_warn(ar, "failed to down vdev %i after stop: %d\n",
++				    arvif->vdev_id, ret);
++	}
++
+ 	arvif->is_started = false;
+ 
+ 	mutex_unlock(&ar->conf_mutex);
