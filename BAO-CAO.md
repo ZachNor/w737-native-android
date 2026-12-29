@@ -1,3 +1,10 @@
+**Tóm tắt chiều 29/12 (12:30-14:30)**
+- **Rời mạng treo 3 giây: đã sửa.** 3,2 giây còn 0,26 giây, bài kẹt cũ vẫn 0 trên 10. Kernel hằng ngày là 14d64d9, mục lùi "Android 16 (Old Kernel)" là 42dbfdd.
+- **WPA3: chạy và đang bật.** Nối hai lần vào điện thoại của bạn bằng SAE, có PMF, không lỗi. Mạng WPA2 ở nhà vẫn như cũ.
+- **GPU ghép hình: tìm ra nguyên nhân, sửa được, nhưng pin không giảm rõ nên bỏ.** Chi tiết: `docs/GPU-GHEP-HINH.md`.
+- **Máy đang chạy:** vendor 4d9c008, kernel 14d64d9. KHOI-PHUC-TABLET hiểu bản này. Thiết lập đã trả như cũ.
+- **Chưa kiểm:** tốc độ thật trên WPA3, đổi khóa nhóm, modem có ngủ khi không có mạng quen không.
+
 **Tóm tắt sáng 29/12 (07:10-08:10): kẹt Wi-Fi đã sửa tận gốc**
 - **Nguyên nhân:** lần nối hỏng làm chip Wi-Fi giữ lại mọi lần nối sau. Đã đưa hai bản vá (bản v2 mới nhất) vào kernel, bỏ script tự chữa.
 - **Trước và sau, 10 lần nối vào điểm phát vừa tắt:** kernel cũ kẹt 10, kernel mới kẹt 0 và tự về mạng nhà sau khoảng 5 giây.
@@ -16,7 +23,7 @@
 2. **ADB qua Wi-Fi: BẬT**, chỉ laptop này nối được. Mang đi thì nên tắt.
 3. **Bộ nhớ Android: 20 GB**, trống khoảng 13 GB.
 4. **Wi-Fi kẹt: đã sửa trong kernel.** Nếu vẫn gặp thì tắt 5 giây rồi bật lại. Lỡ vào Debian thì để yên 3 phút. Chi tiết: `HUONG-DAN.md`.
-5. **Máy đang ở:** Android, vendor 4d9c008, kernel 42dbfdd. KHOI-PHUC-TABLET nạp lại đúng bản này. Bản lùi: 74828c4.
+5. **Máy đang ở:** Android, vendor 4d9c008, kernel 14d64d9. KHOI-PHUC-TABLET nạp lại đúng bản này. Bản lùi: 74828c4.
 
 # Báo cáo (mới nhất ở dưới)
 

@@ -23,12 +23,14 @@ Vuốt cài đặt nhanh, bấm ô **Windows** hoặc **Debian**, rồi **Restar
 
 ## 4. Wi-Fi không vào được
 Lỗi hay gặp: máy vẫn thấy mạng nhưng nối mạng nào cũng hỏng, dù đúng mật khẩu. Đó là phần sóng bị kẹt.
-1. **Tắt Wi-Fi 5 giây rồi bật lại.** Từ ngày 29/12 cách này chữa được kẹt.
+1. Lỗi kẹt đã sửa trong kernel ngày 29/12, rời mạng cũng không còn chờ 3 giây. Nếu vẫn không vào được: **tắt Wi-Fi 5 giây rồi bật lại.**
 2. Chưa được: khởi động lại tablet, để màn sáng, chờ 1 phút.
 3. Chưa được: vào mạng đó, chọn **Forget**, nhập lại mật khẩu.
 4. Vẫn chưa được: phát hotspot từ điện thoại bằng **dữ liệu di động**, băng tần **2,4 GHz**.
 
-Để ít bị kẹt: mở trang Wi-Fi, chờ danh sách đứng yên vài giây rồi hãy bấm nối.
+Mạng WPA3 nối được từ ngày 29/12. Mạng vừa WPA2 vừa WPA3 thì máy dùng WPA2.
+
+Nếu nghi kernel mới gây lỗi: trong menu khởi động chọn **Android 16 (Old Kernel)** (cần bàn phím).
 Ở trường thì làm theo `BAI-THU-TRUONG.md`, 3 phút.
 
 Máy tự ghi lại mỗi lần bị từ chối, bạn không phải làm gì. Khi về nhà, chép ra PC:

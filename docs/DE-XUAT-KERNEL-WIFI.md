@@ -19,8 +19,16 @@
 - Phản hồi tới 12/12: Michael Auer thử tốt trên OnePlus 6 (cũng SDM845). Chưa thấy ai chê, cũng chưa thấy được nhận vào ath-next.
 - Nguồn: https://lkml.iu.edu/2612.1/03795.html
 
-## Đề xuất riêng, CHƯA làm
-- **WPA3 (PMF):** bản v1 1/3 "set the PMF peer flag on WCN3990" đã bị tác giả rút. Cách thay thế là bật bit `mfp-support` trong `firmware-5.bin`.
-  Thiếu nó, mạng WPA3 5 GHz chậm khoảng 10 lần theo tác giả. Cần đo trên một điểm phát WPA3 trước.
-- **Rời mạng treo 3 giây và tốn pin khi ngủ:** Michael Auer, 10/12/2026, "WCN3990 station disconnect fixes" (https://lkml.iu.edu/2612.1/08619.html).
-  Máy này cũng có lỗi 3 giây (`failed to install key ... -110`). Sau khi rời mạng, OnePlus 6 tốn 100-270 mA lúc ngủ thay vì 20 mA. Đặt lên trên v2.
+## Rời mạng treo 3 giây: đã sửa 29/12 (kernel 14d64d9)
+- 0224: Tomas Paukrt, v3 1/5 ngày 23/12/2026. Chính Michael Auer đề nghị dùng bản này thay bản 1/2 của mình.
+  https://lists.infradead.org/pipermail/ath10k/2026-December/017703.html
+- 0225: Michael Auer, 2/2 ngày 10/12/2026, chưa có bản mới hơn. https://lkml.iu.edu/2612.1/08621.html
+- Đo trên máy này (WLAN.HL.2.1-02690): rời mạng 3,2 giây còn 0,26 giây, `-110` 27 lần còn 0, bài kẹt vẫn 0 trên 10.
+- Modem ngủ 184 trên 194 giây khi đang nối mạng. Khi không có mạng quen: chưa đo.
+
+## WPA3: bit `mfp-support` trong `firmware-5.bin` (không đổi kernel)
+- Danh sách thư: chạy tốt trên HL.2.0 (3 bản), HL.2.2.3 và HL.3.2; không ai báo lỗi. HL.2.1 chưa ai thử trước máy này.
+- Trên máy này: firmware nhận, không sập; WPA2 giữ nguyên tốc độ, kẹt 0 trên 10, ngủ thức đạt; mạng lẫn lộn vẫn chọn WPA2.
+- Bật, tắt trên Debian: `wpa3-fw.sh bat|tat|xem`. File gốc nằm cạnh bên, tên `firmware-5.bin.goc`.
+- **Đạt, đang bật (29/12, 14:15-14:20):** nối hai lần vào điểm phát WPA3-Personal của điện thoại: `KEY_MGMT SAE`, `MFP: yes`, 866 Mbit/s, firmware không sập.
+  Chưa đo tốc độ thật trên WPA3. File đang dùng trùng mã MD5 với file tác giả công bố (`7218bcce...`).
