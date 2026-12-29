@@ -30,6 +30,7 @@ layer_hash() {
 			tools/phase2a/patches/libcamera-0.7.2-faster-exposure.patch
 			tools/phase2a/patches/libcamera-0.7.2-stop-without-start.patch
 			tools/phase2a/patches/libcamera-0.7.2-half-size.patch
+			tools/phase2a/patches/drm-hwcomposer-same-gamut.patch
 			tools/phase2a/patches/drm-hwcomposer-w737-flicker-guard.patch
 			device/samsung/w737/hardware/composer)
 		;;
