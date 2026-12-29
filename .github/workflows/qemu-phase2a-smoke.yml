@@ -103,7 +103,9 @@ jobs:
           cat build/kdist/SOURCE.txt
 
       - name: Build Android 16 UEFI first-stage initramfs (ARM64)
-        run: bash tools/phase2a/build-android-initramfs.sh build/kdist/modules.tar.zst build/initramfs/initramfs-android16-w737.cpio.gz
+        run: |
+          bash tools/phase2a/build-splash.sh build/splash
+          W737_SPLASH=build/splash/w737-splash bash tools/phase2a/build-android-initramfs.sh build/kdist/modules.tar.zst build/initramfs/initramfs-android16-w737.cpio.gz
 
       - name: Boot QEMU ARM64 4Kn smoke-test (Kernel 6.12.107 + Initramfs + vendor.img)
         env:

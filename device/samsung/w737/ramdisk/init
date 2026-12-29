@@ -16,17 +16,44 @@ set -u
 export PATH="/bin:/sbin:/usr/bin:/usr/sbin"
 
 LOG_FILE=""
+# w737.splash=1: a picture instead of the text. The log goes to the kernel log and to initramfs.log only.
+SPLASH=0
+SPLASH_PID=""
 
 log() {
 	printf '[W737-INITRAMFS] %s\n' "$*" >/dev/kmsg 2>/dev/null || true
-	printf '[W737-INITRAMFS] %s\n' "$*"
+	[ "$SPLASH" -eq 1 ] || printf '[W737-INITRAMFS] %s\n' "$*"
 	if [ -n "$LOG_FILE" ]; then
 		printf '[W737-INITRAMFS] %s\n' "$*" >>"$LOG_FILE" 2>/dev/null || true
 	fi
 }
 
+# Nothing here may stop the boot: no picture is not a fault
+splash_start() {
+	if [ "$SPLASH" -ne 1 ] || [ ! -x /bin/w737-splash ]; then
+		return 0
+	fi
+	if [ -w /sys/class/backlight/w737_bl/brightness ]; then
+		printf '240' >/sys/class/backlight/w737_bl/brightness 2>/dev/null || true
+	fi
+	/bin/w737-splash </dev/null >/dev/null 2>&1 &
+	SPLASH_PID=$!
+	log "Boot picture started (pid $SPLASH_PID)"
+}
+
+# Ends the picture and shows the reason on the screen
+splash_error() {
+	if [ -n "$SPLASH_PID" ]; then
+		kill "$SPLASH_PID" 2>/dev/null || true
+		wait "$SPLASH_PID" 2>/dev/null || true
+		SPLASH_PID=""
+	fi
+	printf '\033[2J\033[H\033[?25h\n\n  LOI: %s\n\n' "$*" >/dev/tty0 2>/dev/null || true
+}
+
 panic_shell() {
 	log "FATAL: $*"
+	splash_error "$*"
 	sync
 	log "Dropping to emergency busybox shell (pstore preserved at /sys/fs/pstore)."
 	exec /bin/sh
@@ -71,6 +98,12 @@ elif [ -d /sys/fs/selinux ] && mount -t selinuxfs selinuxfs /sys/fs/selinux 2>/d
 fi
 
 CMDLINE="$(cat /proc/cmdline 2>/dev/null || true)"
+case " $CMDLINE " in
+*" w737.splash=1 "*)
+	SPLASH=1
+	printf '\033[2J\033[?25l\033[36;100HW737 - Dang khoi dong Android...' >/dev/tty0 2>/dev/null || true
+	;;
+esac
 log "Booting W737 Android 16 UEFI first-stage initramfs"
 log "Kernel: $(uname -r) | Cmdline: $CMDLINE"
 
@@ -277,6 +310,7 @@ mount_img "$VND_IMG" /sysroot/vendor ro || panic_shell "Failed to mount $VND_IMG
 # is no Android: restart, and GRUB starts Debian.
 no_data() {
 	log "FATAL: /data: $*. Back to Debian."
+	splash_error "/data: $*. Quay ve Debian."
 	sync
 	umount /sysroot/data 2>/dev/null
 	umount /mnt/data_store 2>/dev/null
@@ -364,6 +398,7 @@ if [ -f /etc/w737-modules.load ] && [ "$SMOKE_MODE" -eq 0 ]; then
 	while IFS= read -r mod || [ -n "$mod" ]; do
 		case "$mod" in '' | \#*) continue ;; esac
 		modprobe "$mod" 2>/dev/null || log "WARN: modprobe $mod returned non-zero"
+		[ "$mod" != msm ] || splash_start
 	done </etc/w737-modules.load
 	if [ -w /sys/class/backlight/w737_bl/brightness ]; then
 		printf '240' >/sys/class/backlight/w737_bl/brightness 2>/dev/null || true

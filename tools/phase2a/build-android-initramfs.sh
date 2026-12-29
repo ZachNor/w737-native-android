@@ -3,6 +3,7 @@
 # for Samsung Galaxy Book2 (SM-W737PZ).
 #
 # Usage: bash tools/phase2a/build-android-initramfs.sh <MODULES_TAR_ZST> <OUT_CPIO_GZ> [WIRELESS_REGDB_TAR_XZ]
+#        W737_SPLASH=<static arm64 w737-splash> adds the boot picture (tools/phase2a/build-splash.sh)
 
 set -euo pipefail
 export LC_ALL=C
@@ -71,6 +72,10 @@ ln -sf ../bin/busybox "$ROOT/sbin/modprobe"
 ln -sf ../bin/busybox "$ROOT/sbin/switch_root"
 
 install -m 0755 "$RAMDISK_SRC/init" "$ROOT/init"
+if [ -n "${W737_SPLASH:-}" ]; then
+	[ -f "$W737_SPLASH" ] || die "missing $W737_SPLASH"
+	install -m 0755 "$W737_SPLASH" "$ROOT/bin/w737-splash"
+fi
 install -m 0644 "$RAMDISK_SRC/first_stage_ramdisk/fstab.w737" "$ROOT/first_stage_ramdisk/fstab.w737"
 install -m 0644 "$RAMDISK_SRC/etc/w737-modules.load" "$ROOT/etc/w737-modules.load"
 

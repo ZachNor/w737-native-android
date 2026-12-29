@@ -1,0 +1,54 @@
+name: Boot Picture
+
+# The static program that draws in the initramfs, its test, and a GIF from the same drawing code.
+
+on:
+  push:
+    branches: [phase2a-alpha]
+    paths:
+      - 'device/samsung/w737/ramdisk/splash/**'
+      - 'tools/phase2a/build-splash.sh'
+      - '.github/workflows/boot-splash.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  splash:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Build and test
+        run: |
+          df -h / && free -h
+          bash tools/phase2a/build-splash.sh build/splash
+
+      - name: Preview from the same code
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pil
+          mkdir -p build/frames
+          time build/splash/w737-splash --frames build/frames 144 1080 720
+          python3 - <<'PY'
+          import glob
+          from PIL import Image
+          pics = [Image.open(p).convert('RGB').resize((720, 480), Image.LANCZOS) for p in sorted(glob.glob('build/frames/*.ppm'))[::2]]
+          pal = pics[20].quantize(64)
+          pics = [p.quantize(palette=pal, dither=Image.Dither.NONE) for p in pics]
+          pics[0].save('build/splash/man-cho.gif', save_all=True, append_images=pics[1:], duration=67, loop=0, optimize=True)
+          PY
+          mkdir -p build/big
+          build/splash/w737-splash --frames build/big 40 2160 1440
+          python3 -c "from PIL import Image; Image.open('build/big/0036.ppm').save('build/splash/man-cho.png')"
+          ls -l build/splash
+
+      - name: Upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: w737-splash-${{ github.sha }}
+          path: build/splash/
+          if-no-files-found: error
+          retention-days: 90
