@@ -4,6 +4,11 @@ Viết để bạn tự lo được một mình. Mỗi mục làm từ trên xu�
 
 ## 1. Bật máy
 - Bấm nguồn là vào thẳng Android.
+- Lúc chờ bạn sẽ thấy lần lượt: dòng "W737: dang nap Android", dòng "W737 - Dang khoi dong Android..." chừng 1 giây,
+  rồi chữ **W737** xanh trên nền đen có vệt sáng quét qua và thanh chạy bên dưới chừng 10 giây, rồi hoạt hình của Android.
+- Từ lúc nạp Android tới màn khóa khoảng **30 giây**. Màn chờ đứng im hơn **2 phút** là máy treo: giữ nút nguồn cho tắt rồi bật lại.
+- Hiện chữ **LOI:** là máy báo lý do không vào được Android. Chụp lại dòng đó.
+- Cần xem chữ chạy như trước: chọn **Android 16 (Old Kernel)** trong menu (cần bàn phím).
 - Tắt hoặc khởi động lại ngay trong phút đầu cũng không sao, lần sau vẫn vào Android.
 - Menu lúc khởi động chỉ bàn phím rời dùng được. Cứ để máy tự chọn.
 
@@ -49,7 +54,7 @@ Cần laptop ở nhà, cùng Wi-Fi. Dữ liệu của bạn giữ nguyên.
 
 ### Dữ liệu Android nằm ở đâu
 Từ 29/12, dữ liệu Android (20 GB) là một file trong Debian: `/srv/w737-data/userdata.img`. **Đừng xóa file này, đừng cài lại Debian.**
-Không thấy file thì máy không vào Android mà về Debian, để khỏi tạo dữ liệu trống. Bản cũ vẫn còn ở phân vùng Android, dừng ở lúc 02:05 ngày 29/12.
+Không thấy file thì máy không vào Android mà về Debian, để khỏi tạo dữ liệu trống. Bản cũ đã xóa ngày 29/12, **không còn bản sao nào khác**.
 
 ## 6. Pin
 - Bật ô **Deep sleep** trong cài đặt nhanh. Máy ngủ sâu 10 phút sau khi tắt màn, chỉ khi không cắm sạc.

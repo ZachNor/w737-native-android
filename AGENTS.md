@@ -28,7 +28,8 @@ Không thấy file đó thì dừng và hỏi. Mọi quyền "tự làm không c
 
 ## 3. Khởi động
 - GRUB: Debian luôn là mục đầu và mặc định (`set default=0`). Không đổi.
-- `Android 16` = kernel hằng ngày. `Android 16 (Old Kernel)` = kernel lùi. Phiên bản và mã băm: xem HANDOFF.
+- `Android 16` = kernel hằng ngày, có màn chờ thay cho chữ. `Android 16 (Old Kernel)` = kernel lùi, chữ đầy đủ. Mã băm: xem HANDOFF.
+- Màn chờ chỉ nằm trong initramfs riêng `initramfs-android16-splash-*`. Mục lùi, Debian và cứu hộ không dùng chung file đó.
 - Mọi dòng `linux` phải giữ `efi=noruntime`. `grubenv` phải đúng 1024 byte.
 - Boot thử chỉ bằng `next_entry` (một lần), qua mục có bộ canh (`w737.net_guard`), để máy tự về Debian nếu hỏng.
 - Kernel và initramfs đi theo cặp. Không đổi một nửa.
