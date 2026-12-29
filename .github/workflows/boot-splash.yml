@@ -36,7 +36,10 @@ jobs:
           import glob
           from PIL import Image
           pics = [Image.open(p).convert('RGB').resize((720, 480), Image.LANCZOS) for p in sorted(glob.glob('build/frames/*.ppm'))[::2]]
-          pal = pics[20].quantize(64)
+          sheet = Image.new('RGB', (720, 480 * 8))
+          for i in range(8):
+              sheet.paste(pics[4 + i * 4], (0, 480 * i))
+          pal = sheet.quantize(128)
           pics = [p.quantize(palette=pal, dither=Image.Dither.NONE) for p in pics]
           pics[0].save('build/splash/man-cho.gif', save_all=True, append_images=pics[1:], duration=67, loop=0, optimize=True)
           PY

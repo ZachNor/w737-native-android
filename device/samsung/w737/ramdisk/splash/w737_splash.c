@@ -182,7 +182,7 @@ static int scene_init(struct scene *s, int w, int h)
 	s->logo.x = (w - s->logo.w) / 2;
 	s->logo.y = h * 9 / 20 - s->logo.h / 2;
 	s->bar.w = w * 28 / 100;
-	s->bar.h = h / 200 > 3 ? h / 200 : 3;
+	s->bar.h = h / 130 > 3 ? h / 130 : 3;
 	s->bar.x = (w - s->bar.w) / 2;
 	s->bar.y = s->logo.y + s->logo.h + h / 11;
 	s->shine_n = s->logo.w + s->logo.h;
