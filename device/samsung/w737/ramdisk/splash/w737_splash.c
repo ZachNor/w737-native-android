@@ -199,6 +199,14 @@ static int scene_init(struct scene *s, int w, int h)
 	return 1;
 }
 
+static void scene_free(struct scene *s)
+{
+	free(s->mask);
+	free(s->shine);
+	free(s->logo.px);
+	free(s->bar.px);
+}
+
 static uint32_t rgb(float r, float g, float b)
 {
 	return (uint32_t)clampf(r, 0.0f, 255.0f) << 16 | (uint32_t)clampf(g, 0.0f, 255.0f) << 8 |
@@ -389,6 +397,8 @@ static int frames(const char *dir, int count, int w, int h)
 		if (fclose(f) != 0)
 			return 1;
 	}
+	free(t.mem);
+	scene_free(&s);
 	return 0;
 }
 
@@ -450,6 +460,7 @@ static int self_test(void)
 		t.size -= 1;
 		CHECK(!target_ok(&t));
 		free(t.mem);
+		scene_free(&s);
 	}
 
 	char root[] = "/tmp/w737-splash.XXXXXX";
@@ -463,7 +474,12 @@ static int self_test(void)
 	CHECK(d && android_draws(d));
 	CHECK(fake_process(root, "812", "x", 2) && !android_draws(d));
 	CHECK(fake_process(root, "99", "/system/bin/bootanimation", 26) && android_draws(d));
-	printf(bad ? "w737-splash: %d checks FAILED\n" : "w737-splash: self-test PASS\n", bad);
+	if (d)
+		closedir(d);
+	if (bad)
+		printf("w737-splash: %d checks FAILED\n", bad);
+	else
+		puts("w737-splash: self-test PASS");
 	return bad != 0;
 }
 
