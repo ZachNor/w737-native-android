@@ -68,3 +68,11 @@ Ra ngoài thì nên tắt. Bật cũng chỉ laptop này nối được, máy l�
 
 ## 8. Mic tai nghe Bluetooth (đang tắt)
 Từ laptop, khi `adb` đã nối: `adb shell setprop persist.vendor.w737.bt_call 1`, rồi khởi động lại tablet. Tắt: đặt lại `0`, khởi động lại.
+
+## 9. App chỉ hiện dọc
+Từ laptop, khi `adb` đã nối. Làm cho **từng app**, không mất dữ liệu:
+- Bật: `adb shell am compat enable OVERRIDE_ANY_ORIENTATION_TO_USER <tên gói>`, rồi đóng hẳn app và mở lại.
+- Tắt: `adb shell am compat reset OVERRIDE_ANY_ORIENTATION_TO_USER <tên gói>`.
+- Tìm tên gói: `adb shell pm list packages | grep <chữ trong tên>`. Facebook là `com.facebook.katana` (đã bật).
+
+App nào vỡ giao diện thì tắt cho app đó. Bản vendor sau sẽ tự bật cho mọi app; hiện chưa nạp.

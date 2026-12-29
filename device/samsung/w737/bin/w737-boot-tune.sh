@@ -591,6 +591,11 @@ post-boot)
 	fi
 	settings put secure stylus_handwriting_enabled 1 >/dev/null 2>&1 || true
 	device_config put activity_manager max_phantom_processes 64 >/dev/null 2>&1 || true
+	# Apps that ask for portrait only fill the screen in landscape too. adb may not set this one, it takes root. A package
+	# that looks broken goes into opt_out_ignore_activity_orientation_request_list (same group, separated by commas).
+	WIDE="$(device_config put window_manager ignore_activity_orientation_request_screens large 2>&1)"
+	WIDE="rc $? ${WIDE%%:*}, now $(device_config get window_manager ignore_activity_orientation_request_screens 2>/dev/null)"
+	echo "w737-boot-tune: landscape for every app: $WIDE" >/dev/kmsg
 	CUR_TIMEOUT="$(settings get system screen_off_timeout 2>/dev/null || true)"
 	case "$CUR_TIMEOUT" in
 	'' | null | *[!0-9]*)
