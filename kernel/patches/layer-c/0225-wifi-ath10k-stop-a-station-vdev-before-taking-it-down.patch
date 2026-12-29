@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Michael Auer <mick@yoxcu.de>
+Date: Wed, 23 Dec 2026 12:00:00 +0000
+Subject: [PATCH ath-next 2/2] wifi: ath10k: stop a station vdev before taking it down
+
+VDEV_DOWN went out while the vdev was still started and VDEV_STOP later. The
+firmware then keeps the radio on the old channel and the modem awake until the
+next association (OnePlus 6: 100-270 mA instead of 20 mA in sleep). Bring every
+station vdev down after the stop. Replaces the was_up flag of 0223.
+
+Origin: https://lkml.iu.edu/2612.1/08621.html (code unchanged, context of 6.12.107 after 0223)
+---
+ drivers/net/wireless/ath/ath10k/core.h |  2 --
+ drivers/net/wireless/ath/ath10k/mac.c  | 35 ++++++++++++++--------------------
+ 2 files changed, 14 insertions(+), 23 deletions(-)
+
+diff --git a/drivers/net/wireless/ath/ath10k/core.h b/drivers/net/wireless/ath/ath10k/core.h
+index e3aa1e8..05e1e95 100644
+--- a/drivers/net/wireless/ath/ath10k/core.h
++++ b/drivers/net/wireless/ath/ath10k/core.h
+@@ -605,8 +605,6 @@ struct ath10k_vif {
+ 	union {
+ 		struct {
+ 			u32 uapsd;
+-			/* vdev was brought up since it was last started */
+-			bool was_up;
+ 		} sta;
+ 		struct {
+ 			/* 512 stations */
+diff --git a/drivers/net/wireless/ath/ath10k/mac.c b/drivers/net/wireless/ath/ath10k/mac.c
+index ecdbc2d..f0136f7 100644
+--- a/drivers/net/wireless/ath/ath10k/mac.c
++++ b/drivers/net/wireless/ath/ath10k/mac.c
+@@ -3169,7 +3169,6 @@ static void ath10k_bss_assoc(struct ieee80211_hw *hw,
+ 	}
+ 
+ 	arvif->is_up = true;
+-	arvif->u.sta.was_up = true;
+ 
+ 	ath10k_mac_set_sar_power(ar);
+ 
+@@ -3199,20 +3198,17 @@ static void ath10k_bss_disassoc(struct ieee80211_hw *hw,
+ 	ath10k_dbg(ar, ATH10K_DBG_MAC, "mac vdev %i disassoc bssid %pM\n",
+ 		   arvif->vdev_id, arvif->bssid);
+ 
+-	/* During hw restart reconfiguration, mac80211 replays disassociation
+-	 * for a station with a pending connection attempt. The vdev is started
+-	 * but not up, and the AP peer exists. A down then asserts at least
+-	 * WCN3990 firmware.
++	/* A started station vdev is brought down after it is stopped, in
++	 * ath10k_mac_op_unassign_vif_chanctx(). This also covers the
++	 * disassociation that mac80211 replays during hw restart
++	 * reconfiguration for a pending connection attempt, while the AP peer
++	 * still exists.
+ 	 */
+-	if (arvif->is_up) {
++	if (!arvif->is_started && arvif->is_up) {
+ 		ret = ath10k_wmi_vdev_down(ar, arvif->vdev_id);
+ 		if (ret)
+ 			ath10k_warn(ar, "failed to down vdev %i: %d\n",
+ 				    arvif->vdev_id, ret);
+-	} else {
+-		ath10k_dbg(ar, ATH10K_DBG_MAC,
+-			   "mac vdev %i disassoc bssid %pM skip down (not up)\n",
+-			   arvif->vdev_id, arvif->bssid);
+ 	}
+ 
+ 	arvif->def_wep_key_idx = -1;
+@@ -9005,9 +9001,6 @@ ath10k_mac_op_assign_vif_chanctx(struct ieee80211_hw *hw,
+ 
+ 	arvif->is_started = true;
+ 
+-	if (arvif->vdev_type == WMI_VDEV_TYPE_STA)
+-		arvif->u.sta.was_up = false;
+-
+ 	ret = ath10k_mac_vif_setup_ps(arvif);
+ 	if (ret) {
+ 		ath10k_warn(ar, "failed to update vdev %i ps: %d\n",
+@@ -9091,15 +9084,15 @@ ath10k_mac_op_unassign_vif_chanctx(struct ieee80211_hw *hw,
+ 		ath10k_warn(ar, "failed to stop vdev %i: %d\n",
+ 			    arvif->vdev_id, ret);
+ 
+-	/* A connection attempt that fails before the vdev is up never reaches
+-	 * ath10k_bss_disassoc(), so the station vdev would be stopped without
+-	 * ever being brought down. At least WCN3990 firmware then holds the
+-	 * Auth frames of the next attempt for about 20 seconds. Bring it down
+-	 * here, after the peer is gone and the vdev is stopped: a down while
+-	 * the peer still exists asserts the firmware.
++	/* Bring a station vdev down after it is stopped, whether or not it
++	 * came up, as Qualcomm's own driver does. With a down before the stop,
++	 * at least WCN3990 firmware keeps the radio on the old channel, and
++	 * without a down it holds the Auth frames of the next attempt for
++	 * about 20 seconds. The peer is gone by now: a down while the peer
++	 * still exists asserts the firmware.
+ 	 */
+-	if (arvif->vdev_type == WMI_VDEV_TYPE_STA && !arvif->u.sta.was_up) {
+-		ath10k_dbg(ar, ATH10K_DBG_MAC, "mac vdev %i down (never up)\n",
++	if (arvif->vdev_type == WMI_VDEV_TYPE_STA) {
++		ath10k_dbg(ar, ATH10K_DBG_MAC, "mac vdev %i down after stop\n",
+ 			   arvif->vdev_id);
+ 
+ 		ret = ath10k_wmi_vdev_down(ar, arvif->vdev_id);

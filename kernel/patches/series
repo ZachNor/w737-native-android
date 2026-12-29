@@ -47,3 +47,5 @@ layer-c/0213-pm-sleep-revert-use-complete-in-device_pm_sleep_init.patch
 # layer-c/0221-drm-msm-dp-w737-log-the-link.patch
 layer-c/0222-wifi-ath10k-skip-disassoc-down-for-a-vdev-that-is-not-up.patch
 layer-c/0223-wifi-ath10k-bring-down-a-station-vdev-that-never-came-up.patch
+layer-c/0224-wifi-ath10k-complete-key-installation-on-wmi-event.patch
+layer-c/0225-wifi-ath10k-stop-a-station-vdev-before-taking-it-down.patch
